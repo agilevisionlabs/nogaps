@@ -1,7 +1,11 @@
 import 'server-only';
 
-import type { AuthInfo } from '@modelcontextprotocol/sdk/server/auth/types.js';
+import type { withMcpAuth } from 'mcp-handler';
 import type { WorkspaceRole } from '@nogaps/shared';
+
+export type McpAuthInfo = NonNullable<
+  Awaited<ReturnType<Parameters<typeof withMcpAuth>[1]>>
+>;
 
 import { verifyApiKey } from '../api-keys';
 import { enforceRateLimit, getClientIp, isRateLimited } from '../rate-limit';
@@ -21,7 +25,7 @@ export type McpAuthExtra = {
 export async function verifyMcpBearerToken(
   req: Request,
   bearerToken?: string
-): Promise<AuthInfo | undefined> {
+): Promise<McpAuthInfo | undefined> {
   const ip = getClientIp(req);
   const authFailKey = `auth-fail:${ip}`;
 
@@ -82,7 +86,7 @@ export async function verifyMcpBearerToken(
 }
 
 export function getMcpAuthContext(
-  authInfo: AuthInfo | undefined
+  authInfo: McpAuthInfo | undefined
 ): McpAuthExtra {
   if (!authInfo?.extra) {
     throw new Error('MCP request is missing auth context');

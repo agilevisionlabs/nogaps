@@ -1,13 +1,15 @@
 import 'server-only';
 
 import { eq } from 'drizzle-orm';
+import type { createMcpHandler } from 'mcp-handler';
 import { withWorkspace, workspaces, type Database } from '@nogaps/db';
-import type { AuthInfo } from '@modelcontextprotocol/sdk/server/auth/types.js';
 
-import { getMcpAuthContext, type McpAuthExtra } from './auth';
+import { getMcpAuthContext, type McpAuthExtra, type McpAuthInfo } from './auth';
 import { createWorkspaceStorageBackend } from '../storage-backend';
 import { flushWebhookEvents } from '../webhooks/emit';
 import type { WebhookEvent } from '../webhooks/events';
+
+export type McpServer = Parameters<Parameters<typeof createMcpHandler>[0]>[0];
 
 export type WorkspaceRow = typeof workspaces.$inferSelect;
 
@@ -45,7 +47,7 @@ async function loadWorkspaceRow(
 }
 
 export async function runWithWorkspaceSession<T>(
-  authInfo: AuthInfo | undefined,
+  authInfo: McpAuthInfo | undefined,
   fn: (ctx: ToolSessionCtx) => Promise<T>
 ): Promise<T> {
   const auth = getMcpAuthContext(authInfo);
@@ -77,7 +79,7 @@ export async function runWithWorkspaceSession<T>(
 }
 
 export async function runWithWorkspace<T>(
-  authInfo: AuthInfo | undefined,
+  authInfo: McpAuthInfo | undefined,
   fn: (ctx: ToolRunCtx) => Promise<T>
 ): Promise<T> {
   const auth = getMcpAuthContext(authInfo);

@@ -1,7 +1,6 @@
 import { and, eq, isNull, sql } from 'drizzle-orm';
 import { RE2JS } from 're2js';
 import { z } from 'zod';
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { pages } from '@nogaps/db';
 
 import {
@@ -14,6 +13,7 @@ import {
   jsonText,
   runWithWorkspace,
   runWithWorkspaceSession,
+  type McpServer,
   type ToolSessionCtx,
 } from '../runtime';
 
@@ -58,7 +58,7 @@ export function registerSearchTools(server: McpServer) {
       title: 'Search pages',
       description:
         'Full-text search across accessible page titles and content in the workspace. Returns matching pages ordered by relevance.',
-      inputSchema: {
+      inputSchema: z.object({
         q: z.string().min(1).max(200).describe('Search query (plain text)'),
         spaceId: z
           .string()
@@ -66,12 +66,12 @@ export function registerSearchTools(server: McpServer) {
           .optional()
           .describe('Limit search to a single space'),
         limit: z.number().int().min(1).max(100).default(20),
-      },
+      }),
       annotations: { readOnlyHint: true },
     },
-    async ({ q, spaceId, limit }, { authInfo }) =>
+    async ({ q, spaceId, limit }, { http }) =>
       runWithWorkspace(
-        authInfo,
+        http?.authInfo,
         async ({ db, workspaceId, userId, userRole }) => {
           const accessFilter = await buildAccessiblePagesFilter(db, {
             workspaceId,
@@ -118,14 +118,14 @@ export function registerSearchTools(server: McpServer) {
       title: 'Page head',
       description:
         'Read the first N lines of a page. Useful for previewing without loading full content.',
-      inputSchema: {
+      inputSchema: z.object({
         id: z.string().uuid(),
         lines: z.number().int().min(1).max(2000).default(50),
-      },
+      }),
       annotations: { readOnlyHint: true },
     },
-    async ({ id, lines }, { authInfo }) =>
-      runWithWorkspaceSession(authInfo, async (ctx) => {
+    async ({ id, lines }, { http }) =>
+      runWithWorkspaceSession(http?.authInfo, async (ctx) => {
         const page = await loadPageContent(ctx, id);
         if (!page) return errorText('Page not found');
         const split = page.content.split('\n');
@@ -143,14 +143,14 @@ export function registerSearchTools(server: McpServer) {
     {
       title: 'Page tail',
       description: 'Read the last N lines of a page.',
-      inputSchema: {
+      inputSchema: z.object({
         id: z.string().uuid(),
         lines: z.number().int().min(1).max(2000).default(50),
-      },
+      }),
       annotations: { readOnlyHint: true },
     },
-    async ({ id, lines }, { authInfo }) =>
-      runWithWorkspaceSession(authInfo, async (ctx) => {
+    async ({ id, lines }, { http }) =>
+      runWithWorkspaceSession(http?.authInfo, async (ctx) => {
         const page = await loadPageContent(ctx, id);
         if (!page) return errorText('Page not found');
         const split = page.content.split('\n');
@@ -169,15 +169,15 @@ export function registerSearchTools(server: McpServer) {
       title: 'Page section by line range',
       description:
         'Read a specific line range from a page (1-indexed, inclusive). Use this to fetch a section after locating it with page_grep.',
-      inputSchema: {
+      inputSchema: z.object({
         id: z.string().uuid(),
         startLine: z.number().int().min(1),
         endLine: z.number().int().min(1),
-      },
+      }),
       annotations: { readOnlyHint: true },
     },
-    async ({ id, startLine, endLine }, { authInfo }) =>
-      runWithWorkspaceSession(authInfo, async (ctx) => {
+    async ({ id, startLine, endLine }, { http }) =>
+      runWithWorkspaceSession(http?.authInfo, async (ctx) => {
         if (endLine < startLine)
           return errorText('endLine must be >= startLine');
         if (endLine - startLine + 1 > 2000) {
@@ -204,13 +204,13 @@ export function registerSearchTools(server: McpServer) {
       title: 'Page outline',
       description:
         'List all Markdown headings in a page with their nesting path and 1-indexed startLine/endLine ranges. Use this to navigate long pages before calling page_section.',
-      inputSchema: {
+      inputSchema: z.object({
         id: z.string().uuid(),
-      },
+      }),
       annotations: { readOnlyHint: true },
     },
-    async ({ id }, { authInfo }) =>
-      runWithWorkspaceSession(authInfo, async (ctx) => {
+    async ({ id }, { http }) =>
+      runWithWorkspaceSession(http?.authInfo, async (ctx) => {
         const page = await loadPageContent(ctx, id);
         if (!page) return errorText('Page not found');
         const totalLines = page.content.split('\n').length;
@@ -230,7 +230,7 @@ export function registerSearchTools(server: McpServer) {
       title: 'Grep within a page',
       description:
         'Search within a single page using a regex or literal string and return matching lines with optional surrounding context, heading path, and parsed GFM table row headers.',
-      inputSchema: {
+      inputSchema: z.object({
         id: z.string().uuid(),
         pattern: z.string().min(1).max(200),
         regex: z
@@ -248,14 +248,14 @@ export function registerSearchTools(server: McpServer) {
           .default(0)
           .describe('Lines of context to include before/after each match'),
         maxMatches: z.number().int().min(1).max(500).default(50),
-      },
+      }),
       annotations: { readOnlyHint: true },
     },
     async (
       { id, pattern, regex, ignoreCase, contextLines, maxMatches },
-      { authInfo }
+      { http }
     ) =>
-      runWithWorkspaceSession(authInfo, async (ctx) => {
+      runWithWorkspaceSession(http?.authInfo, async (ctx) => {
         const page = await loadPageContent(ctx, id);
         if (!page) return errorText('Page not found');
 
@@ -324,16 +324,16 @@ export function registerSearchTools(server: McpServer) {
       title: 'Substring search within a page',
       description:
         'Find all occurrences of a substring within a page and return character offsets plus the line each match falls on. Use page_grep for line-oriented matches with context.',
-      inputSchema: {
+      inputSchema: z.object({
         id: z.string().uuid(),
         query: z.string().min(1),
         ignoreCase: z.boolean().default(true),
         maxMatches: z.number().int().min(1).max(500).default(100),
-      },
+      }),
       annotations: { readOnlyHint: true },
     },
-    async ({ id, query, ignoreCase, maxMatches }, { authInfo }) =>
-      runWithWorkspaceSession(authInfo, async (ctx) => {
+    async ({ id, query, ignoreCase, maxMatches }, { http }) =>
+      runWithWorkspaceSession(http?.authInfo, async (ctx) => {
         const page = await loadPageContent(ctx, id);
         if (!page) return errorText('Page not found');
 
