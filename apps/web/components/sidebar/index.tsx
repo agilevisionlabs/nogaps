@@ -13,6 +13,7 @@ import type {
   SidebarPageItem,
   SidebarWorkspaceSummary,
 } from '@/server/sidebar-bootstrap';
+import { spaceColor } from '@/lib/space-color';
 import { PageTree } from './page-tree';
 import {
   Plus,
@@ -31,6 +32,10 @@ import {
   LayoutGrid,
   AlertCircle,
   X,
+  MoreHorizontal,
+  Pencil,
+  SlidersHorizontal,
+  Trash2,
 } from 'lucide-react';
 import { signOut } from 'next-auth/react';
 import { SearchDialog, openCommandPalette } from '@/components/search-dialog';
@@ -118,26 +123,6 @@ function getDropTargetLabel(
   return title ? `page ${title}` : 'target page';
 }
 
-/** Deterministic palette for space dots (when no icon/emoji is set). */
-const SPACE_COLORS = [
-  '#7f77dd',
-  '#e06c75',
-  '#e5c07b',
-  '#61afef',
-  '#56b6c2',
-  '#c678dd',
-  '#98c379',
-  '#d19a66',
-];
-
-function spaceColor(id: string): string {
-  let hash = 0;
-  for (let i = 0; i < id.length; i++) {
-    hash = (hash * 31 + id.charCodeAt(i)) | 0;
-  }
-  return SPACE_COLORS[Math.abs(hash) % SPACE_COLORS.length];
-}
-
 const EMPTY_PAGES: SidebarPageItem[] = [];
 
 function getUserInitials(name?: string | null, email?: string | null): string {
@@ -156,7 +141,6 @@ function getUserInitials(name?: string | null, email?: string | null): string {
   }
   return '?';
 }
-
 export function Sidebar({
   initialWorkspace,
   forceExpanded = false,
@@ -414,6 +398,7 @@ export function Sidebar({
 
   const isCollapsed = forceExpanded ? false : collapsed;
   const isGuest = workspace?.role === 'guest';
+  const isAdmin = workspace?.role === 'owner' || workspace?.role === 'admin';
   const currentUser = workspace?.currentUser;
 
   /* ---- Collapsed: narrow strip with expand button ---- */
@@ -773,6 +758,7 @@ export function Sidebar({
                     workspaceSlug={workspaceSlug}
                     workspaceId={workspaceId}
                     isGuest={isGuest}
+                    isAdmin={isAdmin}
                     pathname={pathname}
                     pendingMovePageIds={pendingMovePageIds}
                   />
@@ -952,6 +938,7 @@ function SpaceWithPages({
   workspaceSlug,
   workspaceId,
   isGuest,
+  isAdmin,
   pathname,
   pendingMovePageIds,
 }: {
@@ -967,15 +954,33 @@ function SpaceWithPages({
   workspaceSlug: string;
   workspaceId: string;
   isGuest: boolean;
+  isAdmin: boolean;
   pathname: string;
   pendingMovePageIds: ReadonlySet<string>;
 }) {
   const [expanded, setExpanded] = useState(true);
   const [hovered, setHovered] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [renaming, setRenaming] = useState(false);
+  const [renameValue, setRenameValue] = useState(space.name);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const renameInputRef = useRef<HTMLInputElement>(null);
   const isActive = pathname.startsWith(`/${workspaceSlug}/${space.slug}`);
   const router = useRouter();
   const utils = trpc.useUtils();
   const canEdit = Boolean(space.canEdit);
+  const showOverflowMenu = isAdmin || (!isGuest && canEdit);
+
+  useEffect(() => {
+    if (renaming) {
+      const id = window.requestAnimationFrame(() => {
+        renameInputRef.current?.focus();
+        renameInputRef.current?.select();
+      });
+      return () => window.cancelAnimationFrame(id);
+    }
+  }, [renaming]);
 
   const { setNodeRef: setDropRef, isOver } = useDroppable({
     id: `space:${space.id}`,
@@ -1008,6 +1013,38 @@ function SpaceWithPages({
     },
   });
 
+  const updateSpace = trpc.space.update.useMutation({
+    onSuccess: () => {
+      setActionError(null);
+      setRenaming(false);
+      utils.space.list.invalidate();
+      utils.workspace.bootstrap.invalidate({ workspaceId });
+      utils.space.getBySlug.invalidate({ workspaceId, slug: space.slug });
+    },
+    onError: (err) => {
+      setActionError(formatTrpcError(err, 'Failed to rename space'));
+      setRenaming(false);
+    },
+  });
+
+  const deleteSpace = trpc.space.delete.useMutation({
+    onSuccess: () => {
+      setActionError(null);
+      setConfirmingDelete(false);
+      setMenuOpen(false);
+      utils.space.list.invalidate();
+      utils.workspace.bootstrap.invalidate({ workspaceId });
+      if (isActive) {
+        router.push(`/${workspaceSlug}`);
+      }
+    },
+    onError: (err) => {
+      setActionError(formatTrpcError(err, 'Failed to delete space'));
+      setConfirmingDelete(false);
+      setMenuOpen(false);
+    },
+  });
+
   async function handleCreatePage(e: React.MouseEvent) {
     e.stopPropagation();
     await flushPendingPageSaves();
@@ -1017,6 +1054,44 @@ function SpaceWithPages({
       title: 'Untitled',
       content: '',
     });
+  }
+
+  function handleRenameSubmit() {
+    if (!renaming) return;
+    const trimmed = renameValue.trim();
+    if (!trimmed || trimmed === space.name) {
+      setRenaming(false);
+      setRenameValue(space.name);
+      return;
+    }
+    setActionError(null);
+    updateSpace.mutate({
+      workspaceId,
+      spaceId: space.id,
+      name: trimmed,
+    });
+  }
+
+  function handleRenameKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      handleRenameSubmit();
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      setRenaming(false);
+      setRenameValue(space.name);
+    }
+  }
+
+  function handleDeleteSelect(e: Event) {
+    if (!confirmingDelete) {
+      e.preventDefault();
+      setConfirmingDelete(true);
+      return;
+    }
+    e.preventDefault();
+    if (deleteSpace.isPending) return;
+    deleteSpace.mutate({ workspaceId, spaceId: space.id });
   }
 
   const hasPages = Boolean(pages && pages.length > 0);
@@ -1034,7 +1109,7 @@ function SpaceWithPages({
           transition: 'background 120ms',
           background: isOver
             ? 'var(--accent-light)'
-            : hovered
+            : hovered || menuOpen
               ? 'var(--bg-primary)'
               : 'transparent',
           outline: isOver ? '2px solid var(--accent-text)' : 'none',
@@ -1085,88 +1160,97 @@ function SpaceWithPages({
           />
         )}
 
-        {/* Space color dot */}
-        <span
-          aria-hidden="true"
-          style={{
-            width: 12,
-            height: 12,
-            borderRadius: 3,
-            background: spaceColor(space.id),
-            flexShrink: 0,
-            marginRight: 8,
-          }}
-        />
-
-        {/* Space name as link */}
-        <Link
-          href={`/${workspaceSlug}/${space.slug}`}
-          className="flex items-center gap-1"
-          style={{
-            flex: 1,
-            minWidth: 0,
-            overflow: 'hidden',
-            textOverflow: 'ellipsis',
-            whiteSpace: 'nowrap',
-            fontSize: 13,
-            fontWeight: isActive ? 500 : 400,
-            color: isActive ? 'var(--text-primary)' : 'var(--text-secondary)',
-            textDecoration: 'none',
-          }}
-        >
-          <span className="truncate">{space.name}</span>
-          {space.visibility === 'private' && (
-            <span title="Private space" className="inline-flex shrink-0">
-              <Lock
-                aria-label="Private space"
-                style={{
-                  width: 11,
-                  height: 11,
-                  color: 'var(--text-tertiary)',
-                }}
-              />
-            </span>
-          )}
-        </Link>
-
-        {/* Export space as ZIP (visible on hover/focus-within/mobile for non-guest editors) */}
-        {!isGuest && canEdit && (
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              window.open(`/api/export/space/${space.id}`, '_blank');
-            }}
-            aria-label={`Export ${space.name} as ZIP`}
-            title="Export as ZIP"
-            className="opacity-0 group-hover/space:opacity-100 group-focus-within/space:opacity-100 max-md:opacity-100 transition-opacity"
+        {/* Space icon or deterministic color dot */}
+        {space.icon ? (
+          <span
+            aria-hidden="true"
             style={{
-              width: 20,
-              height: 20,
+              width: 14,
+              height: 14,
               display: 'inline-flex',
               alignItems: 'center',
               justifyContent: 'center',
+              fontSize: 12,
+              lineHeight: 1,
               flexShrink: 0,
-              background: 'transparent',
-              border: 'none',
-              padding: 0,
-              cursor: 'pointer',
-              color: 'var(--text-tertiary)',
-              borderRadius: 4,
+              marginRight: 6,
             }}
-            onMouseEnter={(e) =>
-              (e.currentTarget.style.background = 'var(--bg-tertiary)')
-            }
-            onMouseLeave={(e) =>
-              (e.currentTarget.style.background = 'transparent')
-            }
           >
-            <Download style={{ width: 12, height: 12 }} />
-          </button>
+            {space.icon}
+          </span>
+        ) : (
+          <span
+            aria-hidden="true"
+            style={{
+              width: 12,
+              height: 12,
+              borderRadius: 3,
+              background: spaceColor(space.id),
+              flexShrink: 0,
+              marginRight: 8,
+            }}
+          />
+        )}
+
+        {/* Space name (inline rename input or link) */}
+        {renaming ? (
+          <input
+            ref={renameInputRef}
+            type="text"
+            value={renameValue}
+            onChange={(e) => setRenameValue(e.target.value)}
+            onKeyDown={handleRenameKeyDown}
+            onBlur={handleRenameSubmit}
+            disabled={updateSpace.isPending}
+            aria-label="Space name"
+            style={{
+              flex: 1,
+              minWidth: 0,
+              fontSize: 13,
+              fontWeight: isActive ? 500 : 400,
+              color: 'var(--text-primary)',
+              background: 'var(--bg-primary)',
+              border: '1px solid var(--accent)',
+              borderRadius: 'var(--radius-sm)',
+              padding: '0 4px',
+              outline: 'none',
+              lineHeight: 1.4,
+            }}
+          />
+        ) : (
+          <Link
+            href={`/${workspaceSlug}/${space.slug}`}
+            className="flex items-center gap-1"
+            style={{
+              flex: 1,
+              minWidth: 0,
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
+              fontSize: 13,
+              fontWeight: isActive ? 500 : 400,
+              color: isActive ? 'var(--text-primary)' : 'var(--text-secondary)',
+              textDecoration: 'none',
+            }}
+          >
+            <span className="truncate">{space.name}</span>
+            {space.visibility === 'private' && (
+              <span title="Private space" className="inline-flex shrink-0">
+                <Lock
+                  aria-label="Private space"
+                  style={{
+                    width: 11,
+                    height: 11,
+                    color: 'var(--text-tertiary)',
+                  }}
+                />
+              </span>
+            )}
+          </Link>
         )}
 
         {/* + New page button (visible on hover/focus-within/mobile when user can edit space) */}
-        {canEdit && (
+        {canEdit && !renaming && (
           <button
             type="button"
             onClick={handleCreatePage}
@@ -1187,6 +1271,7 @@ function SpaceWithPages({
               cursor: createPage.isPending ? 'default' : 'pointer',
               color: 'var(--text-tertiary)',
               borderRadius: 4,
+              ...(menuOpen ? { opacity: 1 } : {}),
             }}
             onMouseEnter={(e) =>
               (e.currentTarget.style.background = 'var(--bg-tertiary)')
@@ -1205,7 +1290,170 @@ function SpaceWithPages({
             )}
           </button>
         )}
+
+        {/* Space overflow menu (admins: manage + export; non-admin editors: export only) */}
+        {showOverflowMenu && !renaming && (
+          <DropdownMenu.Root
+            open={menuOpen}
+            onOpenChange={(open) => {
+              setMenuOpen(open);
+              if (!open) {
+                setConfirmingDelete(false);
+              }
+            }}
+          >
+            <DropdownMenu.Trigger asChild>
+              <button
+                type="button"
+                onClick={(e) => e.stopPropagation()}
+                aria-label={`Space actions for ${space.name}`}
+                title="Space actions"
+                className="opacity-0 group-hover/space:opacity-100 group-focus-within/space:opacity-100 max-md:opacity-100 transition-opacity"
+                style={{
+                  width: 20,
+                  height: 20,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  flexShrink: 0,
+                  background: menuOpen ? 'var(--bg-tertiary)' : 'transparent',
+                  border: 'none',
+                  padding: 0,
+                  cursor: 'pointer',
+                  color: menuOpen
+                    ? 'var(--text-primary)'
+                    : 'var(--text-tertiary)',
+                  borderRadius: 4,
+                  marginLeft: 2,
+                  ...(menuOpen ? { opacity: 1 } : {}),
+                }}
+                onMouseEnter={(e) =>
+                  (e.currentTarget.style.background = 'var(--bg-tertiary)')
+                }
+                onMouseLeave={(e) => {
+                  if (!menuOpen) {
+                    e.currentTarget.style.background = 'transparent';
+                  }
+                }}
+              >
+                <MoreHorizontal style={{ width: 14, height: 14 }} />
+              </button>
+            </DropdownMenu.Trigger>
+
+            <DropdownMenu.Portal>
+              <DropdownMenu.Content
+                align="end"
+                sideOffset={4}
+                style={{
+                  width: 184,
+                  background: 'var(--bg-primary)',
+                  border: '0.5px solid var(--border-mid)',
+                  borderRadius: 'var(--radius-lg)',
+                  boxShadow:
+                    '0 4px 12px rgba(0, 0, 0, 0.08), 0 1px 3px rgba(0, 0, 0, 0.04)',
+                  padding: 4,
+                  zIndex: 50,
+                }}
+              >
+                {isAdmin && (
+                  <>
+                    <DropdownMenu.Item
+                      onSelect={() => {
+                        setActionError(null);
+                        setRenameValue(space.name);
+                        setRenaming(true);
+                      }}
+                      className="flex items-center gap-2 rounded-md px-2.5 py-1.5 text-[13px] outline-none transition-colors hover:bg-[var(--bg-secondary)] focus:bg-[var(--bg-secondary)]"
+                      style={{
+                        color: 'var(--text-secondary)',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <Pencil
+                        className="h-3.5 w-3.5 shrink-0"
+                        style={{ color: 'var(--text-tertiary)' }}
+                      />
+                      <span>Rename space</span>
+                    </DropdownMenu.Item>
+
+                    <DropdownMenu.Item
+                      onSelect={() => {
+                        router.push(
+                          `/${workspaceSlug}/settings/spaces?space=${space.id}`
+                        );
+                      }}
+                      className="flex items-center gap-2 rounded-md px-2.5 py-1.5 text-[13px] outline-none transition-colors hover:bg-[var(--bg-secondary)] focus:bg-[var(--bg-secondary)]"
+                      style={{
+                        color: 'var(--text-secondary)',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <SlidersHorizontal
+                        className="h-3.5 w-3.5 shrink-0"
+                        style={{ color: 'var(--text-tertiary)' }}
+                      />
+                      <span>Space settings</span>
+                    </DropdownMenu.Item>
+                  </>
+                )}
+
+                <DropdownMenu.Item
+                  onSelect={() => {
+                    window.open(`/api/export/space/${space.id}`, '_blank');
+                  }}
+                  className="flex items-center gap-2 rounded-md px-2.5 py-1.5 text-[13px] outline-none transition-colors hover:bg-[var(--bg-secondary)] focus:bg-[var(--bg-secondary)]"
+                  style={{
+                    color: 'var(--text-secondary)',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <Download
+                    className="h-3.5 w-3.5 shrink-0"
+                    style={{ color: 'var(--text-tertiary)' }}
+                  />
+                  <span>Export as ZIP</span>
+                </DropdownMenu.Item>
+
+                {isAdmin && (
+                  <>
+                    <DropdownMenu.Separator
+                      style={{
+                        height: 0.5,
+                        background: 'var(--border-mid)',
+                        margin: '4px 6px',
+                      }}
+                    />
+
+                    <DropdownMenu.Item
+                      onSelect={handleDeleteSelect}
+                      className="flex items-center gap-2 rounded-md px-2.5 py-1.5 text-[13px] text-[var(--danger-text)] outline-none transition-colors hover:bg-[var(--danger-bg-subtle)] focus:bg-[var(--danger-bg-subtle)]"
+                      style={{ cursor: 'pointer' }}
+                    >
+                      {deleteSpace.isPending ? (
+                        <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
+                      ) : (
+                        <Trash2 className="h-3.5 w-3.5 shrink-0" />
+                      )}
+                      <span>
+                        {confirmingDelete ? 'Confirm delete?' : 'Delete space'}
+                      </span>
+                    </DropdownMenu.Item>
+                  </>
+                )}
+              </DropdownMenu.Content>
+            </DropdownMenu.Portal>
+          </DropdownMenu.Root>
+        )}
       </div>
+
+      {actionError && (
+        <p
+          role="alert"
+          className="px-2 py-0.5 text-[11px] text-[var(--error-text)]"
+        >
+          {actionError}
+        </p>
+      )}
 
       {/* Pages underneath */}
       {expanded && hasPages && pages && (

@@ -865,7 +865,7 @@ test.describe('UX Audit Remediation E2E Suite (F-01 through F-30)', () => {
       ).toBeVisible();
 
       // F-13: Admin cannot assign/modify admin role
-      await adminPage.goto(`/${wsSlug}/settings`);
+      await adminPage.goto(`/${wsSlug}/settings/members`);
       const memberRoleSelectByAdmin = adminPage.getByLabel(
         'Role for Member User'
       );
@@ -876,7 +876,7 @@ test.describe('UX Audit Remediation E2E Suite (F-01 through F-30)', () => {
       await expect(adminPage.getByLabel('Role for Admin User')).toHaveCount(0);
 
       // F-12, F-13, F-14: Owner settings self-guards + invite conflict/replace/accept
-      await ownerPage.goto(`/${wsSlug}/settings`);
+      await ownerPage.goto(`/${wsSlug}/settings/members`);
       await expect(ownerPage.getByLabel('Role for owner')).toHaveCount(0);
       await expect(ownerPage.getByLabel('Remove Admin User')).toBeVisible();
 
