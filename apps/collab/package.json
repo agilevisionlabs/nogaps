@@ -11,7 +11,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@hocuspocus/server": "^2.15.0",
+    "@hocuspocus/server": "^4.11.0",
     "@hocuspocus/extension-database": "^2.15.0",
     "@hocuspocus/extension-redis": "^4.11.0",
     "dotenv": "^18.0.10",
