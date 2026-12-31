@@ -16,7 +16,7 @@
     "@dnd-kit/utilities": "^3.2.2",
     "@milkdown/core": "^7.6.0",
     "@milkdown/ctx": "^7.6.0",
-    "@milkdown/plugin-block": "^7.6.0",
+    "@milkdown/plugin-block": "^7.28.1",
     "@milkdown/plugin-clipboard": "^7.6.0",
     "@milkdown/plugin-collab": "^7.6.0",
     "@milkdown/plugin-cursor": "^7.6.0",
