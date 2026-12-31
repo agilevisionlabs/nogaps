@@ -157,7 +157,7 @@ function SearchPageContent() {
           </p>
           <Link
             href="/dashboard"
-            className="mt-4 inline-block text-sm font-medium text-[var(--accent)] underline"
+            className="mt-4 inline-block text-sm font-medium text-[var(--accent-text)] underline"
           >
             Go to dashboard
           </Link>
@@ -218,7 +218,7 @@ function SearchPageContent() {
               maxLength={MAX_QUERY_LENGTH}
               placeholder="Search pages..."
               aria-label="Search pages"
-              className="w-full rounded-lg border border-[var(--border-mid)] bg-[var(--bg-primary)] py-2.5 pl-10 pr-4 text-sm text-[var(--text-primary)] placeholder-[var(--text-tertiary)] shadow-sm transition-colors focus:border-[var(--accent)]"
+              className="w-full rounded-lg border border-[var(--border-mid)] bg-[var(--bg-primary)] py-2.5 pl-10 pr-4 text-sm text-[var(--text-primary)] placeholder-[var(--text-tertiary)] shadow-sm transition-colors focus:border-[var(--accent-text)]"
               autoFocus
             />
           </div>

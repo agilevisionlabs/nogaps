@@ -298,7 +298,7 @@ function SimpleMessage({ title, body }: { title: string; body: string }) {
       <Link
         href="/login"
         className="mt-5 text-xs font-medium underline-offset-2 hover:underline"
-        style={{ color: 'var(--accent)' }}
+        style={{ color: 'var(--accent-text)' }}
       >
         Sign in
       </Link>

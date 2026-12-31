@@ -279,7 +279,7 @@ export function CommentThread({
                 </button>
               </div>
               {updateComment.error && (
-                <p className="mt-1 text-xs text-red-600">
+                <p className="mt-1 text-xs text-[var(--text-danger)]">
                   {updateComment.error.message}
                 </p>
               )}
@@ -320,7 +320,7 @@ export function CommentThread({
                     ? 'var(--accent-light)'
                     : 'transparent',
                   color: thumbsReaction?.reactedByMe
-                    ? 'var(--accent)'
+                    ? 'var(--accent-text)'
                     : 'var(--text-tertiary)',
                 }}
               >
@@ -344,7 +344,7 @@ export function CommentThread({
                       ? 'var(--accent-light)'
                       : 'var(--bg-secondary)',
                     color: r.reactedByMe
-                      ? 'var(--accent)'
+                      ? 'var(--accent-text)'
                       : 'var(--text-secondary)',
                   }}
                 >
@@ -427,7 +427,7 @@ export function CommentThread({
                         })
                       }
                       disabled={deleteComment.isPending}
-                      className="rounded px-1.5 py-0.5 text-xs font-medium text-red-600 hover:bg-red-50 disabled:opacity-50"
+                      className="rounded px-1.5 py-0.5 text-xs font-medium text-[var(--text-danger)] hover:bg-red-50 disabled:opacity-50 dark:hover:bg-red-950/30"
                     >
                       {deleteComment.isPending
                         ? 'Deleting...'
@@ -449,7 +449,7 @@ export function CommentThread({
                     onClick={() => setConfirmingDelete(true)}
                     disabled={deleteComment.isPending}
                     aria-label="Delete comment"
-                    className="flex items-center gap-1 text-xs hover:text-red-600"
+                    className="flex items-center gap-1 text-xs hover:text-[var(--text-danger)]"
                     style={{ color: 'var(--text-tertiary)' }}
                   >
                     <Trash2 className="h-3 w-3" />
@@ -503,7 +503,7 @@ export function CommentThread({
             </button>
           </div>
           {createComment.error && (
-            <p className="mt-1 text-xs text-red-600">
+            <p className="mt-1 text-xs text-[var(--text-danger)]">
               {createComment.error.message}
             </p>
           )}

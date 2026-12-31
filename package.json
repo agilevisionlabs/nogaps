@@ -36,6 +36,7 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "typecheck": "turbo typecheck",
+    "test:contrast": "tsx --tsconfig apps/web/tsconfig.json --test tests/a11y/theme-contrast.test.ts",
     "test:security": "tsx --tsconfig apps/web/tsconfig.json --test --test-force-exit tests/security/*.test.ts",
     "test:security:unit": "tsx --tsconfig apps/web/tsconfig.json --test --test-force-exit tests/security/crypto-markdown-storage.test.ts tests/security/mcp-tools.test.ts tests/security/vps-hosting.test.ts",
     "e2e": "playwright test",

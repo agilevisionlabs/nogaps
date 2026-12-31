@@ -159,17 +159,23 @@ export function PasswordGate({ slug }: { slug: string }) {
               color: 'var(--text-primary)',
               border:
                 wrongPassword || rateLimited
-                  ? '1px solid #d85a30'
+                  ? '1px solid var(--text-danger)'
                   : '0.5px solid var(--border-mid)',
             }}
           />
           {wrongPassword && (
-            <p role="alert" className="mt-1.5 text-sm text-red-600">
+            <p
+              role="alert"
+              className="mt-1.5 text-sm text-[var(--text-danger)]"
+            >
               Incorrect password. Please try again.
             </p>
           )}
           {rateLimited && (
-            <p role="alert" className="mt-1.5 text-sm text-red-600">
+            <p
+              role="alert"
+              className="mt-1.5 text-sm text-[var(--text-danger)]"
+            >
               {error.message}
             </p>
           )}
