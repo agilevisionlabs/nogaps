@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { trpc } from '@/lib/trpc';
 import { Loader2, Plus } from 'lucide-react';
+import { FormField } from '@/components/ui/form-field';
 
 /**
  * Workspace home — redirects to the first page of the first space.
@@ -168,20 +169,28 @@ function EmptyWorkspace({
           Spaces organize your pages by topic or team.
         </p>
 
-        <form onSubmit={handleSubmit} className="mt-6">
-          <input
-            type="text"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="e.g. Engineering, Product, Design"
-            autoFocus
-            className="block w-full rounded-md px-3 py-2 text-sm shadow-sm focus:outline-none focus:ring-1"
-            style={{
-              border: '1px solid var(--border-mid)',
-              color: 'var(--text-primary)',
-              backgroundColor: 'var(--bg-primary)',
-            }}
-          />
+        <form onSubmit={handleSubmit} className="mt-6 text-left">
+          <FormField
+            label="Space name"
+            required
+            error={createSpace.error?.message}
+          >
+            {(controlProps) => (
+              <input
+                {...controlProps}
+                type="text"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="e.g. Engineering, Product, Design"
+                className="block w-full rounded-md px-3 py-2 text-sm shadow-sm focus:outline-none focus:ring-1"
+                style={{
+                  border: '1px solid var(--border-mid)',
+                  color: 'var(--text-primary)',
+                  backgroundColor: 'var(--bg-primary)',
+                }}
+              />
+            )}
+          </FormField>
           <button
             type="submit"
             disabled={createSpace.isPending || !name.trim()}
@@ -195,11 +204,6 @@ function EmptyWorkspace({
             )}
             Create space
           </button>
-          {createSpace.error && (
-            <p className="mt-2 text-xs text-red-600">
-              {createSpace.error.message}
-            </p>
-          )}
         </form>
       </div>
     </div>

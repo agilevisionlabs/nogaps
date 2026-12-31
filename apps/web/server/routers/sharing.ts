@@ -617,6 +617,7 @@ export const sharingRouter = router({
       );
       const result = await loadPublishedPage(input.slug, input.password, {
         unlockCookieValue: cookieVal,
+        includeNavLinks: false,
       });
 
       switch (result.status) {
