@@ -17,11 +17,18 @@ import { useCollabUrl } from '@/components/runtime-config';
 import { useDocumentTitle } from '@/lib/use-document-title';
 import { openMobileNav, registerCustomMobileHeader } from '@/lib/mobile-nav';
 import { registerPendingSaveFlusher } from '@/lib/pending-save-coordinator';
+import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import {
   MilkdownEditor,
   type MilkdownEditorHandle,
 } from '@/components/editor/milkdown-editor';
 import { charCount, wordCount } from '@/components/editor/text-metrics';
+import {
+  DEFAULT_EDITOR_FORMATTING_STATE,
+  areFormattingStatesEqual,
+  type ActiveBlockType,
+  type EditorFormattingState,
+} from '@/components/editor/formatting-state';
 import type {
   CollabConnectionStatus,
   CollabPeer,
@@ -36,7 +43,8 @@ import {
   List,
   ListOrdered,
   Link2,
-  Info,
+  Quote,
+  ChevronDown,
   Check,
   Menu,
   X,
@@ -122,7 +130,14 @@ function getInitials(name: string): string {
 }
 
 function callCmd<P>(editor: Editor, command: { key: CmdKey<P> }, payload?: P) {
-  editor.action((ctx) => ctx.get(commandsCtx).call(command.key, payload));
+  editor.action((ctx) => {
+    ctx.get(commandsCtx).call(command.key, payload);
+    try {
+      ctx.get(editorViewCtx).focus();
+    } catch {
+      // Ignore if editor view is not mounted
+    }
+  });
 }
 
 /* ─── styles (inline objects for elements that need CSS vars) ────────── */
@@ -466,6 +481,7 @@ function PageViewContent() {
           basePath={basePath}
           view={view}
           commentCount={page.commentCount ?? 0}
+          canEdit={page.canEdit}
         />
       </header>
 
@@ -745,21 +761,25 @@ function FmtBtn({
   children,
   title,
   ariaLabel,
+  active,
   style: extraStyle,
   onClick,
 }: {
   children: React.ReactNode;
   title?: string;
   ariaLabel?: string;
+  active?: boolean;
   style?: React.CSSProperties;
   onClick?: () => void;
 }) {
   return (
     <button
       type="button"
+      onMouseDown={(e) => e.preventDefault()}
       onClick={onClick}
       title={title}
       aria-label={ariaLabel ?? title}
+      aria-pressed={active}
       style={{
         display: 'inline-flex',
         alignItems: 'center',
@@ -767,30 +787,69 @@ function FmtBtn({
         minWidth: 28,
         padding: '4px 7px',
         fontSize: 13,
-        color: 'var(--text-secondary)',
-        background: 'none',
+        color: active ? 'var(--purple-text)' : 'var(--text-secondary)',
+        background: active ? 'var(--accent-light)' : 'none',
         border: 'none',
         borderRadius: 5,
         cursor: 'pointer',
+        transition: 'background 120ms, color 120ms',
         ...extraStyle,
       }}
-      className="hover:bg-[var(--bg-secondary)] hover:!text-[var(--text-primary)]"
+      className={
+        active
+          ? 'hover:opacity-90'
+          : 'hover:bg-[var(--bg-secondary)] hover:!text-[var(--text-primary)]'
+      }
     >
       {children}
     </button>
   );
 }
 
+const BLOCK_TYPE_LABELS: Record<ActiveBlockType, string> = {
+  body: 'Body',
+  h2: 'Heading 2',
+  h3: 'Heading 3',
+  code_block: 'Code block',
+};
+
+const BLOCK_TYPE_ITEMS: Array<{
+  value: 'body' | 'h2' | 'h3';
+  label: string;
+  run: (editor: Editor) => void;
+}> = [
+  {
+    value: 'body',
+    label: 'Body',
+    run: (editor) => callCmd(editor, turnIntoTextCommand),
+  },
+  {
+    value: 'h2',
+    label: 'Heading 2',
+    run: (editor) => callCmd(editor, wrapInHeadingCommand, 2),
+  },
+  {
+    value: 'h3',
+    label: 'Heading 3',
+    run: (editor) => callCmd(editor, wrapInHeadingCommand, 3),
+  },
+];
+
 const FormatToolbar = memo(function FormatToolbar({
+  formattingState,
   onCommand,
 }: {
+  formattingState: EditorFormattingState;
   onCommand: (fn: (editor: Editor) => void) => void;
 }) {
+  const [blockMenuOpen, setBlockMenuOpen] = useState(false);
   const [linkPopoverOpen, setLinkPopoverOpen] = useState(false);
   const [linkUrl, setLinkUrl] = useState('');
   const [linkError, setLinkError] = useState<string | null>(null);
+  const restoreEditorFocusRef = useRef(false);
   const linkPopoverRef = useRef<HTMLDivElement | null>(null);
   const linkInputRef = useRef<HTMLInputElement | null>(null);
+  const activeBlockLabel = BLOCK_TYPE_LABELS[formattingState.blockType];
 
   useEffect(() => {
     if (!linkPopoverOpen) return;
@@ -846,48 +905,122 @@ const FormatToolbar = memo(function FormatToolbar({
       role="toolbar"
       aria-label="Formatting toolbar"
     >
-      {/* Block type select */}
-      <select
-        aria-label="Block type"
-        defaultValue="body"
-        onChange={(e) => {
-          const val = e.target.value;
-          onCommand((editor) => {
-            if (val === 'body') {
-              callCmd(editor, turnIntoTextCommand);
-            } else if (val === 'h2') {
-              callCmd(editor, wrapInHeadingCommand, 2);
-            } else if (val === 'h3') {
-              callCmd(editor, wrapInHeadingCommand, 3);
-            } else if (val === 'code') {
-              callCmd(editor, createCodeBlockCommand, '');
-            }
-          });
-        }}
-        style={{
-          appearance: 'none',
-          WebkitAppearance: 'none',
-          background: 'none',
-          border: 'none',
-          fontSize: 13,
-          color: 'var(--text-secondary)',
-          padding: '4px 7px',
-          borderRadius: 5,
-          cursor: 'pointer',
-          outline: 'none',
-        }}
-        className="hover:bg-[var(--bg-secondary)]"
-      >
-        <option value="body">Body</option>
-        <option value="h2">Heading 2</option>
-        <option value="h3">Heading 3</option>
-        <option value="code">Code</option>
-      </select>
+      {/* Block type dropdown */}
+      <DropdownMenu.Root open={blockMenuOpen} onOpenChange={setBlockMenuOpen}>
+        <DropdownMenu.Trigger asChild>
+          <button
+            type="button"
+            aria-label="Block type"
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 5,
+              background: 'var(--bg-secondary)',
+              border: 'none',
+              fontSize: 13,
+              fontWeight: 500,
+              color: 'var(--text-primary)',
+              padding: '4px 8px',
+              borderRadius: 5,
+              cursor: 'pointer',
+              whiteSpace: 'nowrap',
+              transition: 'background 120ms',
+            }}
+            className="hover:bg-[var(--bg-tertiary)]"
+          >
+            <span>{activeBlockLabel}</span>
+            <ChevronDown
+              aria-hidden="true"
+              style={{
+                width: 14,
+                height: 14,
+                color: 'var(--text-secondary)',
+                flexShrink: 0,
+              }}
+            />
+          </button>
+        </DropdownMenu.Trigger>
+
+        <DropdownMenu.Portal>
+          <DropdownMenu.Content
+            align="start"
+            sideOffset={4}
+            onCloseAutoFocus={(event) => {
+              if (restoreEditorFocusRef.current) {
+                restoreEditorFocusRef.current = false;
+                event.preventDefault();
+                onCommand((editor) => {
+                  try {
+                    editor.action((ctx) => ctx.get(editorViewCtx).focus());
+                  } catch {
+                    // Ignore
+                  }
+                });
+              }
+            }}
+            style={{
+              minWidth: 152,
+              background: 'var(--bg-primary)',
+              border: '0.5px solid var(--border-mid)',
+              borderRadius: 'var(--radius-lg)',
+              boxShadow:
+                '0 4px 12px rgba(0, 0, 0, 0.08), 0 1px 3px rgba(0, 0, 0, 0.04)',
+              padding: 4,
+              zIndex: 50,
+            }}
+          >
+            {BLOCK_TYPE_ITEMS.map((item) => {
+              const isSelected = formattingState.blockType === item.value;
+              return (
+                <DropdownMenu.Item
+                  key={item.value}
+                  onSelect={() => {
+                    restoreEditorFocusRef.current = true;
+                    onCommand((editor) => item.run(editor));
+                  }}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 8,
+                    fontSize: 13,
+                    fontWeight: isSelected ? 500 : 400,
+                    padding: '6px 10px',
+                    color: isSelected
+                      ? 'var(--purple-text)'
+                      : 'var(--text-secondary)',
+                    background: isSelected
+                      ? 'var(--accent-light)'
+                      : 'transparent',
+                    borderRadius: 'var(--radius-sm)',
+                    cursor: 'pointer',
+                    outline: 'none',
+                  }}
+                  className={
+                    isSelected
+                      ? ''
+                      : 'data-[highlighted]:bg-[var(--bg-secondary)] data-[highlighted]:text-[var(--text-primary)]'
+                  }
+                >
+                  <span>{item.label}</span>
+                  {isSelected && (
+                    <Check
+                      aria-hidden="true"
+                      style={{ width: 13, height: 13, flexShrink: 0 }}
+                    />
+                  )}
+                </DropdownMenu.Item>
+              );
+            })}
+          </DropdownMenu.Content>
+        </DropdownMenu.Portal>
+      </DropdownMenu.Root>
 
       <FmtSep />
 
       <FmtBtn
         title="Bold"
+        active={formattingState.strong}
         style={{ fontWeight: 'bold' }}
         onClick={() =>
           onCommand((editor) => callCmd(editor, toggleStrongCommand))
@@ -897,6 +1030,7 @@ const FormatToolbar = memo(function FormatToolbar({
       </FmtBtn>
       <FmtBtn
         title="Italic"
+        active={formattingState.emphasis}
         style={{ fontStyle: 'italic' }}
         onClick={() =>
           onCommand((editor) => callCmd(editor, toggleEmphasisCommand))
@@ -906,6 +1040,7 @@ const FormatToolbar = memo(function FormatToolbar({
       </FmtBtn>
       <FmtBtn
         title="Strikethrough"
+        active={formattingState.strike_through}
         style={{ textDecoration: 'line-through' }}
         onClick={() =>
           onCommand((editor) => callCmd(editor, toggleStrikethroughCommand))
@@ -918,6 +1053,7 @@ const FormatToolbar = memo(function FormatToolbar({
 
       <FmtBtn
         title="Bullet list"
+        active={formattingState.bullet_list}
         onClick={() =>
           onCommand((editor) => callCmd(editor, wrapInBulletListCommand))
         }
@@ -926,6 +1062,7 @@ const FormatToolbar = memo(function FormatToolbar({
       </FmtBtn>
       <FmtBtn
         title="Numbered list"
+        active={formattingState.ordered_list}
         onClick={() =>
           onCommand((editor) => callCmd(editor, wrapInOrderedListCommand))
         }
@@ -937,6 +1074,7 @@ const FormatToolbar = memo(function FormatToolbar({
 
       <FmtBtn
         title="Blockquote"
+        active={formattingState.blockquote}
         onClick={() =>
           onCommand((editor) => {
             editor.action((ctx) => {
@@ -954,14 +1092,16 @@ const FormatToolbar = memo(function FormatToolbar({
               } else {
                 ctx.get(commandsCtx).call(wrapInBlockquoteCommand.key);
               }
+              view.focus();
             });
           })
         }
       >
-        <Info style={{ width: 15, height: 15 }} />
+        <Quote style={{ width: 15, height: 15 }} />
       </FmtBtn>
       <FmtBtn
         title="Code block"
+        active={formattingState.blockType === 'code_block'}
         style={{ fontFamily: 'var(--font-mono)', fontSize: 12 }}
         onClick={() =>
           onCommand((editor) => callCmd(editor, createCodeBlockCommand, ''))
@@ -981,6 +1121,7 @@ const FormatToolbar = memo(function FormatToolbar({
       <div ref={linkPopoverRef} className="relative">
         <FmtBtn
           title="Insert link"
+          active={formattingState.link}
           onClick={() => {
             setLinkError(null);
             setLinkPopoverOpen((open) => !open);
@@ -1054,13 +1195,15 @@ const ViewTabBar = memo(function ViewTabBar({
   basePath,
   view,
   commentCount,
+  canEdit,
 }: {
   basePath: string;
   view: string | null;
   commentCount: number;
+  canEdit: boolean;
 }) {
   const tabs = [
-    { label: 'Edit', href: basePath, active: !view },
+    { label: canEdit ? 'Edit' : 'View', href: basePath, active: !view },
     {
       label: 'History',
       href: `${basePath}?view=history`,
@@ -1418,6 +1561,9 @@ function PageEditor({
   const [copiedContent, setCopiedContent] = useState(false);
   const [collabPeers, setCollabPeers] = useState<CollabPeer[]>([]);
   const [editorResetNonce, setEditorResetNonce] = useState(0);
+  const [formattingState, setFormattingState] = useState<EditorFormattingState>(
+    DEFAULT_EDITOR_FORMATTING_STATE
+  );
 
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const titleSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -1486,6 +1632,15 @@ function PageEditor({
     const editor = getEditor.current?.();
     if (editor) fn(editor);
   }, []);
+
+  const handleFormattingStateChange = useCallback(
+    (next: EditorFormattingState) => {
+      setFormattingState((prev) =>
+        areFormattingStatesEqual(prev, next) ? prev : next
+      );
+    },
+    []
+  );
 
   const currentFilePathRef = useRef(initialFilePath);
   const [currentFilePath, setCurrentFilePath] = useState(initialFilePath);
@@ -1999,7 +2154,12 @@ function PageEditor({
   return (
     <>
       {/* Format toolbar */}
-      {canEdit && <FormatToolbar onCommand={execCommand} />}
+      {canEdit && (
+        <FormatToolbar
+          formattingState={formattingState}
+          onCommand={execCommand}
+        />
+      )}
 
       {/* Editor area */}
       <div
@@ -2264,6 +2424,9 @@ function PageEditor({
             editorHandleRef={editorHandleRef}
             className="borderless"
             onEditorReady={handleEditorReady}
+            onFormattingStateChange={
+              canEdit ? handleFormattingStateChange : undefined
+            }
             onCollabStatusChange={handleCollabStatusChange}
             onCollabPeersChange={setCollabPeers}
             onCollabAuthError={handleCollabAuthError}
