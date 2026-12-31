@@ -37,6 +37,7 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "typecheck": "turbo typecheck",
+    "test:contrast": "tsx --tsconfig apps/web/tsconfig.json --test tests/a11y/theme-contrast.test.ts",
     "test:security": "tsx --tsconfig apps/web/tsconfig.json --test --test-force-exit tests/security/*.test.ts",
     "test:security:unit": "tsx --tsconfig apps/web/tsconfig.json --test --test-force-exit packages/storage/src/git-backend.test.ts tests/security/crypto-markdown-storage.test.ts tests/security/export-streaming.test.ts tests/security/markdown-render.test.ts tests/security/mcp-tools.test.ts tests/security/published-page-caching.test.ts tests/security/s3-client-pool.test.ts tests/security/search-plain-text.test.ts tests/security/vps-hosting.test.ts tests/security/with-workspace-reentrancy.test.ts tests/security/workspace-provisioning.test.ts",
     "e2e": "playwright test",

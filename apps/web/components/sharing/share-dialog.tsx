@@ -502,7 +502,7 @@ function InvitePeopleSection({
       )}
 
       {addPermission.error && (
-        <p className="mt-1 text-xs text-red-600">
+        <p className="mt-1 text-xs text-[var(--text-danger)]">
           {formatTrpcError(addPermission.error)}
         </p>
       )}
@@ -585,7 +585,7 @@ function InvitePeopleSection({
           </div>
 
           {inviteToPage.error && !pendingConflict && (
-            <p className="text-xs text-red-600" role="alert">
+            <p className="text-xs text-[var(--text-danger)]" role="alert">
               {formatTrpcError(inviteToPage.error)}
             </p>
           )}
@@ -761,7 +761,7 @@ function InvitePeopleSection({
                         })
                       }
                       disabled={removePermission.isPending}
-                      className="rounded px-2 py-1 text-xs font-medium text-red-600 hover:bg-red-50 disabled:opacity-50"
+                      className="rounded px-2 py-1 text-xs font-medium text-[var(--text-danger)] hover:bg-red-50 disabled:opacity-50 dark:hover:bg-red-950/30"
                     >
                       {removePermission.isPending ? 'Removing...' : 'Confirm'}
                     </button>
@@ -780,7 +780,7 @@ function InvitePeopleSection({
                     type="button"
                     onClick={() => setConfirmingRemoveId(perm.id)}
                     disabled={removePermission.isPending}
-                    className="rounded-md p-1 transition-colors hover:bg-red-50 hover:text-red-600 disabled:opacity-50"
+                    className="rounded-md p-1 transition-colors hover:bg-red-50 hover:text-[var(--text-danger)] disabled:opacity-50 dark:hover:bg-red-950/30"
                     style={{ color: 'var(--text-tertiary)' }}
                     title="Remove access"
                     aria-label={`Remove access for ${label}`}
@@ -870,7 +870,7 @@ function InvitePeopleSection({
                         })
                       }
                       disabled={revokeInvitation.isPending}
-                      className="rounded px-2 py-1 text-xs font-medium text-red-600 hover:bg-red-50 disabled:opacity-50"
+                      className="rounded px-2 py-1 text-xs font-medium text-[var(--text-danger)] hover:bg-red-50 disabled:opacity-50 dark:hover:bg-red-950/30"
                     >
                       {revokeInvitation.isPending ? 'Revoking...' : 'Confirm'}
                     </button>
@@ -889,7 +889,7 @@ function InvitePeopleSection({
                     type="button"
                     onClick={() => setConfirmingRevokeId(inv.id)}
                     disabled={revokeInvitation.isPending}
-                    className="rounded-md p-1 transition-colors hover:bg-red-50 hover:text-red-600 disabled:opacity-50"
+                    className="rounded-md p-1 transition-colors hover:bg-red-50 hover:text-[var(--text-danger)] disabled:opacity-50 dark:hover:bg-red-950/30"
                     style={{ color: 'var(--text-tertiary)' }}
                     title="Revoke invite"
                     aria-label={`Revoke invite for ${inv.email}`}
@@ -904,7 +904,7 @@ function InvitePeopleSection({
       )}
 
       {revokeInvitation.error && (
-        <p className="mt-1.5 text-xs text-red-600" role="alert">
+        <p className="mt-1.5 text-xs text-[var(--text-danger)]" role="alert">
           {formatTrpcError(revokeInvitation.error)}
         </p>
       )}
@@ -1129,7 +1129,7 @@ function CopyLinkSection({
       )}
 
       {createLink.error && (
-        <p className="mt-1.5 text-xs text-red-600">
+        <p className="mt-1.5 text-xs text-[var(--text-danger)]">
           {formatTrpcError(createLink.error)}
         </p>
       )}
@@ -1182,7 +1182,9 @@ function CopyLinkSection({
                       className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px]"
                       style={{
                         backgroundColor: 'var(--bg-primary)',
-                        color: expired ? '#d85a30' : 'var(--text-tertiary)',
+                        color: expired
+                          ? 'var(--text-danger)'
+                          : 'var(--text-tertiary)',
                       }}
                     >
                       <Clock className="h-2.5 w-2.5" />
@@ -1227,7 +1229,7 @@ function CopyLinkSection({
                           })
                         }
                         disabled={deleteLink.isPending}
-                        className="rounded px-1.5 py-0.5 text-[11px] font-medium text-red-600 hover:bg-red-50 disabled:opacity-50"
+                        className="rounded px-1.5 py-0.5 text-[11px] font-medium text-[var(--text-danger)] hover:bg-red-50 disabled:opacity-50 dark:hover:bg-red-950/30"
                       >
                         {deleteLink.isPending ? 'Removing...' : 'Confirm'}
                       </button>
@@ -1246,7 +1248,7 @@ function CopyLinkSection({
                       onClick={() => setConfirmDeleteLinkId(link.id)}
                       aria-label="Delete share link"
                       title="Delete share link"
-                      className="rounded p-1 hover:bg-red-50 hover:text-red-600"
+                      className="rounded p-1 hover:bg-red-50 hover:text-[var(--text-danger)] dark:hover:bg-red-950/30"
                       style={{ color: 'var(--text-tertiary)' }}
                     >
                       <Trash2 className="h-3.5 w-3.5" />
@@ -1411,7 +1413,7 @@ function MakePublicSection({
               type="button"
               onClick={() => setConfirmUnpublish(true)}
               disabled={deleteLink.isPending}
-              className="mt-4 w-full px-4 py-2 text-sm font-medium text-red-600 hover:bg-red-50 disabled:opacity-50"
+              className="mt-4 w-full px-4 py-2 text-sm font-medium text-[var(--text-danger)] hover:bg-red-50 disabled:opacity-50 dark:hover:bg-red-950/30"
               style={{
                 border: '1px solid var(--border-mid)',
                 borderRadius: 'var(--radius-md)',
@@ -1465,7 +1467,7 @@ function MakePublicSection({
           </button>
 
           {createLink.error && (
-            <p className="mt-1 text-xs text-red-600">
+            <p className="mt-1 text-xs text-[var(--text-danger)]">
               {formatTrpcError(createLink.error)}
             </p>
           )}
