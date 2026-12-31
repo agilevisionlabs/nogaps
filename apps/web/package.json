@@ -19,7 +19,7 @@
     "@milkdown/plugin-block": "^7.6.0",
     "@milkdown/plugin-clipboard": "^7.6.0",
     "@milkdown/plugin-collab": "^7.6.0",
-    "@milkdown/plugin-cursor": "^7.6.0",
+    "@milkdown/plugin-cursor": "^7.28.1",
     "@milkdown/plugin-history": "^7.6.0",
     "@milkdown/plugin-listener": "^7.6.0",
     "@milkdown/plugin-slash": "^7.6.0",
