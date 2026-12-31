@@ -317,7 +317,7 @@ const PageTreeNode = memo(function PageTreeNode({
         opacity: isDragging ? 0.3 : 1,
         background: isOver ? 'var(--accent-light)' : 'transparent',
         borderLeft: isOver
-          ? '2px solid var(--accent)'
+          ? '2px solid var(--accent-text)'
           : '2px solid transparent',
         borderRadius: 'var(--radius-sm)',
       }}
@@ -611,7 +611,7 @@ const PageTreeNode = memo(function PageTreeNode({
                   style={{
                     fontSize: 13,
                     padding: '6px 12px',
-                    color: '#d85a30',
+                    color: 'var(--text-danger)',
                     borderRadius: 'var(--radius-sm)',
                     cursor: 'pointer',
                     outline: 'none',
@@ -634,7 +634,7 @@ const PageTreeNode = memo(function PageTreeNode({
       {renameError && (
         <p
           role="alert"
-          className="px-2 py-0.5 text-[11px] text-red-600"
+          className="px-2 py-0.5 text-[11px] text-[var(--text-danger)]"
           style={{ paddingLeft: `${paddingLeft + 16}px` }}
         >
           {renameError}

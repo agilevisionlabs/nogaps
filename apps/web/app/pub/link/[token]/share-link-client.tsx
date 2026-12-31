@@ -84,7 +84,7 @@ export function ShareLinkClient({
         <Link
           href="/login"
           className="mt-5 text-xs font-medium underline-offset-2 hover:underline"
-          style={{ color: 'var(--accent)' }}
+          style={{ color: 'var(--accent-text)' }}
         >
           Sign in
         </Link>
@@ -143,7 +143,7 @@ export function ShareLinkClient({
                     background: 'var(--bg-primary)',
                     color: 'var(--text-primary)',
                     border: errorMessage
-                      ? '1px solid #d85a30'
+                      ? '1px solid var(--text-danger)'
                       : '0.5px solid var(--border-mid)',
                   }}
                 />

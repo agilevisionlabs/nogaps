@@ -118,7 +118,7 @@ function SimpleMessage({ title, body }: { title: string; body: string }) {
         <Link
           href="/"
           className="underline-offset-2 hover:underline"
-          style={{ color: 'var(--accent)' }}
+          style={{ color: 'var(--accent-text)' }}
         >
           Go home
         </Link>
