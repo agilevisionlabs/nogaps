@@ -43,6 +43,13 @@
       "when": 1776181546663,
       "tag": "0005_ux_remediation",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1798711622958,
+      "tag": "0006_composite_lookup_indexes",
+      "breakpoints": true
     }
   ]
 }

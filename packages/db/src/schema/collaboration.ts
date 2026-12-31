@@ -49,6 +49,10 @@ export const comments = pgTable(
       table.workspaceId,
       table.pageId
     ),
+    index('comments_workspace_id_parent_id_idx').on(
+      table.workspaceId,
+      table.parentId
+    ),
     foreignKey({
       name: 'comments_workspace_page_fk',
       columns: [table.workspaceId, table.pageId],
