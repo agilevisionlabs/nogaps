@@ -1,9 +1,9 @@
 import 'server-only';
 
-import { eq, and, isNull, or, gt, asc } from 'drizzle-orm';
+import { eq, and, isNull, isNotNull, ne, or, gt, asc, sql } from 'drizzle-orm';
 
-import { adminDb, withWorkspace } from '@nogaps/db';
-import { shareLinks, pages, spaces, workspaces } from '@nogaps/db';
+import { adminDb, withWorkspace, type Database } from '@nogaps/db';
+import { shareLinks, pages, workspaces } from '@nogaps/db';
 import { parsePage, renderMarkdown } from '@nogaps/markdown';
 
 import { signAttachmentShareToken } from './attachment-share-token';
@@ -65,6 +65,8 @@ export async function renderMarkdownWithAttachmentShareToken(opts: {
   });
 }
 
+export const MAX_PUBLISHED_NAV_LINKS = 50;
+
 export type PublishedPageOk = {
   status: 'ok';
   title: string;
@@ -76,6 +78,7 @@ export type PublishedPageOk = {
   updatedAt: string;
   authors: string[];
   passwordHashVersion: string | null;
+  navLinks: PublishedNavLink[];
 };
 
 export type PublishedPageResult =
@@ -87,7 +90,7 @@ export type PublishedPageResult =
   | { status: 'unsupported' };
 
 export type ShareLinkPageResult =
-  | Omit<PublishedPageOk, 'passwordHashVersion'>
+  | Omit<PublishedPageOk, 'passwordHashVersion' | 'navLinks'>
   | { status: 'needs-password' }
   | { status: 'expired' }
   | { status: 'not-found' }
@@ -99,6 +102,13 @@ export type PublishedNavLink = {
   slug: string;
   href: string;
   isChild: boolean;
+};
+
+export type PublishedPageDeps = {
+  adminDb?: typeof adminDb;
+  withWorkspace?: typeof withWorkspace;
+  createStorageBackend?: typeof createWorkspaceStorageBackend;
+  now?: () => Date;
 };
 
 function extractDescription(markdown: string, max = 160): string {
@@ -142,17 +152,82 @@ function extractDescription(markdown: string, max = 160): string {
   return plain.slice(0, max - 1).trimEnd() + '\u2026';
 }
 
+async function queryPublishedNavLinks(
+  db: Database,
+  opts: {
+    workspaceId: string;
+    spaceId: string;
+    currentPageId: string;
+    currentSlug: string | null;
+    now: Date;
+  }
+): Promise<PublishedNavLink[]> {
+  const conditions = [
+    eq(shareLinks.workspaceId, opts.workspaceId),
+    eq(shareLinks.mode, 'published'),
+    eq(shareLinks.scope, 'page'),
+    isNull(shareLinks.passwordHash),
+    isNotNull(shareLinks.publishedSlug),
+    ne(pages.id, opts.currentPageId),
+    or(isNull(shareLinks.expiresAt), gt(shareLinks.expiresAt, opts.now)),
+    eq(pages.spaceId, opts.spaceId),
+    isNull(pages.deletedAt),
+  ];
+
+  if (opts.currentSlug) {
+    conditions.push(ne(shareLinks.publishedSlug, opts.currentSlug));
+  }
+
+  const rows = await db
+    .select({
+      id: pages.id,
+      title: pages.title,
+      parentPageId: pages.parentPageId,
+      publishedSlug: shareLinks.publishedSlug,
+    })
+    .from(shareLinks)
+    .innerJoin(pages, eq(shareLinks.pageId, pages.id))
+    .where(and(...conditions))
+    .orderBy(
+      sql`CASE WHEN ${pages.parentPageId} = ${opts.currentPageId} THEN 0 ELSE 1 END`,
+      asc(pages.sortOrder),
+      asc(pages.title)
+    )
+    .limit(MAX_PUBLISHED_NAV_LINKS);
+
+  const seenSlugs = new Set<string>();
+  const navLinks: PublishedNavLink[] = [];
+  for (const row of rows) {
+    if (!row.publishedSlug || row.publishedSlug === opts.currentSlug) continue;
+    if (seenSlugs.has(row.publishedSlug)) continue;
+    seenSlugs.add(row.publishedSlug);
+    navLinks.push({
+      id: row.id,
+      title: row.title,
+      slug: row.publishedSlug,
+      href: `/pub/${row.publishedSlug}`,
+      isChild: row.parentPageId === opts.currentPageId,
+    });
+  }
+
+  return navLinks;
+}
+
 async function renderLinkPageOk(
-  link: typeof shareLinks.$inferSelect
+  link: typeof shareLinks.$inferSelect,
+  workspace: typeof workspaces.$inferSelect,
+  opts?: {
+    includeNavLinks?: boolean;
+    currentSlug?: string | null;
+    deps?: PublishedPageDeps;
+  }
 ): Promise<PublishedPageOk | { status: 'not-found' }> {
-  const [workspace] = await adminDb
-    .select()
-    .from(workspaces)
-    .where(eq(workspaces.id, link.workspaceId));
+  const runWithWorkspace = opts?.deps?.withWorkspace ?? withWorkspace;
+  const createStorage =
+    opts?.deps?.createStorageBackend ?? createWorkspaceStorageBackend;
+  const now = opts?.deps?.now?.() ?? new Date();
 
-  if (!workspace) return { status: 'not-found' };
-
-  const page = await withWorkspace(workspace.id, async (db) => {
+  const loaded = await runWithWorkspace(workspace.id, async (db) => {
     const [found] = await db
       .select()
       .from(pages)
@@ -162,13 +237,28 @@ async function renderLinkPageOk(
           eq(pages.workspaceId, workspace.id),
           isNull(pages.deletedAt)
         )
-      );
-    return found;
+      )
+      .limit(1);
+
+    if (!found) return null;
+
+    const navLinks = opts?.includeNavLinks
+      ? await queryPublishedNavLinks(db, {
+          workspaceId: workspace.id,
+          spaceId: found.spaceId,
+          currentPageId: found.id,
+          currentSlug: opts.currentSlug ?? link.publishedSlug,
+          now,
+        })
+      : [];
+
+    return { page: found, navLinks };
   });
 
-  if (!page) return { status: 'not-found' };
+  if (!loaded) return { status: 'not-found' };
 
-  const backend = createWorkspaceStorageBackend(workspace);
+  const { page, navLinks } = loaded;
+  const backend = createStorage(workspace);
   const raw = await backend.readFile(page.filePath);
   const parsed = parsePage(raw.toString('utf-8'));
 
@@ -194,24 +284,39 @@ async function renderLinkPageOk(
     passwordHashVersion: link.passwordHash
       ? getPasswordVersion(link.passwordHash)
       : null,
+    navLinks,
   };
 }
 
 export async function loadPublishedPage(
   slug: string,
   password?: string,
-  opts?: { unlockCookieValue?: string }
+  opts?: {
+    unlockCookieValue?: string;
+    includeNavLinks?: boolean;
+    deps?: PublishedPageDeps;
+  }
 ): Promise<PublishedPageResult> {
-  const [link] = await adminDb
-    .select()
-    .from(shareLinks)
-    .where(eq(shareLinks.publishedSlug, slug));
+  const dbAdmin = opts?.deps?.adminDb ?? adminDb;
+  const now = opts?.deps?.now?.() ?? new Date();
 
-  if (!link || link.mode !== 'published') {
+  const [row] = await dbAdmin
+    .select({
+      link: shareLinks,
+      workspace: workspaces,
+    })
+    .from(shareLinks)
+    .innerJoin(workspaces, eq(shareLinks.workspaceId, workspaces.id))
+    .where(eq(shareLinks.publishedSlug, slug))
+    .limit(1);
+
+  if (!row || row.link.mode !== 'published') {
     return { status: 'not-found' };
   }
 
-  if (link.expiresAt && link.expiresAt < new Date()) {
+  const { link, workspace } = row;
+
+  if (link.expiresAt && link.expiresAt < now) {
     return { status: 'expired' };
   }
 
@@ -239,23 +344,37 @@ export async function loadPublishedPage(
     return { status: 'unsupported' };
   }
 
-  return renderLinkPageOk(link);
+  return renderLinkPageOk(link, workspace, {
+    includeNavLinks: opts?.includeNavLinks ?? true,
+    currentSlug: slug,
+    deps: opts?.deps,
+  });
 }
 
 export async function loadShareLinkPageByToken(
   token: string,
-  opts?: { unlockCookieValue?: string }
+  opts?: { unlockCookieValue?: string; deps?: PublishedPageDeps }
 ): Promise<ShareLinkPageResult> {
-  const [link] = await adminDb
-    .select()
-    .from(shareLinks)
-    .where(eq(shareLinks.token, token));
+  const dbAdmin = opts?.deps?.adminDb ?? adminDb;
+  const now = opts?.deps?.now?.() ?? new Date();
 
-  if (!link) {
+  const [row] = await dbAdmin
+    .select({
+      link: shareLinks,
+      workspace: workspaces,
+    })
+    .from(shareLinks)
+    .innerJoin(workspaces, eq(shareLinks.workspaceId, workspaces.id))
+    .where(eq(shareLinks.token, token))
+    .limit(1);
+
+  if (!row) {
     return { status: 'not-found' };
   }
 
-  if (link.expiresAt && link.expiresAt < new Date()) {
+  const { link, workspace } = row;
+
+  if (link.expiresAt && link.expiresAt < now) {
     return { status: 'expired' };
   }
 
@@ -277,85 +396,18 @@ export async function loadShareLinkPageByToken(
     return { status: 'unsupported' };
   }
 
-  const rendered = await renderLinkPageOk(link);
+  const rendered = await renderLinkPageOk(link, workspace, {
+    includeNavLinks: false,
+    deps: opts?.deps,
+  });
   if (rendered.status === 'not-found') {
     return rendered;
   }
 
-  const { passwordHashVersion: _pwVer, ...rest } = rendered;
+  const {
+    passwordHashVersion: _pwVer,
+    navLinks: _navLinks,
+    ...rest
+  } = rendered;
   return rest;
-}
-
-export async function loadPublishedNavLinks(
-  slug: string
-): Promise<PublishedNavLink[]> {
-  const [currentLink] = await adminDb
-    .select()
-    .from(shareLinks)
-    .where(
-      and(eq(shareLinks.publishedSlug, slug), eq(shareLinks.mode, 'published'))
-    );
-
-  if (!currentLink || !currentLink.pageId) {
-    return [];
-  }
-
-  const now = new Date();
-  const rows = await withWorkspace(currentLink.workspaceId, async (db) => {
-    const [currentPage] = await db
-      .select({ id: pages.id, spaceId: pages.spaceId })
-      .from(pages)
-      .where(
-        and(
-          eq(pages.id, currentLink.pageId!),
-          eq(pages.workspaceId, currentLink.workspaceId),
-          isNull(pages.deletedAt)
-        )
-      );
-
-    if (!currentPage) {
-      return [];
-    }
-
-    return db
-      .select({
-        id: pages.id,
-        title: pages.title,
-        parentPageId: pages.parentPageId,
-        publishedSlug: shareLinks.publishedSlug,
-      })
-      .from(shareLinks)
-      .innerJoin(pages, eq(shareLinks.pageId, pages.id))
-      .innerJoin(spaces, eq(pages.spaceId, spaces.id))
-      .where(
-        and(
-          eq(shareLinks.workspaceId, currentLink.workspaceId),
-          eq(shareLinks.mode, 'published'),
-          eq(shareLinks.scope, 'page'),
-          isNull(shareLinks.passwordHash),
-          or(isNull(shareLinks.expiresAt), gt(shareLinks.expiresAt, now)),
-          eq(pages.spaceId, currentPage.spaceId),
-          isNull(pages.deletedAt)
-        )
-      )
-      .orderBy(asc(pages.sortOrder), asc(pages.title));
-  });
-
-  const seenSlugs = new Set<string>();
-  const navLinks: PublishedNavLink[] = [];
-  for (const row of rows) {
-    if (!row.publishedSlug || row.publishedSlug === slug) continue;
-    if (seenSlugs.has(row.publishedSlug)) continue;
-    seenSlugs.add(row.publishedSlug);
-    navLinks.push({
-      id: row.id,
-      title: row.title,
-      slug: row.publishedSlug,
-      href: `/pub/${row.publishedSlug}`,
-      isChild: row.parentPageId === currentLink.pageId,
-    });
-  }
-
-  navLinks.sort((a, b) => Number(b.isChild) - Number(a.isChild));
-  return navLinks;
 }
