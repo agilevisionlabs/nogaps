@@ -57,7 +57,7 @@
     "ioredis": "^6.1.0",
     "ipaddr.js": "^2.5.0",
     "isomorphic-git": "^1.47.3",
-    "jose": "^5.9.0",
+    "jose": "^6.3.1",
     "jszip": "^3.10.1",
     "lib0": "^0.2.117",
     "lucide-react": "^0.460.0",
