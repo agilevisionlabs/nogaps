@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { trpc } from '@/lib/trpc';
 import { formatTrpcError } from '@/lib/format-error';
 import { Plus, Briefcase, ArrowRight, Loader2, Mail } from 'lucide-react';
+import { FormField } from '@/components/ui/form-field';
 
 const SLUG_PATTERN = /^[a-z0-9-]+$/;
 
@@ -333,83 +334,70 @@ function CreateWorkspaceForm({ onCancel }: { onCancel: () => void }) {
         Create workspace
       </h2>
 
-      <div>
-        <label
-          htmlFor="ws-name"
-          className="block text-sm font-medium"
-          style={{ color: 'var(--text-secondary)' }}
-        >
-          Name
-        </label>
-        <input
-          id="ws-name"
-          type="text"
-          value={name}
-          onChange={(e) => {
-            setName(e.target.value);
-            if (validationError) setValidationError(null);
-          }}
-          placeholder="My Team"
-          className="mt-1 block w-full rounded-md px-3 py-1.5 text-sm shadow-sm focus:outline-none focus:ring-1"
-          style={{
-            border: '1px solid var(--border-mid)',
-            color: 'var(--text-primary)',
-            backgroundColor: 'var(--bg-primary)',
-          }}
-          onFocus={(e) => {
-            e.currentTarget.style.borderColor = 'var(--accent)';
-            e.currentTarget.style.boxShadow = '0 0 0 1px var(--accent)';
-          }}
-          onBlur={(e) => {
-            e.currentTarget.style.borderColor = 'var(--border-mid)';
-            e.currentTarget.style.boxShadow = 'none';
-          }}
-        />
-      </div>
+      <FormField id="ws-name" label="Name" required>
+        {(controlProps) => (
+          <input
+            {...controlProps}
+            type="text"
+            value={name}
+            onChange={(e) => {
+              setName(e.target.value);
+              if (validationError) setValidationError(null);
+            }}
+            placeholder="My Team"
+            className="block w-full rounded-md px-3 py-1.5 text-sm shadow-sm focus:outline-none focus:ring-1"
+            style={{
+              border: '1px solid var(--border-mid)',
+              color: 'var(--text-primary)',
+              backgroundColor: 'var(--bg-primary)',
+            }}
+            onFocus={(e) => {
+              e.currentTarget.style.borderColor = 'var(--accent)';
+              e.currentTarget.style.boxShadow = '0 0 0 1px var(--accent)';
+            }}
+            onBlur={(e) => {
+              e.currentTarget.style.borderColor = 'var(--border-mid)';
+              e.currentTarget.style.boxShadow = 'none';
+            }}
+          />
+        )}
+      </FormField>
 
-      <div>
-        <label
-          htmlFor="ws-slug"
-          className="block text-sm font-medium"
-          style={{ color: 'var(--text-secondary)' }}
-        >
-          Slug
-        </label>
-        <input
-          id="ws-slug"
-          type="text"
-          value={finalSlug}
-          onChange={(e) => {
-            setSlugEdited(true);
-            setSlug(e.target.value);
-            if (validationError) setValidationError(null);
-          }}
-          placeholder="my-team"
-          className="mt-1 block w-full rounded-md px-3 py-1.5 text-sm shadow-sm focus:outline-none focus:ring-1"
-          style={{
-            border: '1px solid var(--border-mid)',
-            color: 'var(--text-primary)',
-            backgroundColor: 'var(--bg-primary)',
-          }}
-          onFocus={(e) => {
-            e.currentTarget.style.borderColor = 'var(--accent)';
-            e.currentTarget.style.boxShadow = '0 0 0 1px var(--accent)';
-          }}
-          onBlur={(e) => {
-            e.currentTarget.style.borderColor = 'var(--border-mid)';
-            e.currentTarget.style.boxShadow = 'none';
-          }}
-        />
-        <p className="mt-1 text-xs" style={{ color: 'var(--text-secondary)' }}>
-          URL-safe identifier. Use lowercase letters, numbers, and hyphens.
-        </p>
-      </div>
-
-      {errorMessage && (
-        <p role="alert" className="text-sm text-red-600">
-          {errorMessage}
-        </p>
-      )}
+      <FormField
+        id="ws-slug"
+        label="Slug"
+        required
+        hint="URL-safe identifier. Use lowercase letters, numbers, and hyphens."
+        error={errorMessage}
+      >
+        {(controlProps) => (
+          <input
+            {...controlProps}
+            type="text"
+            value={finalSlug}
+            onChange={(e) => {
+              setSlugEdited(true);
+              setSlug(e.target.value);
+              if (validationError) setValidationError(null);
+            }}
+            placeholder="my-team"
+            className="block w-full rounded-md px-3 py-1.5 text-sm shadow-sm focus:outline-none focus:ring-1"
+            style={{
+              border: '1px solid var(--border-mid)',
+              color: 'var(--text-primary)',
+              backgroundColor: 'var(--bg-primary)',
+            }}
+            onFocus={(e) => {
+              e.currentTarget.style.borderColor = 'var(--accent)';
+              e.currentTarget.style.boxShadow = '0 0 0 1px var(--accent)';
+            }}
+            onBlur={(e) => {
+              e.currentTarget.style.borderColor = 'var(--border-mid)';
+              e.currentTarget.style.boxShadow = 'none';
+            }}
+          />
+        )}
+      </FormField>
 
       <div className="flex items-center gap-2 pt-2">
         <button
