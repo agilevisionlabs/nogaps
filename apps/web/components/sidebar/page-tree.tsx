@@ -340,8 +340,31 @@ const PageTreeNode = memo(function PageTreeNode({
               : item
           )
         );
+        utils.workspace.bootstrap.setData({ workspaceId }, (prev) => {
+          if (!prev) return prev;
+          const spacePages = prev.pagesBySpaceId[spaceId];
+          if (!spacePages) return prev;
+          return {
+            ...prev,
+            pagesBySpaceId: {
+              ...prev.pagesBySpaceId,
+              [spaceId]: spacePages.map((item) =>
+                item.id === updated.id
+                  ? {
+                      ...item,
+                      title: updated.title,
+                      filePath: updated.filePath,
+                      lastModifiedAt:
+                        updated.lastModifiedAt ?? item.lastModifiedAt,
+                    }
+                  : item
+              ),
+            },
+          };
+        });
       }
       utils.page.list.invalidate({ workspaceId, spaceId });
+      utils.workspace.bootstrap.invalidate({ workspaceId });
       utils.page.getByPath.invalidate({ workspaceId });
       if (isActive && updated?.filePath) {
         const nextHref = buildPageHref(
@@ -363,6 +386,7 @@ const PageTreeNode = memo(function PageTreeNode({
     meta: { suppressGlobalErrorToast: true },
     onSuccess: () => {
       utils.page.list.invalidate();
+      utils.workspace.bootstrap.invalidate({ workspaceId });
       if (isActive) {
         const parent = page.parentPageId
           ? pageById.get(page.parentPageId)
@@ -396,6 +420,7 @@ const PageTreeNode = memo(function PageTreeNode({
     onSuccess: (newPage) => {
       setExpanded(true);
       utils.page.list.invalidate();
+      utils.workspace.bootstrap.invalidate({ workspaceId });
       router.push(buildPageHref(workspaceSlug, spaceSlug, newPage.filePath));
     },
     onError: (error, variables) => {
@@ -417,6 +442,7 @@ const PageTreeNode = memo(function PageTreeNode({
     meta: { suppressGlobalErrorToast: true },
     onSuccess: () => {
       utils.page.list.invalidate();
+      utils.workspace.bootstrap.invalidate({ workspaceId });
       utils.page.getByPath.invalidate();
     },
     onError: (error, variables) => {

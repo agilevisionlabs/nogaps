@@ -33,6 +33,7 @@ import {
   cleanupFailedWorkspaceProvisioning,
   provisionStarterWorkspace,
 } from '../workspace-provisioning';
+import { loadSidebarBootstrap } from '../sidebar-bootstrap';
 
 type AdminTx = Parameters<Parameters<typeof adminDb.transaction>[0]>[0];
 
@@ -168,6 +169,40 @@ export const workspaceRouter = router({
           name: currentUserRow?.name ?? ctx.user?.name ?? null,
           email: currentUserRow?.email ?? ctx.user?.email ?? '',
         },
+      };
+    }),
+
+  // ─── Batched sidebar bootstrap (workspace + spaces + grouped pages) ────
+  bootstrap: workspaceProcedure
+    .input(z.object({ workspaceId: z.string().uuid() }))
+    .query(async ({ ctx }) => {
+      const userId = ctx.user!.id!;
+      const userRole = ctx.membership.role as WorkspaceRole;
+
+      const { spaces, pagesBySpaceId } = await withWorkspace(
+        ctx.workspace.id,
+        async (db) =>
+          loadSidebarBootstrap(db, {
+            workspaceId: ctx.workspace.id,
+            userId,
+            userRole,
+          })
+      );
+
+      return {
+        workspace: {
+          id: ctx.workspace.id,
+          name: ctx.workspace.name,
+          slug: ctx.workspace.slug,
+          role: userRole,
+          currentUser: {
+            id: userId,
+            name: ctx.user?.name ?? null,
+            email: ctx.user?.email ?? '',
+          },
+        },
+        spaces,
+        pagesBySpaceId,
       };
     }),
 

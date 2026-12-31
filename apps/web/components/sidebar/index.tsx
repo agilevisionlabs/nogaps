@@ -9,6 +9,10 @@ import { flushPendingPageSaves } from '@/lib/pending-save-coordinator';
 import { formatTrpcError } from '@/lib/format-error';
 import { QueryErrorState } from '@/components/ui/query-error-state';
 import { toast } from '@/lib/toast-store';
+import type {
+  SidebarPageItem,
+  SidebarWorkspaceSummary,
+} from '@/server/sidebar-bootstrap';
 import { PageTree } from './page-tree';
 import {
   Plus,
@@ -62,10 +66,14 @@ function spaceColor(id: string): string {
   return SPACE_COLORS[Math.abs(hash) % SPACE_COLORS.length];
 }
 
+const EMPTY_PAGES: SidebarPageItem[] = [];
+
 export function Sidebar({
+  initialWorkspace,
   forceExpanded = false,
   renderSearchDialog = true,
 }: {
+  initialWorkspace?: SidebarWorkspaceSummary;
   forceExpanded?: boolean;
   renderSearchDialog?: boolean;
 } = {}) {
@@ -109,15 +117,35 @@ export function Sidebar({
   );
 
   const {
-    data: workspace,
-    isLoading: wsLoading,
+    data: fetchedWorkspace,
+    isLoading: fetchedWsLoading,
     error: wsError,
     refetch: refetchWorkspace,
     isFetching: wsFetching,
   } = trpc.workspace.getBySlug.useQuery(
     { slug: workspaceSlug },
-    { enabled: !!workspaceSlug }
+    { enabled: !!workspaceSlug && !initialWorkspace }
   );
+
+  const resolvedWorkspace = initialWorkspace ?? fetchedWorkspace;
+  const workspaceId = resolvedWorkspace?.id ?? '';
+
+  const {
+    data: bootstrapData,
+    isLoading: bootstrapLoading,
+    error: spacesError,
+    refetch: refetchSpaces,
+    isFetching: spacesFetching,
+  } = trpc.workspace.bootstrap.useQuery(
+    { workspaceId },
+    { enabled: !!workspaceId }
+  );
+
+  const workspace = bootstrapData?.workspace ?? resolvedWorkspace;
+  const wsLoading = !workspace && fetchedWsLoading;
+  const spaces = bootstrapData?.spaces;
+  const pagesBySpaceId = bootstrapData?.pagesBySpaceId;
+  const spacesLoading = bootstrapLoading && !bootstrapData;
 
   const {
     data: userWorkspaces,
@@ -125,21 +153,8 @@ export function Sidebar({
     refetch: refetchUserWorkspaces,
     isFetching: userWorkspacesFetching,
   } = trpc.workspace.list.useQuery(undefined, {
-    enabled: switcherOpen || !!workspace,
+    enabled: switcherOpen,
   });
-
-  const {
-    data: spaces,
-    isLoading: spacesLoading,
-    error: spacesError,
-    refetch: refetchSpaces,
-    isFetching: spacesFetching,
-  } = trpc.space.list.useQuery(
-    { workspaceId: workspace?.id ?? '' },
-    { enabled: !!workspace?.id }
-  );
-
-  const workspaceId = workspace?.id ?? '';
   const utils = trpc.useUtils();
 
   const movePage = trpc.page.move.useMutation({
@@ -153,6 +168,7 @@ export function Sidebar({
     },
     onSuccess: () => {
       utils.page.list.invalidate();
+      utils.workspace.bootstrap.invalidate({ workspaceId });
       utils.page.getByPath.invalidate();
     },
     onError: (error, variables) => {
@@ -545,6 +561,7 @@ export function Sidebar({
                   <SpaceWithPages
                     key={space.id}
                     space={space}
+                    pages={pagesBySpaceId?.[space.id] ?? EMPTY_PAGES}
                     workspaceSlug={workspaceSlug}
                     workspaceId={workspaceId}
                     isGuest={isGuest}
@@ -681,6 +698,7 @@ export function Sidebar({
 
 function SpaceWithPages({
   space,
+  pages,
   workspaceSlug,
   workspaceId,
   isGuest,
@@ -695,6 +713,7 @@ function SpaceWithPages({
     visibility?: string;
     canEdit?: boolean;
   };
+  pages: SidebarPageItem[];
   workspaceSlug: string;
   workspaceId: string;
   isGuest: boolean;
@@ -714,20 +733,11 @@ function SpaceWithPages({
     disabled: !canEdit,
   });
 
-  const {
-    data: pages,
-    error: pagesError,
-    refetch: refetchPages,
-    isFetching: pagesFetching,
-  } = trpc.page.list.useQuery(
-    { workspaceId, spaceId: space.id },
-    { enabled: !!workspaceId }
-  );
-
   const createPage = trpc.page.create.useMutation({
     meta: { suppressGlobalErrorToast: true },
     onSuccess: (newPage) => {
       utils.page.list.invalidate();
+      utils.workspace.bootstrap.invalidate({ workspaceId });
       const pagePath = newPage.filePath
         .replace(`${space.slug}/`, '')
         .replace(/\.md$/, '');
@@ -948,19 +958,6 @@ function SpaceWithPages({
       </div>
 
       {/* Pages underneath */}
-      {expanded && pagesError && (
-        <div style={{ marginLeft: 12, marginTop: 4 }}>
-          <QueryErrorState
-            variant="inline"
-            error={pagesError}
-            resource="page"
-            title="Unable to load pages"
-            message="Could not load pages for this space."
-            onRetry={refetchPages}
-            isRetrying={pagesFetching}
-          />
-        </div>
-      )}
       {expanded && hasPages && pages && (
         <div style={{ marginLeft: 4 }}>
           <PageTree
@@ -999,6 +996,7 @@ function CreateSpaceButton({ workspaceId }: { workspaceId: string }) {
     meta: { suppressGlobalErrorToast: true },
     onSuccess: () => {
       utils.space.list.invalidate();
+      utils.workspace.bootstrap.invalidate({ workspaceId });
       setName('');
       setIsPrivate(false);
       setShowForm(false);

@@ -150,12 +150,13 @@ export function SearchDialog({
 
   const { data: spaces } = trpc.space.list.useQuery(
     { workspaceId },
-    { enabled: !!workspaceId }
+    { enabled: open && !!workspaceId }
   );
 
   const movePage = trpc.page.move.useMutation({
     onSuccess: (updated) => {
       utils.page.list.invalidate();
+      utils.workspace.bootstrap.invalidate({ workspaceId });
       utils.page.getByPath.invalidate();
 
       const movedPageId =
