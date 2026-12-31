@@ -46,6 +46,8 @@ import { collab, collabServiceCtx } from '@milkdown/plugin-collab';
 import { history } from '@milkdown/plugin-history';
 import { clipboard } from '@milkdown/plugin-clipboard';
 import { listener, listenerCtx } from '@milkdown/plugin-listener';
+import { formatTrpcError } from '@/lib/format-error';
+import { toast } from '@/lib/toast-store';
 import { SlashProvider, slashFactory } from '@milkdown/plugin-slash';
 import { upload, uploadConfig } from '@milkdown/plugin-upload';
 import { $prose } from '@milkdown/utils';
@@ -428,7 +430,6 @@ function MilkdownEditorInner({
   const [selectedImage, setSelectedImage] = useState<SelectedImageState | null>(
     null
   );
-  const [uploadError, setUploadError] = useState<string | null>(null);
   const [slashQuery, setSlashQuery] = useState('');
   const [selectedSlashIndex, setSelectedSlashIndex] = useState(0);
   const [pageLinkPicker, setPageLinkPicker] = useState<{
@@ -558,6 +559,10 @@ function MilkdownEditorInner({
     }
   }, [filteredSlashCommands.length, selectedSlashIndex]);
 
+  const insertUploadedImagesRef = useRef<
+    (files: readonly File[], insertPos?: number | null) => Promise<void>
+  >(async () => {});
+
   const uploadImages = useCallback(
     async (files: readonly File[]): Promise<UploadedImage[]> => {
       const uploadContext = pageContextRef.current;
@@ -568,10 +573,17 @@ function MilkdownEditorInner({
       );
       if (imageFiles.length === 0) return [];
 
-      setUploadError(null);
+      const uploadingToastId = toast.loading({
+        title:
+          imageFiles.length > 1 ? 'Uploading images...' : 'Uploading image...',
+        description:
+          imageFiles.length === 1
+            ? imageFiles[0]?.name
+            : `${imageFiles.length} images`,
+      });
 
       try {
-        return await Promise.all(
+        const uploaded = await Promise.all(
           imageFiles.map(async (file) => {
             const formData = new FormData();
             formData.set('file', file);
@@ -612,10 +624,27 @@ function MilkdownEditorInner({
             };
           })
         );
+        toast.dismiss(uploadingToastId);
+        return uploaded;
       } catch (error) {
-        const message =
-          error instanceof Error ? error.message : 'Unable to upload image';
-        setUploadError(message);
+        toast.dismiss(uploadingToastId);
+        const description = formatTrpcError(
+          error instanceof Error ? error : undefined,
+          'Unable to upload image. Check your connection and try again.'
+        );
+        toast.error({
+          title:
+            imageFiles.length > 1
+              ? 'Could not upload images'
+              : 'Could not upload image',
+          description,
+          action: {
+            label: 'Retry',
+            onClick: () => {
+              void insertUploadedImagesRef.current(imageFiles, null);
+            },
+          },
+        });
         return [];
       }
     },
@@ -645,7 +674,10 @@ function MilkdownEditorInner({
 
         const imageNode = view.state.schema.nodes.image;
         if (!imageNode) {
-          setUploadError('Image nodes are not available in the editor schema.');
+          toast.error({
+            title: 'Could not insert image',
+            description: 'Image nodes are not available in the editor schema.',
+          });
           return;
         }
 
@@ -671,6 +703,10 @@ function MilkdownEditorInner({
     },
     [getLiveEditor, uploadImages]
   );
+
+  useEffect(() => {
+    insertUploadedImagesRef.current = insertUploadedImages;
+  }, [insertUploadedImages]);
 
   const openImagePicker = useCallback((insertPos?: number) => {
     pendingInsertPosRef.current =
@@ -1782,12 +1818,6 @@ function MilkdownEditorInner({
             imageToolbarElement
           )
         : null}
-
-      {uploadError ? (
-        <div className="milkdown-upload-error" role="alert">
-          {uploadError}
-        </div>
-      ) : null}
 
       {pageLinkPicker && pageContext ? (
         <PageLinkPicker

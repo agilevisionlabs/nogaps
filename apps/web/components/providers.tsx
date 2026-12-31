@@ -1,8 +1,23 @@
 'use client';
 
 import { useState } from 'react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import {
+  MutationCache,
+  QueryClient,
+  QueryClientProvider,
+} from '@tanstack/react-query';
 import { trpc, createTRPCClient } from '@/lib/trpc';
+import { formatTrpcError } from '@/lib/format-error';
+import { toast } from '@/lib/toast-store';
+import { ToastProvider } from '@/components/ui/toast';
+
+declare module '@tanstack/react-query' {
+  interface Register {
+    mutationMeta: {
+      suppressGlobalErrorToast?: boolean;
+    };
+  }
+}
 
 const NON_RETRYABLE_TRPC_CODES = new Set([
   'NOT_FOUND',
@@ -15,6 +30,20 @@ export function Providers({ children }: { children: React.ReactNode }) {
   const [queryClient] = useState(
     () =>
       new QueryClient({
+        mutationCache: new MutationCache({
+          onError: (error, _variables, _context, mutation) => {
+            if (mutation.meta?.suppressGlobalErrorToast) {
+              return;
+            }
+            toast.error({
+              title: 'Action failed',
+              description: formatTrpcError(
+                error instanceof Error ? error : undefined,
+                'Something went wrong. Please try again.'
+              ),
+            });
+          },
+        }),
         defaultOptions: {
           queries: {
             staleTime: 30 * 1000,
@@ -36,7 +65,9 @@ export function Providers({ children }: { children: React.ReactNode }) {
 
   return (
     <trpc.Provider client={trpcClient} queryClient={queryClient}>
-      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+      <QueryClientProvider client={queryClient}>
+        <ToastProvider>{children}</ToastProvider>
+      </QueryClientProvider>
     </trpc.Provider>
   );
 }

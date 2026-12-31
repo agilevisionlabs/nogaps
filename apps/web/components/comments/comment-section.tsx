@@ -28,6 +28,7 @@ export function CommentSection({
   } = trpc.comment.list.useQuery({ workspaceId, pageId });
 
   const createComment = trpc.comment.create.useMutation({
+    meta: { suppressGlobalErrorToast: true },
     onSuccess: () => {
       utils.comment.list.invalidate();
       utils.page.getByPath.invalidate();
