@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { trpc } from '@/lib/trpc';
 import { Loader2, Lock, FileX } from 'lucide-react';
+import { FormField } from '@/components/ui/form-field';
 
 export interface ShareLinkPageData {
   title: string;
@@ -38,6 +39,14 @@ export function ShareLinkClient({
   const isExpired =
     unlockError?.data?.code === 'FORBIDDEN' &&
     unlockError.message?.includes('expired');
+
+  const errorMessage = wrongPassword
+    ? 'Incorrect password. Please try again.'
+    : rateLimited
+      ? unlockError.message
+      : unlockError && !isExpired
+        ? unlockError.message || 'Unable to unlock this page. Please try again.'
+        : null;
 
   if (unlockMutation.isPending) {
     return (
@@ -121,38 +130,25 @@ export function ShareLinkClient({
           </div>
 
           <div className="mt-6">
-            <input
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="Password"
-              aria-label="Password"
-              autoFocus
-              className="block w-full rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-1"
-              style={{
-                background: 'var(--bg-primary)',
-                color: 'var(--text-primary)',
-                border:
-                  wrongPassword || rateLimited
-                    ? '1px solid #d85a30'
-                    : '0.5px solid var(--border-mid)',
-              }}
-            />
-            {wrongPassword && (
-              <p role="alert" className="mt-1.5 text-sm text-red-600">
-                Incorrect password. Please try again.
-              </p>
-            )}
-            {rateLimited && (
-              <p role="alert" className="mt-1.5 text-sm text-red-600">
-                {unlockError.message}
-              </p>
-            )}
-            {unlockError && !wrongPassword && !rateLimited && (
-              <p role="alert" className="mt-1.5 text-sm text-red-600">
-                {unlockError.message}
-              </p>
-            )}
+            <FormField label="Password" required error={errorMessage}>
+              {(controlProps) => (
+                <input
+                  {...controlProps}
+                  type="password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Enter password"
+                  className="block w-full rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-1"
+                  style={{
+                    background: 'var(--bg-primary)',
+                    color: 'var(--text-primary)',
+                    border: errorMessage
+                      ? '1px solid #d85a30'
+                      : '0.5px solid var(--border-mid)',
+                  }}
+                />
+              )}
+            </FormField>
           </div>
 
           <button

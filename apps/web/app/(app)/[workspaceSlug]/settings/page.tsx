@@ -1,12 +1,13 @@
 'use client';
 
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { useParams } from 'next/navigation';
 import Link from 'next/link';
 import { trpc } from '@/lib/trpc';
 import { cn } from '@/lib/cn';
 import { formatTrpcError } from '@/lib/format-error';
 import { useDocumentTitle } from '@/lib/use-document-title';
+import { FormField } from '@/components/ui/form-field';
 import {
   Loader2,
   ChevronRight,
@@ -1047,6 +1048,9 @@ function InviteMemberForm({
     },
   });
 
+  const inviteErrorId = useId();
+  const hasInviteError = Boolean(invite.error && !pendingConflict);
+
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!email.trim()) return;
@@ -1111,30 +1115,46 @@ function InviteMemberForm({
         onSubmit={handleSubmit}
         className="rounded-md border border-[var(--border-weak)] bg-[var(--bg-secondary)] p-3"
       >
-        <div className="flex flex-col gap-2 sm:flex-row">
-          <input
-            type="email"
-            value={email}
-            onChange={(e) => {
-              setEmail(e.target.value);
-              setPendingConflict(null);
-            }}
-            placeholder="email@example.com"
-            aria-label="Invitee email address"
-            className="block min-w-0 flex-1 rounded-md border border-[var(--border-mid)] bg-[var(--bg-primary)] px-3 py-1.5 text-sm text-[var(--text-primary)] shadow-sm focus:border-[var(--accent)]"
-          />
-          <select
-            value={role}
-            onChange={(e) =>
-              setRole(e.target.value as 'admin' | 'member' | 'guest')
-            }
-            aria-label="Invitation role"
-            className="rounded-md border border-[var(--border-mid)] bg-[var(--bg-primary)] px-2 py-1.5 text-sm text-[var(--text-primary)]"
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+          <FormField
+            label="Invitee email address"
+            layout="inline"
+            required
+            className="flex-1"
+            invalid={hasInviteError}
+            describedBy={hasInviteError ? inviteErrorId : undefined}
           >
-            <option value="member">Member</option>
-            {canAssignAdmin && <option value="admin">Admin</option>}
-            <option value="guest">Guest</option>
-          </select>
+            {(controlProps) => (
+              <input
+                {...controlProps}
+                type="email"
+                autoComplete="email"
+                value={email}
+                onChange={(e) => {
+                  setEmail(e.target.value);
+                  setPendingConflict(null);
+                }}
+                placeholder="email@example.com"
+                className="block w-full rounded-md border border-[var(--border-mid)] bg-[var(--bg-primary)] px-3 py-1.5 text-sm text-[var(--text-primary)] shadow-sm focus:border-[var(--accent)]"
+              />
+            )}
+          </FormField>
+          <FormField label="Role" layout="inline">
+            {(controlProps) => (
+              <select
+                {...controlProps}
+                value={role}
+                onChange={(e) =>
+                  setRole(e.target.value as 'admin' | 'member' | 'guest')
+                }
+                className="rounded-md border border-[var(--border-mid)] bg-[var(--bg-primary)] px-2 py-1.5 text-sm text-[var(--text-primary)]"
+              >
+                <option value="member">Member</option>
+                {canAssignAdmin && <option value="admin">Admin</option>}
+                <option value="guest">Guest</option>
+              </select>
+            )}
+          </FormField>
           <button
             type="submit"
             disabled={invite.isPending || !email.trim()}
@@ -1193,7 +1213,11 @@ function InviteMemberForm({
         )}
 
         {invite.error && !pendingConflict && (
-          <p className="mt-2 text-xs text-red-600 dark:text-red-400">
+          <p
+            id={inviteErrorId}
+            role="alert"
+            className="mt-2 text-xs text-red-600 dark:text-red-400"
+          >
             {formatTrpcError(invite.error)}
           </p>
         )}
