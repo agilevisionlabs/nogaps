@@ -7,6 +7,13 @@ import { eq, and } from 'drizzle-orm';
 
 // ─── Context ───────────────────────────────────────────────────────────────
 
+export interface WorkspaceAccessEntry {
+  workspace: typeof workspaces.$inferSelect;
+  membership: typeof workspaceMembers.$inferSelect;
+}
+
+export type WorkspaceAccessCache = Map<string, Promise<WorkspaceAccessEntry>>;
+
 export async function createTRPCContext(opts?: {
   req?: Request;
   resHeaders?: Headers;
@@ -17,10 +24,15 @@ export async function createTRPCContext(opts?: {
     user: session?.user ?? null,
     req: opts?.req ?? null,
     resHeaders: opts?.resHeaders,
+    workspaceAccessCache: new Map<string, Promise<WorkspaceAccessEntry>>(),
   };
 }
 
-export type TRPCContext = Awaited<ReturnType<typeof createTRPCContext>>;
+type CreatedTRPCContext = Awaited<ReturnType<typeof createTRPCContext>>;
+
+export type TRPCContext = Omit<CreatedTRPCContext, 'workspaceAccessCache'> & {
+  workspaceAccessCache?: WorkspaceAccessCache;
+};
 
 // ─── tRPC instance ─────────────────────────────────────────────────────────
 
@@ -82,31 +94,39 @@ const enforceWorkspace = t.middleware(async (opts) => {
     });
   }
 
-  // Fetch workspace and membership uniformly to avoid UUID enumeration
-  const workspace = await adminDb.query.workspaces.findFirst({
-    where: eq(workspaces.id, workspaceId),
-  });
+  const cacheKey = `${userId}:${workspaceId}`;
+  const cache = ctx.workspaceAccessCache;
 
-  if (!workspace) {
-    throw new TRPCError({
-      code: 'NOT_FOUND',
-      message: 'Workspace not found',
-    });
+  let accessPromise = cache?.get(cacheKey);
+  if (!accessPromise) {
+    accessPromise = (async () => {
+      // Fetch workspace and membership uniformly to avoid UUID enumeration
+      const [workspace, membership] = await Promise.all([
+        adminDb.query.workspaces.findFirst({
+          where: eq(workspaces.id, workspaceId),
+        }),
+        adminDb.query.workspaceMembers.findFirst({
+          where: and(
+            eq(workspaceMembers.workspaceId, workspaceId),
+            eq(workspaceMembers.userId, userId)
+          ),
+        }),
+      ]);
+
+      if (!workspace || !membership) {
+        throw new TRPCError({
+          code: 'NOT_FOUND',
+          message: 'Workspace not found',
+        });
+      }
+
+      return { workspace, membership };
+    })();
+
+    cache?.set(cacheKey, accessPromise);
   }
 
-  const membership = await adminDb.query.workspaceMembers.findFirst({
-    where: and(
-      eq(workspaceMembers.workspaceId, workspaceId),
-      eq(workspaceMembers.userId, userId)
-    ),
-  });
-
-  if (!membership) {
-    throw new TRPCError({
-      code: 'NOT_FOUND',
-      message: 'Workspace not found',
-    });
-  }
+  const { workspace, membership } = await accessPromise;
 
   return next({
     ctx: {

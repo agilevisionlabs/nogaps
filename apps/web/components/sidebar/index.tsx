@@ -7,6 +7,10 @@ import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { trpc } from '@/lib/trpc';
 import { flushPendingPageSaves } from '@/lib/pending-save-coordinator';
 import { formatTrpcError } from '@/lib/format-error';
+import type {
+  SidebarPageItem,
+  SidebarWorkspaceSummary,
+} from '@/server/sidebar-bootstrap';
 import { PageTree } from './page-tree';
 import {
   Plus,
@@ -58,10 +62,14 @@ function spaceColor(id: string): string {
   return SPACE_COLORS[Math.abs(hash) % SPACE_COLORS.length];
 }
 
+const EMPTY_PAGES: SidebarPageItem[] = [];
+
 export function Sidebar({
+  initialWorkspace,
   forceExpanded = false,
   renderSearchDialog = true,
 }: {
+  initialWorkspace?: SidebarWorkspaceSummary;
   forceExpanded?: boolean;
   renderSearchDialog?: boolean;
 } = {}) {
@@ -100,27 +108,37 @@ export function Sidebar({
     useSensor(PointerSensor, { activationConstraint: { distance: 8 } })
   );
 
-  const { data: workspace, isLoading: wsLoading } =
+  const { data: fetchedWorkspace, isLoading: fetchedWsLoading } =
     trpc.workspace.getBySlug.useQuery(
       { slug: workspaceSlug },
-      { enabled: !!workspaceSlug }
+      { enabled: !!workspaceSlug && !initialWorkspace }
     );
 
+  const resolvedWorkspace = initialWorkspace ?? fetchedWorkspace;
+  const workspaceId = resolvedWorkspace?.id ?? '';
+
+  const { data: bootstrapData, isLoading: bootstrapLoading } =
+    trpc.workspace.bootstrap.useQuery(
+      { workspaceId },
+      { enabled: !!workspaceId }
+    );
+
+  const workspace = bootstrapData?.workspace ?? resolvedWorkspace;
+  const wsLoading = !workspace && fetchedWsLoading;
+  const spaces = bootstrapData?.spaces;
+  const pagesBySpaceId = bootstrapData?.pagesBySpaceId;
+  const spacesLoading = bootstrapLoading && !bootstrapData;
+
   const { data: userWorkspaces } = trpc.workspace.list.useQuery(undefined, {
-    enabled: switcherOpen || !!workspace,
+    enabled: switcherOpen,
   });
 
-  const { data: spaces, isLoading: spacesLoading } = trpc.space.list.useQuery(
-    { workspaceId: workspace?.id ?? '' },
-    { enabled: !!workspace?.id }
-  );
-
-  const workspaceId = workspace?.id ?? '';
   const utils = trpc.useUtils();
 
   const movePage = trpc.page.move.useMutation({
     onSuccess: () => {
       utils.page.list.invalidate();
+      utils.workspace.bootstrap.invalidate({ workspaceId });
       utils.page.getByPath.invalidate();
     },
   });
@@ -455,6 +473,7 @@ export function Sidebar({
                   <SpaceWithPages
                     key={space.id}
                     space={space}
+                    pages={pagesBySpaceId?.[space.id] ?? EMPTY_PAGES}
                     workspaceSlug={workspaceSlug}
                     workspaceId={workspaceId}
                     isGuest={isGuest}
@@ -590,6 +609,7 @@ export function Sidebar({
 
 function SpaceWithPages({
   space,
+  pages,
   workspaceSlug,
   workspaceId,
   isGuest,
@@ -603,6 +623,7 @@ function SpaceWithPages({
     visibility?: string;
     canEdit?: boolean;
   };
+  pages: SidebarPageItem[];
   workspaceSlug: string;
   workspaceId: string;
   isGuest: boolean;
@@ -621,14 +642,10 @@ function SpaceWithPages({
     disabled: !canEdit,
   });
 
-  const { data: pages } = trpc.page.list.useQuery(
-    { workspaceId, spaceId: space.id },
-    { enabled: !!workspaceId }
-  );
-
   const createPage = trpc.page.create.useMutation({
     onSuccess: (newPage) => {
       utils.page.list.invalidate();
+      utils.workspace.bootstrap.invalidate({ workspaceId });
       const pagePath = newPage.filePath
         .replace(`${space.slug}/`, '')
         .replace(/\.md$/, '');
@@ -862,6 +879,7 @@ function CreateSpaceButton({ workspaceId }: { workspaceId: string }) {
   const createSpace = trpc.space.create.useMutation({
     onSuccess: () => {
       utils.space.list.invalidate();
+      utils.workspace.bootstrap.invalidate({ workspaceId });
       setName('');
       setIsPrivate(false);
       setShowForm(false);

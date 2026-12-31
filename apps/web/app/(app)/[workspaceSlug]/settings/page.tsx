@@ -262,6 +262,7 @@ function WorkspaceNameForm({
     onSuccess: () => {
       utils.workspace.getBySlug.invalidate();
       utils.workspace.list.invalidate();
+      utils.workspace.bootstrap.invalidate({ workspaceId });
     },
   });
 
@@ -347,6 +348,7 @@ function SpacesAccessSection({ workspaceId }: { workspaceId: string }) {
   const updateSpace = trpc.space.update.useMutation({
     onSuccess: () => {
       utils.space.list.invalidate();
+      utils.workspace.bootstrap.invalidate({ workspaceId });
     },
   });
 
@@ -1210,6 +1212,7 @@ function DangerZoneSection({ workspaceId }: { workspaceId: string }) {
   const deleteSpace = trpc.space.delete.useMutation({
     onSuccess: () => {
       utils.space.list.invalidate();
+      utils.workspace.bootstrap.invalidate({ workspaceId });
       setConfirmingId(null);
     },
   });

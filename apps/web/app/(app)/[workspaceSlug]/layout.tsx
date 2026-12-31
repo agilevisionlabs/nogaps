@@ -1,8 +1,10 @@
 import { headers } from 'next/headers';
 import { notFound, redirect } from 'next/navigation';
-import { and, eq } from 'drizzle-orm';
 import { auth } from '@nogaps/auth';
-import { adminDb, workspaces, workspaceMembers } from '@nogaps/db';
+import {
+  getAuthorizedWorkspaceBySlug,
+  type SidebarWorkspaceSummary,
+} from '@/server/sidebar-bootstrap';
 import { WorkspaceShell } from '@/components/workspace-shell';
 import { RememberWorkspace } from './remember-workspace';
 
@@ -35,30 +37,26 @@ export default async function WorkspaceLayout({
   }
 
   const { workspaceSlug } = await params;
+  const authorized = await getAuthorizedWorkspaceBySlug(workspaceSlug, userId);
 
-  const workspace = await adminDb.query.workspaces.findFirst({
-    where: eq(workspaces.slug, workspaceSlug),
-    columns: { id: true },
-  });
-
-  if (!workspace) {
+  if (!authorized) {
     notFound();
   }
 
-  const membership = await adminDb.query.workspaceMembers.findFirst({
-    where: and(
-      eq(workspaceMembers.workspaceId, workspace.id),
-      eq(workspaceMembers.userId, userId)
-    ),
-    columns: { role: true },
-  });
-
-  if (!membership) {
-    notFound();
-  }
+  const initialWorkspace: SidebarWorkspaceSummary = {
+    id: authorized.workspace.id,
+    name: authorized.workspace.name,
+    slug: authorized.workspace.slug,
+    role: authorized.role,
+    currentUser: {
+      id: userId,
+      name: session.user?.name ?? null,
+      email: session.user?.email ?? '',
+    },
+  };
 
   return (
-    <WorkspaceShell workspaceSlug={workspaceSlug}>
+    <WorkspaceShell workspaceSlug={workspaceSlug} workspace={initialWorkspace}>
       <RememberWorkspace slug={workspaceSlug} />
       {children}
     </WorkspaceShell>

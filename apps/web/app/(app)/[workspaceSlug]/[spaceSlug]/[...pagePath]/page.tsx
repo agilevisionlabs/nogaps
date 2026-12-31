@@ -1352,9 +1352,10 @@ function PageEditor({
         );
       }
 
-      // Only touch sidebar's page.list cache when title or filePath changed.
-      // Patching in place synchronously BEFORE history.replaceState keeps the
-      // active sidebar link matched in the same render frame (zero blinking).
+      // Only touch sidebar's page.list and workspace.bootstrap caches when title
+      // or filePath changed. Patching in place synchronously BEFORE
+      // history.replaceState keeps the active sidebar link matched in the same
+      // render frame (zero blinking).
       if (titleChanged || filePathChanged) {
         utils.page.list.setData({ workspaceId, spaceId }, (prevList) =>
           prevList?.map((item) =>
@@ -1368,6 +1369,28 @@ function PageEditor({
               : item
           )
         );
+        utils.workspace.bootstrap.setData({ workspaceId }, (prev) => {
+          if (!prev) return prev;
+          const spacePages = prev.pagesBySpaceId[spaceId];
+          if (!spacePages) return prev;
+          return {
+            ...prev,
+            pagesBySpaceId: {
+              ...prev.pagesBySpaceId,
+              [spaceId]: spacePages.map((item) =>
+                item.id === pageId
+                  ? {
+                      ...item,
+                      title: nextTitle,
+                      filePath: newFilePath,
+                      lastModifiedAt:
+                        data?.lastModifiedAt ?? item.lastModifiedAt,
+                    }
+                  : item
+              ),
+            },
+          };
+        });
       }
 
       if (filePathChanged && data?.filePath) {
@@ -2190,6 +2213,7 @@ function PageHistory({
           filePath: pageFilePath,
         }),
         utils.page.list.invalidate(),
+        utils.workspace.bootstrap.invalidate({ workspaceId }),
         utils.page.history.invalidate({ workspaceId, pageId }),
       ]);
 

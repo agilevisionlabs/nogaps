@@ -46,6 +46,7 @@ export interface UserAccessScope {
   accessibleSpaceIds: Set<string>;
   grantedPageIds: Set<string>;
   grantedPageIdsBySpace: Map<string, string[]>;
+  spaceRolesById: Map<string, SpaceRole>;
 }
 
 interface SpaceAccessInput {
@@ -269,12 +270,13 @@ export async function getUserAccessScope(
       accessibleSpaceIds: new Set(),
       grantedPageIds: new Set(),
       grantedPageIdsBySpace: new Map(),
+      spaceRolesById: new Map(),
     };
   }
 
   const [memberSpaceRows, openSpaceRows, grantedPages] = await Promise.all([
     db
-      .select({ spaceId: spaceMembers.spaceId })
+      .select({ spaceId: spaceMembers.spaceId, role: spaceMembers.role })
       .from(spaceMembers)
       .where(
         and(
@@ -297,11 +299,13 @@ export async function getUserAccessScope(
   ]);
 
   const fullSpaceIds = new Set<string>();
+  const spaceRolesById = new Map<string, SpaceRole>();
   for (const row of openSpaceRows) {
     fullSpaceIds.add(row.id);
   }
   for (const row of memberSpaceRows) {
     fullSpaceIds.add(row.spaceId);
+    spaceRolesById.set(row.spaceId, row.role as SpaceRole);
   }
 
   const grantedPageIds = new Set<string>();
@@ -333,6 +337,7 @@ export async function getUserAccessScope(
     accessibleSpaceIds,
     grantedPageIds,
     grantedPageIdsBySpace,
+    spaceRolesById,
   };
 }
 
@@ -342,9 +347,10 @@ export async function listAccessibleSpaces(
     workspaceId: string;
     userId: string;
     userRole: WorkspaceRole;
-  }
+  },
+  precomputedScope?: UserAccessScope
 ): Promise<Array<typeof spaces.$inferSelect>> {
-  const scope = await getUserAccessScope(db, input);
+  const scope = precomputedScope ?? (await getUserAccessScope(db, input));
 
   if (scope.unrestricted) {
     return db
@@ -381,9 +387,10 @@ export async function buildAccessiblePagesFilter(
     userId: string;
     userRole: WorkspaceRole;
     spaceId?: string;
-  }
+  },
+  precomputedScope?: UserAccessScope
 ): Promise<{ allowed: false } | { allowed: true; condition: SQL | null }> {
-  const scope = await getUserAccessScope(db, input);
+  const scope = precomputedScope ?? (await getUserAccessScope(db, input));
 
   if (input.spaceId) {
     if (scope.unrestricted || scope.fullSpaceIds.has(input.spaceId)) {
