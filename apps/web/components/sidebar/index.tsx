@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useParams, usePathname, useRouter } from 'next/navigation';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
@@ -857,7 +857,14 @@ function CreateSpaceButton({ workspaceId }: { workspaceId: string }) {
   const [showForm, setShowForm] = useState(false);
   const [name, setName] = useState('');
   const [isPrivate, setIsPrivate] = useState(false);
+  const nameInputRef = useRef<HTMLInputElement>(null);
   const utils = trpc.useUtils();
+
+  useEffect(() => {
+    if (showForm) {
+      nameInputRef.current?.focus();
+    }
+  }, [showForm]);
 
   const createSpace = trpc.space.create.useMutation({
     onSuccess: () => {
@@ -932,11 +939,12 @@ function CreateSpaceButton({ workspaceId }: { workspaceId: string }) {
   return (
     <form onSubmit={handleSubmit} style={{ padding: '4px 6px' }}>
       <input
+        ref={nameInputRef}
         type="text"
         value={name}
         onChange={(e) => setName(e.target.value)}
         placeholder="Space name"
-        autoFocus
+        aria-label="Space name"
         style={{
           display: 'block',
           width: '100%',

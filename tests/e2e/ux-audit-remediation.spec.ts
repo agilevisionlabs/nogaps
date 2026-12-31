@@ -1212,8 +1212,8 @@ test.describe('UX Audit Remediation E2E Suite (F-01 through F-30)', () => {
       await expect(shareDialog).toHaveAttribute('aria-modal', 'true');
 
       const sharePass = 'share-secret-pass-123';
-      await shareDialog.getByLabel('Share link password').fill(sharePass);
-      await shareDialog.getByLabel('Share link expiration').selectOption('7d');
+      await shareDialog.getByLabel('Optional password').fill(sharePass);
+      await shareDialog.getByLabel('Expiration').selectOption('7d');
       await shareDialog
         .getByRole('button', { name: 'Create protected link' })
         .click();

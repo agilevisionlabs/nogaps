@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { trpc } from '@/lib/trpc';
 import { formatTrpcError } from '@/lib/format-error';
 import { useDocumentTitle } from '@/lib/use-document-title';
+import { FormField } from '@/components/ui/form-field';
 import {
   Loader2,
   ChevronRight,
@@ -306,38 +307,52 @@ function CreateEndpointForm({ workspaceId }: { workspaceId: string }) {
         </h2>
 
         <div className="mt-3 space-y-3">
-          <div>
-            <input
-              type="url"
-              value={url}
-              onChange={(e) => {
-                setUrl(e.target.value);
-                if (urlError) setUrlError(null);
-              }}
-              placeholder="https://example.com/webhooks/nogaps"
-              aria-label="Webhook URL"
-              className="block w-full rounded-md border border-[var(--border-mid)] bg-[var(--bg-primary)] px-3 py-1.5 text-sm text-[var(--text-primary)] shadow-sm focus:border-[var(--accent)]"
-            />
-            <p className="mt-1 text-xs text-[var(--text-tertiary)]">
-              Must use <code className="font-mono">https://</code>.
-            </p>
-          </div>
+          <FormField
+            label="Webhook URL"
+            required
+            hint={
+              <>
+                Must use <code className="font-mono">https://</code>.
+              </>
+            }
+            error={
+              urlError ?? (create.error ? formatTrpcError(create.error) : null)
+            }
+          >
+            {(controlProps) => (
+              <input
+                {...controlProps}
+                type="url"
+                value={url}
+                onChange={(e) => {
+                  setUrl(e.target.value);
+                  if (urlError) setUrlError(null);
+                }}
+                placeholder="https://example.com/webhooks/nogaps"
+                className="block w-full rounded-md border border-[var(--border-mid)] bg-[var(--bg-primary)] px-3 py-1.5 text-sm text-[var(--text-primary)] shadow-sm focus:border-[var(--accent)]"
+              />
+            )}
+          </FormField>
 
-          <input
-            type="text"
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-            placeholder="Description (optional)"
-            aria-label="Webhook description"
-            maxLength={200}
-            className="block w-full rounded-md border border-[var(--border-mid)] bg-[var(--bg-primary)] px-3 py-1.5 text-sm text-[var(--text-primary)] shadow-sm focus:border-[var(--accent)]"
-          />
+          <FormField label="Description (optional)">
+            {(controlProps) => (
+              <input
+                {...controlProps}
+                type="text"
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder="e.g. Production Slack notifications"
+                maxLength={200}
+                className="block w-full rounded-md border border-[var(--border-mid)] bg-[var(--bg-primary)] px-3 py-1.5 text-sm text-[var(--text-primary)] shadow-sm focus:border-[var(--accent)]"
+              />
+            )}
+          </FormField>
 
-          <div>
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="text-xs font-medium text-[var(--text-secondary)]">
-                Events ({selectedEvents.length}/{ALL_EVENTS.length})
-              </p>
+          <fieldset className="min-w-0 border-0 p-0">
+            <legend className="float-left text-xs font-medium text-[var(--text-secondary)]">
+              Events ({selectedEvents.length}/{ALL_EVENTS.length})
+            </legend>
+            <div className="flex justify-end">
               <button
                 type="button"
                 onClick={toggleAllEvents}
@@ -346,7 +361,7 @@ function CreateEndpointForm({ workspaceId }: { workspaceId: string }) {
                 {allSelected ? 'Deselect all' : 'Select all'}
               </button>
             </div>
-            <div className="mt-1.5 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+            <div className="clear-both mt-1.5 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
               {ALL_EVENTS.map((event) => (
                 <label
                   key={event}
@@ -362,7 +377,7 @@ function CreateEndpointForm({ workspaceId }: { workspaceId: string }) {
                 </label>
               ))}
             </div>
-          </div>
+          </fieldset>
 
           <button
             type="submit"
@@ -376,15 +391,6 @@ function CreateEndpointForm({ workspaceId }: { workspaceId: string }) {
             Create Webhook
           </button>
         </div>
-
-        {(urlError || create.error) && (
-          <p
-            role="alert"
-            className="mt-2 text-xs text-red-600 dark:text-red-400"
-          >
-            {urlError ?? formatTrpcError(create.error)}
-          </p>
-        )}
       </form>
     </div>
   );

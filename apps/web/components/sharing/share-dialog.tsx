@@ -4,6 +4,7 @@ import { useState, useMemo } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { trpc } from '@/lib/trpc';
 import { formatTrpcError } from '@/lib/format-error';
+import { FormField } from '@/components/ui/form-field';
 import {
   Share2,
   X,
@@ -621,67 +622,76 @@ function CopyLinkSection({
 
       {/* Optional password & expiration controls */}
       <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
-        <div>
-          <label
-            className="mb-1 flex items-center gap-1 text-xs"
-            style={{ color: 'var(--text-secondary)' }}
-          >
-            <Lock className="h-3 w-3" />
-            Optional password
-          </label>
-          <input
-            type="password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            placeholder="Min 10 characters"
-            aria-label="Share link password"
-            className="w-full rounded-md border px-2.5 py-1.5 text-xs focus:outline-none focus:ring-1"
-            style={{
-              borderColor: 'var(--border-mid)',
-              backgroundColor: 'var(--bg-primary)',
-              color: 'var(--text-primary)',
-            }}
-          />
-          {passwordTooShort && (
-            <p className="mt-1 text-[11px] text-[var(--text-danger)]">
-              Password must be at least 10 characters
-            </p>
-          )}
-        </div>
-
-        <div>
-          <label
-            className="mb-1 flex items-center gap-1 text-xs"
-            style={{ color: 'var(--text-secondary)' }}
-          >
-            <Clock className="h-3 w-3" />
-            Expiration
-          </label>
-          <div className="relative">
-            <select
-              value={expirationPreset}
-              onChange={(e) =>
-                setExpirationPreset(e.target.value as ExpirationPreset)
-              }
-              aria-label="Share link expiration"
-              className="w-full appearance-none rounded-md border px-2.5 py-1.5 pr-7 text-xs focus:outline-none focus:ring-1"
+        <FormField
+          layout="compact"
+          label={
+            <>
+              <Lock className="h-3 w-3" aria-hidden="true" />
+              Optional password
+            </>
+          }
+          labelClassName="flex items-center gap-1 font-normal"
+          error={
+            passwordTooShort
+              ? 'Password must be at least 10 characters'
+              : undefined
+          }
+        >
+          {(controlProps) => (
+            <input
+              {...controlProps}
+              type="password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="Min 10 characters"
+              className="w-full rounded-md border px-2.5 py-1.5 text-xs focus:outline-none focus:ring-1"
               style={{
                 borderColor: 'var(--border-mid)',
                 backgroundColor: 'var(--bg-primary)',
                 color: 'var(--text-primary)',
               }}
-            >
-              <option value="">No expiration</option>
-              <option value="24h">24 hours</option>
-              <option value="7d">7 days</option>
-              <option value="30d">30 days</option>
-            </select>
-            <ChevronDown
-              className="pointer-events-none absolute right-2 top-1/2 h-3 w-3 -translate-y-1/2"
-              style={{ color: 'var(--text-tertiary)' }}
             />
-          </div>
-        </div>
+          )}
+        </FormField>
+
+        <FormField
+          layout="compact"
+          label={
+            <>
+              <Clock className="h-3 w-3" aria-hidden="true" />
+              Expiration
+            </>
+          }
+          labelClassName="flex items-center gap-1 font-normal"
+        >
+          {(controlProps) => (
+            <div className="relative">
+              <select
+                {...controlProps}
+                value={expirationPreset}
+                onChange={(e) =>
+                  setExpirationPreset(e.target.value as ExpirationPreset)
+                }
+                className="w-full appearance-none rounded-md border px-2.5 py-1.5 pr-7 text-xs focus:outline-none focus:ring-1"
+                style={{
+                  borderColor: 'var(--border-mid)',
+                  backgroundColor: 'var(--bg-primary)',
+                  color: 'var(--text-primary)',
+                }}
+              >
+                <option value="">No expiration</option>
+                <option value="24h">24 hours</option>
+                <option value="7d">7 days</option>
+                <option value="30d">30 days</option>
+              </select>
+              <ChevronDown
+                aria-hidden="true"
+                className="pointer-events-none absolute right-2 top-1/2 h-3 w-3 -translate-y-1/2"
+                style={{ color: 'var(--text-tertiary)' }}
+              />
+            </div>
+          )}
+        </FormField>
       </div>
 
       {(password.length >= 10 || expirationPreset !== '') && (

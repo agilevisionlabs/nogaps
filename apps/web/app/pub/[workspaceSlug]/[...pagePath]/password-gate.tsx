@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { trpc } from '@/lib/trpc';
 import { Loader2, Lock, FileX } from 'lucide-react';
+import { FormField } from '@/components/ui/form-field';
 
 // Safety: `html` returned by sharing.getPublishedPage is produced by
 // `renderMarkdown()` in packages/markdown, which runs rehype-sanitize with
@@ -29,6 +30,14 @@ export function PasswordGate({ slug }: { slug: string }) {
 
   const isExpired =
     error?.data?.code === 'FORBIDDEN' && error.message?.includes('expired');
+
+  const errorMessage = wrongPassword
+    ? 'Incorrect password. Please try again.'
+    : rateLimited
+      ? error.message
+      : error && !isExpired
+        ? error.message || 'Unable to unlock this page. Please try again.'
+        : null;
 
   if (data) {
     const htmlMarkup = { __html: data.html };
@@ -146,39 +155,25 @@ export function PasswordGate({ slug }: { slug: string }) {
         </div>
 
         <div className="mt-6">
-          <input
-            type="password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            placeholder="Password"
-            aria-label="Password"
-            autoFocus
-            className="block w-full rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-1"
-            style={{
-              background: 'var(--bg-primary)',
-              color: 'var(--text-primary)',
-              border:
-                wrongPassword || rateLimited
-                  ? '1px solid var(--text-danger)'
-                  : '0.5px solid var(--border-mid)',
-            }}
-          />
-          {wrongPassword && (
-            <p
-              role="alert"
-              className="mt-1.5 text-sm text-[var(--text-danger)]"
-            >
-              Incorrect password. Please try again.
-            </p>
-          )}
-          {rateLimited && (
-            <p
-              role="alert"
-              className="mt-1.5 text-sm text-[var(--text-danger)]"
-            >
-              {error.message}
-            </p>
-          )}
+          <FormField label="Password" required error={errorMessage}>
+            {(controlProps) => (
+              <input
+                {...controlProps}
+                type="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="Enter password"
+                className="block w-full rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-1"
+                style={{
+                  background: 'var(--bg-primary)',
+                  color: 'var(--text-primary)',
+                  border: errorMessage
+                    ? '1px solid var(--text-danger)'
+                    : '0.5px solid var(--border-mid)',
+                }}
+              />
+            )}
+          </FormField>
         </div>
 
         <button

@@ -29,6 +29,8 @@ const AUDITED_COMPONENT_FILES = [
   'apps/web/app/pub/link/[token]/share-link-client.tsx',
   'apps/web/app/pub/link/[token]/page.tsx',
   'apps/web/app/pub/[workspaceSlug]/[...pagePath]/page.tsx',
+  'apps/web/app/pub/[workspaceSlug]/[...pagePath]/published-page-view.tsx',
+  'apps/web/components/ui/form-field.tsx',
   'apps/web/components/sidebar/index.tsx',
   'apps/web/components/sidebar/page-tree.tsx',
   'apps/web/components/search-dialog.tsx',

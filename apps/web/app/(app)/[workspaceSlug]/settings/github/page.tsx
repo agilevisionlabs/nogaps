@@ -1,11 +1,12 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { useParams } from 'next/navigation';
 import Link from 'next/link';
 import { trpc } from '@/lib/trpc';
 import { formatTrpcError } from '@/lib/format-error';
 import { useDocumentTitle } from '@/lib/use-document-title';
+import { FormField } from '@/components/ui/form-field';
 import {
   Loader2,
   ChevronRight,
@@ -203,6 +204,7 @@ function ConnectForm({ workspaceId }: { workspaceId: string }) {
     });
   }
 
+  const connectErrorId = useId();
   const isDisabled = connect.isPending || !repoUrl.trim() || !token.trim();
   const disabledTitle = !repoUrl.trim()
     ? 'Enter a GitHub repository URL or owner/repo'
@@ -220,77 +222,83 @@ function ConnectForm({ workspaceId }: { workspaceId: string }) {
       </h2>
 
       <div className="mt-3 space-y-3">
-        <div>
-          <label
-            htmlFor="gh-repo-url"
-            className="block text-xs font-medium text-[var(--text-secondary)]"
-          >
-            Repository
-          </label>
-          <input
-            id="gh-repo-url"
-            type="text"
-            value={repoUrl}
-            onChange={(e) => setRepoUrl(e.target.value)}
-            placeholder="https://github.com/owner/repo  or  owner/repo"
-            className="mt-1 block w-full rounded-md border border-[var(--border-mid)] bg-[var(--bg-primary)] px-3 py-1.5 text-sm text-[var(--text-primary)] shadow-sm focus:border-[var(--accent)]"
-          />
-        </div>
+        <FormField
+          label="Repository"
+          required
+          invalid={Boolean(connect.error)}
+          describedBy={connect.error ? connectErrorId : undefined}
+        >
+          {(controlProps) => (
+            <input
+              {...controlProps}
+              type="text"
+              value={repoUrl}
+              onChange={(e) => setRepoUrl(e.target.value)}
+              placeholder="https://github.com/owner/repo  or  owner/repo"
+              className="block w-full rounded-md border border-[var(--border-mid)] bg-[var(--bg-primary)] px-3 py-1.5 text-sm text-[var(--text-primary)] shadow-sm focus:border-[var(--accent)]"
+            />
+          )}
+        </FormField>
 
-        <div>
-          <label
-            htmlFor="gh-branch"
-            className="block text-xs font-medium text-[var(--text-secondary)]"
-          >
-            Branch{' '}
-            <span className="text-[var(--text-tertiary)]">
-              (default: repo default)
-            </span>
-          </label>
-          <input
-            id="gh-branch"
-            type="text"
-            value={branch}
-            onChange={(e) => setBranch(e.target.value)}
-            placeholder="main"
-            className="mt-1 block w-full rounded-md border border-[var(--border-mid)] bg-[var(--bg-primary)] px-3 py-1.5 text-sm text-[var(--text-primary)] shadow-sm focus:border-[var(--accent)]"
-          />
-        </div>
+        <FormField
+          label={
+            <>
+              Branch{' '}
+              <span className="text-[var(--text-tertiary)]">
+                (default: repo default)
+              </span>
+            </>
+          }
+        >
+          {(controlProps) => (
+            <input
+              {...controlProps}
+              type="text"
+              value={branch}
+              onChange={(e) => setBranch(e.target.value)}
+              placeholder="main"
+              className="block w-full rounded-md border border-[var(--border-mid)] bg-[var(--bg-primary)] px-3 py-1.5 text-sm text-[var(--text-primary)] shadow-sm focus:border-[var(--accent)]"
+            />
+          )}
+        </FormField>
 
-        <div>
-          <label
-            htmlFor="gh-token"
-            className="block text-xs font-medium text-[var(--text-secondary)]"
-          >
-            Personal access token
-          </label>
-          <input
-            id="gh-token"
-            type="password"
-            value={token}
-            onChange={(e) => setToken(e.target.value)}
-            placeholder="ghp_… or github_pat_…"
-            autoComplete="off"
-            className="mt-1 block w-full rounded-md border border-[var(--border-mid)] bg-[var(--bg-primary)] px-3 py-1.5 font-mono text-sm text-[var(--text-primary)] shadow-sm focus:border-[var(--accent)]"
-          />
-          <p className="mt-1 text-xs text-[var(--text-secondary)]">
-            Needs{' '}
-            <code className="rounded bg-[var(--bg-secondary)] px-1 font-mono">
-              repo
-            </code>{' '}
-            scope (classic) or <em>Contents: read &amp; write</em>{' '}
-            (fine-grained).{' '}
-            <a
-              href="https://github.com/settings/tokens"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="underline"
-            >
-              Create one
-            </a>
-            .
-          </p>
-        </div>
+        <FormField
+          label="Personal access token"
+          required
+          invalid={Boolean(connect.error)}
+          describedBy={connect.error ? connectErrorId : undefined}
+          hint={
+            <>
+              Needs{' '}
+              <code className="rounded bg-[var(--bg-secondary)] px-1 font-mono">
+                repo
+              </code>{' '}
+              scope (classic) or <em>Contents: read &amp; write</em>{' '}
+              (fine-grained).{' '}
+              <a
+                href="https://github.com/settings/tokens"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="underline"
+              >
+                Create one
+              </a>
+              .
+            </>
+          }
+        >
+          {(controlProps) => (
+            <input
+              {...controlProps}
+              type="password"
+              value={token}
+              onChange={(e) => setToken(e.target.value)}
+              placeholder="ghp_… or github_pat_…"
+              autoComplete="off"
+              className="block w-full rounded-md border border-[var(--border-mid)] bg-[var(--bg-primary)] px-3 py-1.5 font-mono text-sm text-[var(--text-primary)] shadow-sm focus:border-[var(--accent)]"
+            />
+          )}
+        </FormField>
 
         <button
           type="submit"
@@ -305,7 +313,11 @@ function ConnectForm({ workspaceId }: { workspaceId: string }) {
         </button>
 
         {connect.error && (
-          <p className="mt-2 text-xs text-red-600 dark:text-red-400">
+          <p
+            id={connectErrorId}
+            role="alert"
+            className="mt-2 text-xs text-red-600 dark:text-red-400"
+          >
             {formatTrpcError(connect.error)}
           </p>
         )}
