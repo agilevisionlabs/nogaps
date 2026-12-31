@@ -3,6 +3,7 @@
 import {
   Suspense,
   memo,
+  useId,
   useState,
   useEffect,
   useRef,
@@ -252,6 +253,13 @@ function PageViewContent() {
   const [restoreNonce, setRestoreNonce] = useState(0);
   const [restoredDismissed, setRestoredDismissed] = useState(false);
   const [localRestoredNotice, setLocalRestoredNotice] = useState(false);
+  const [liveContentState, setLiveContentState] = useState<{
+    key: string;
+    content: string;
+  } | null>(null);
+  const contentSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null
+  );
 
   const liveTitle =
     liveTitleState?.forPath === filePath ? liveTitleState.title : null;
@@ -259,6 +267,32 @@ function PageViewContent() {
     liveFilePathState?.forPath === filePath ? liveFilePathState.filePath : null;
   const showRestoredNotice =
     (isRestoredParam && !restoredDismissed) || localRestoredNotice;
+  const editorKey = `${page?.id ?? ''}:${restoreNonce}`;
+  const liveContent =
+    liveContentState?.key === editorKey
+      ? liveContentState.content
+      : (page?.content ?? '');
+
+  useEffect(() => {
+    return () => {
+      if (contentSyncTimerRef.current) {
+        clearTimeout(contentSyncTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleContentChange = useCallback(
+    (nextContent: string) => {
+      if (contentSyncTimerRef.current) {
+        clearTimeout(contentSyncTimerRef.current);
+      }
+      contentSyncTimerRef.current = setTimeout(() => {
+        contentSyncTimerRef.current = null;
+        setLiveContentState({ key: editorKey, content: nextContent });
+      }, 250);
+    },
+    [editorKey]
+  );
 
   const setLiveTitle = useCallback(
     (nextTitle: string) => {
@@ -309,6 +343,49 @@ function PageViewContent() {
     setRestoredDismissed(true);
     setLocalRestoredNotice(false);
   }, []);
+
+  const handleRestored = useCallback(() => {
+    setRestoreNonce((n) => n + 1);
+    setLocalRestoredNotice(true);
+  }, []);
+
+  const isPanelOpen = view === 'history' || view === 'comments';
+  const effectiveFilePathForClose = liveFilePath ?? page?.filePath ?? filePath;
+  const effectiveSpaceSlugForClose =
+    effectiveFilePathForClose.split('/')[0] ?? spaceSlug;
+  const effectivePagePathForClose = effectiveFilePathForClose
+    .replace(`${effectiveSpaceSlugForClose}/`, '')
+    .replace(/\.md$/, '');
+  const basePathForClose = `/${workspaceSlug}/${effectiveSpaceSlugForClose}/${effectivePagePathForClose}`;
+
+  const handleClosePanel = useCallback(() => {
+    router.push(basePathForClose, { scroll: false });
+  }, [router, basePathForClose]);
+
+  useEffect(() => {
+    if (!isPanelOpen) return;
+    function handleKeyDown(e: KeyboardEvent) {
+      if (e.key !== 'Escape') return;
+      if (
+        typeof window !== 'undefined' &&
+        window.matchMedia('(min-width: 768px)').matches
+      ) {
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'TEXTAREA' ||
+          target.tagName === 'INPUT' ||
+          target.tagName === 'SELECT')
+      ) {
+        return;
+      }
+      handleClosePanel();
+    }
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
+  }, [isPanelOpen, handleClosePanel]);
 
   const workspaceId = workspace?.id;
   const handleDocReset = useCallback(async () => {
@@ -382,11 +459,9 @@ function PageViewContent() {
   const spaceDisplayName = page.spaceName ?? space?.name ?? spaceSlug;
 
   return (
-    <div
-      style={{ display: 'flex', flexDirection: 'column', minHeight: '100%' }}
-    >
+    <div className="flex h-full min-h-0 flex-col overflow-hidden">
       <header
-        className="sticky top-0 z-20"
+        className="z-20 shrink-0"
         style={{ background: 'var(--bg-primary)' }}
       >
         {/* ── Top bar ─────────────────────────────────────────────────── */}
@@ -412,35 +487,15 @@ function PageViewContent() {
         />
       </header>
 
-      {/* ── Content area ────────────────────────────────────────────── */}
-      <div
-        className="min-w-0 flex-1"
-        style={{ background: 'var(--editor-bg)' }}
-      >
-        {view === 'history' ? (
-          <PageHistory
-            workspaceId={workspace.id}
-            pageId={page.id}
-            pageFilePath={effectiveFilePath}
-            requestedFilePath={filePath}
-            basePath={basePath}
-            canEdit={page.canEdit}
-            onRestored={() => {
-              setRestoreNonce((n) => n + 1);
-              setLocalRestoredNotice(true);
-            }}
-          />
-        ) : view === 'comments' ? (
-          <div className="mx-auto max-w-3xl px-4 py-6 pb-16 md:px-8 md:py-8">
-            <CommentSection
-              workspaceId={workspace.id}
-              pageId={page.id}
-              currentUserId={workspace.currentUserId}
-            />
-          </div>
-        ) : (
+      {/* ── Split content area: live editor + optional docked panel ──── */}
+      <div className="relative flex min-h-0 flex-1 overflow-hidden">
+        {/* Primary editor column — always mounted across Edit/History/Comments */}
+        <div
+          className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+          style={{ background: 'var(--editor-bg)' }}
+        >
           <PageEditor
-            key={`${page.id}:${restoreNonce}`}
+            key={editorKey}
             restoreNonce={restoreNonce}
             workspaceId={workspace.id}
             workspaceSlug={workspaceSlug}
@@ -460,7 +515,51 @@ function PageViewContent() {
             onDocReset={handleDocReset}
             onTitleChange={setLiveTitle}
             onFilePathChange={setLiveFilePath}
+            onContentChange={handleContentChange}
           />
+        </div>
+
+        {/* Docked right-hand panel on desktop (>=768px), slide-over drawer on mobile (<768px) */}
+        {isPanelOpen && (
+          <>
+            <div
+              className="fixed inset-0 z-30 bg-black/40 md:hidden"
+              aria-hidden="true"
+              onClick={handleClosePanel}
+            />
+            <aside
+              aria-label={
+                view === 'comments' ? 'Comments panel' : 'Version history panel'
+              }
+              className="fixed inset-y-0 right-0 z-40 flex w-full max-w-[420px] flex-col overflow-hidden shadow-xl md:static md:inset-auto md:z-auto md:h-full md:w-[400px] md:max-w-[420px] md:shrink-0 md:border-l md:shadow-none"
+              style={{
+                background: 'var(--bg-primary)',
+                borderColor: 'var(--border-weak)',
+              }}
+            >
+              {view === 'comments' ? (
+                <CommentSection
+                  workspaceId={workspace.id}
+                  pageId={page.id}
+                  currentUserId={workspace.currentUserId}
+                  docked
+                  onClose={handleClosePanel}
+                />
+              ) : (
+                <PageHistory
+                  workspaceId={workspace.id}
+                  pageId={page.id}
+                  pageFilePath={effectiveFilePath}
+                  requestedFilePath={filePath}
+                  basePath={basePath}
+                  canEdit={page.canEdit}
+                  liveContent={liveContent}
+                  onRestored={handleRestored}
+                  onClose={handleClosePanel}
+                />
+              )}
+            </aside>
+          </>
         )}
       </div>
     </div>
@@ -1066,6 +1165,7 @@ const ViewTabBar = memo(function ViewTabBar({
         <Link
           key={tab.href}
           href={tab.href}
+          scroll={false}
           role="tab"
           aria-selected={tab.active}
           style={{
@@ -1073,10 +1173,10 @@ const ViewTabBar = memo(function ViewTabBar({
             alignItems: 'center',
             padding: '4px 12px',
             fontSize: 13,
-            fontWeight: tab.active ? 500 : 400,
-            color: tab.active ? 'var(--text-primary)' : 'var(--text-secondary)',
-            background: tab.active ? 'var(--bg-secondary)' : 'transparent',
-            borderRadius: 'var(--radius-sm)',
+            fontWeight: tab.active ? 600 : 400,
+            color: tab.active ? 'var(--accent)' : 'var(--text-secondary)',
+            background: tab.active ? 'var(--accent-light)' : 'transparent',
+            borderRadius: 999,
             textDecoration: 'none',
             transition: 'all 120ms',
           }}
@@ -1187,6 +1287,7 @@ function PageEditor({
   onDocReset,
   onTitleChange,
   onFilePathChange,
+  onContentChange,
 }: {
   restoreNonce: number;
   workspaceId: string;
@@ -1207,6 +1308,7 @@ function PageEditor({
   onDocReset: () => void;
   onTitleChange?: (title: string) => void;
   onFilePathChange?: (filePath: string) => void;
+  onContentChange?: (content: string) => void;
 }) {
   const [title, setTitle] = useState(initialTitle);
   const [content, setContent] = useState(initialContent);
@@ -1645,11 +1747,12 @@ function PageEditor({
     (md: string, meta?: { isRemote?: boolean }) => {
       contentRef.current = md;
       setContent(md);
+      onContentChange?.(md);
       if (!meta?.isRemote) {
         scheduleSave(titleRef.current, md);
       }
     },
-    [scheduleSave]
+    [onContentChange, scheduleSave]
   );
 
   const authorName = authors?.[0] ?? 'Unknown';
@@ -1659,72 +1762,114 @@ function PageEditor({
   );
 
   return (
-    <>
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
       {/* Format toolbar */}
-      {canEdit && <FormatToolbar onCommand={execCommand} />}
+      {canEdit && (
+        <div className="shrink-0">
+          <FormatToolbar onCommand={execCommand} />
+        </div>
+      )}
 
-      {/* Editor area */}
-      <div
-        style={{
-          maxWidth: 768,
-          margin: '0 auto',
-          padding: '56px 32px 120px',
-        }}
-        className="max-[700px]:!px-5 max-[700px]:!pt-6 max-[700px]:!pb-20"
-      >
-        {showRestoredNotice && (
-          <div
-            role="status"
-            className="mb-4 flex items-center justify-between gap-3 rounded-lg border px-3 py-2 text-xs"
-            style={{
-              backgroundColor: 'var(--teal-bg)',
-              color: 'var(--teal-text)',
-              borderColor: 'transparent',
-            }}
-          >
-            <span className="flex items-center gap-1.5 font-medium">
-              <Check className="h-3.5 w-3.5" />
-              Restored revision
-            </span>
-            <button
-              type="button"
-              onClick={onDismissRestoredNotice}
-              aria-label="Dismiss notice"
-              className="rounded p-0.5 opacity-80 hover:opacity-100"
+      {/* Independently scrollable editor canvas */}
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <div
+          style={{
+            maxWidth: 768,
+            margin: '0 auto',
+            padding: '56px 32px 120px',
+          }}
+          className="max-[700px]:!px-5 max-[700px]:!pt-6 max-[700px]:!pb-20"
+        >
+          {showRestoredNotice && (
+            <div
+              role="status"
+              className="mb-4 flex items-center justify-between gap-3 rounded-lg border px-3 py-2 text-xs"
+              style={{
+                backgroundColor: 'var(--teal-bg)',
+                color: 'var(--teal-text)',
+                borderColor: 'transparent',
+              }}
             >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          </div>
-        )}
+              <span className="flex items-center gap-1.5 font-medium">
+                <Check className="h-3.5 w-3.5" />
+                Restored revision
+              </span>
+              <button
+                type="button"
+                onClick={onDismissRestoredNotice}
+                aria-label="Dismiss notice"
+                className="rounded p-0.5 opacity-80 hover:opacity-100"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
 
-        {/* Page title */}
-        <input
-          ref={titleInputRef}
-          type="text"
-          value={title}
-          readOnly={!canEdit}
-          aria-label="Page title"
-          onChange={
-            canEdit
-              ? (e) => {
-                  const newTitle = e.target.value;
-                  titleRef.current = newTitle;
-                  setTitle(newTitle);
-                  if (titleSyncTimerRef.current) {
-                    clearTimeout(titleSyncTimerRef.current);
+          {/* Page title */}
+          <input
+            ref={titleInputRef}
+            type="text"
+            value={title}
+            readOnly={!canEdit}
+            aria-label="Page title"
+            onChange={
+              canEdit
+                ? (e) => {
+                    const newTitle = e.target.value;
+                    titleRef.current = newTitle;
+                    setTitle(newTitle);
+                    if (titleSyncTimerRef.current) {
+                      clearTimeout(titleSyncTimerRef.current);
+                    }
+                    titleSyncTimerRef.current = setTimeout(() => {
+                      titleSyncTimerRef.current = null;
+                      onTitleChange?.(titleRef.current);
+                    }, 150);
                   }
-                  titleSyncTimerRef.current = setTimeout(() => {
-                    titleSyncTimerRef.current = null;
-                    onTitleChange?.(titleRef.current);
-                  }, 150);
-                }
-              : undefined
-          }
-          onKeyDown={
-            canEdit
-              ? (e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
+                : undefined
+            }
+            onKeyDown={
+              canEdit
+                ? (e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      if (titleSyncTimerRef.current) {
+                        clearTimeout(titleSyncTimerRef.current);
+                        titleSyncTimerRef.current = null;
+                      }
+                      onTitleChange?.(titleRef.current);
+                      if (saveTimerRef.current) {
+                        clearTimeout(saveTimerRef.current);
+                        saveTimerRef.current = null;
+                      }
+                      if (
+                        titleRef.current !== savedTitleRef.current ||
+                        pendingSaveRef.current !== null
+                      ) {
+                        doSave(titleRef.current, contentRef.current);
+                      }
+                      const editor = getEditor.current?.();
+                      if (editor) {
+                        try {
+                          editor.action((ctx) => {
+                            ctx.get(editorViewCtx).focus();
+                          });
+                          return;
+                        } catch {
+                          // Fall through to DOM focus
+                        }
+                      }
+                      const proseMirror = document.querySelector<HTMLElement>(
+                        '.milkdown .ProseMirror'
+                      );
+                      proseMirror?.focus();
+                    }
+                  }
+                : undefined
+            }
+            onBlur={
+              canEdit
+                ? () => {
                     if (titleSyncTimerRef.current) {
                       clearTimeout(titleSyncTimerRef.current);
                       titleSyncTimerRef.current = null;
@@ -1740,142 +1885,110 @@ function PageEditor({
                     ) {
                       doSave(titleRef.current, contentRef.current);
                     }
-                    const editor = getEditor.current?.();
-                    if (editor) {
-                      try {
-                        editor.action((ctx) => {
-                          ctx.get(editorViewCtx).focus();
-                        });
-                        return;
-                      } catch {
-                        // Fall through to DOM focus
-                      }
-                    }
-                    const proseMirror = document.querySelector<HTMLElement>(
-                      '.milkdown .ProseMirror'
-                    );
-                    proseMirror?.focus();
                   }
-                }
-              : undefined
-          }
-          onBlur={
-            canEdit
-              ? () => {
-                  if (titleSyncTimerRef.current) {
-                    clearTimeout(titleSyncTimerRef.current);
-                    titleSyncTimerRef.current = null;
-                  }
-                  onTitleChange?.(titleRef.current);
-                  if (saveTimerRef.current) {
-                    clearTimeout(saveTimerRef.current);
-                    saveTimerRef.current = null;
-                  }
-                  if (
-                    titleRef.current !== savedTitleRef.current ||
-                    pendingSaveRef.current !== null
-                  ) {
-                    doSave(titleRef.current, contentRef.current);
-                  }
-                }
-              : undefined
-          }
-          placeholder="Untitled"
-          style={{
-            width: '100%',
-            fontSize: 30,
-            fontWeight: 500,
-            lineHeight: 1.25,
-            marginBottom: 10,
-            border: 'none',
-            outline: 'none',
-            background: 'transparent',
-            color: 'var(--text-primary)',
-            caretColor: canEdit ? 'var(--text-primary)' : 'transparent',
-            cursor: canEdit ? 'text' : 'default',
-          }}
-          className="placeholder:text-[var(--text-tertiary)]"
-        />
+                : undefined
+            }
+            placeholder="Untitled"
+            style={{
+              width: '100%',
+              fontSize: 30,
+              fontWeight: 500,
+              lineHeight: 1.25,
+              marginBottom: 10,
+              border: 'none',
+              outline: 'none',
+              background: 'transparent',
+              color: 'var(--text-primary)',
+              caretColor: canEdit ? 'var(--text-primary)' : 'transparent',
+              cursor: canEdit ? 'text' : 'default',
+            }}
+            className="placeholder:text-[var(--text-tertiary)]"
+          />
 
-        {/* Page meta */}
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 10,
-            fontSize: 12,
-            color: 'var(--text-tertiary)',
-            marginBottom: 28,
-            paddingBottom: 20,
-            borderBottom: '0.5px solid var(--border-weak)',
-            flexWrap: 'wrap',
-          }}
-        >
-          {/* Avatar */}
+          {/* Page meta */}
           <div
             style={{
-              width: 22,
-              height: 22,
-              borderRadius: '50%',
-              background: '#9fe1cb',
               display: 'flex',
               alignItems: 'center',
-              justifyContent: 'center',
-              fontSize: 9,
-              fontWeight: 600,
-              color: '#085041',
-              flexShrink: 0,
+              gap: 10,
+              fontSize: 12,
+              color: 'var(--text-tertiary)',
+              marginBottom: 28,
+              paddingBottom: 20,
+              borderBottom: '0.5px solid var(--border-weak)',
+              flexWrap: 'wrap',
             }}
           >
-            {getInitials(authorName)}
+            {/* Avatar */}
+            <div
+              style={{
+                width: 22,
+                height: 22,
+                borderRadius: '50%',
+                background: '#9fe1cb',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                fontSize: 9,
+                fontWeight: 600,
+                color: '#085041',
+                flexShrink: 0,
+              }}
+            >
+              {getInitials(authorName)}
+            </div>
+            <span>{authorName}</span>
+            <span style={{ opacity: 0.4 }}>&middot;</span>
+
+            {/* Last modified timestamp (StatusBar owns live save state & retry UI) */}
+            <span>{relativeDate(savedAt ?? lastModifiedAt)}</span>
+
+            {/* Tags */}
+            {tags && tags.length > 0 && (
+              <>
+                <span style={{ opacity: 0.4 }}>&middot;</span>
+                {tags.map((tag) => (
+                  <span
+                    key={tag}
+                    style={{
+                      display: 'inline-flex',
+                      padding: '2px 8px',
+                      borderRadius: 999,
+                      fontSize: 11,
+                      fontWeight: 500,
+                      background: 'var(--purple-bg)',
+                      color: 'var(--purple-text)',
+                    }}
+                  >
+                    {tag}
+                  </span>
+                ))}
+              </>
+            )}
           </div>
-          <span>{authorName}</span>
-          <span style={{ opacity: 0.4 }}>&middot;</span>
 
-          {/* Last modified timestamp (StatusBar owns live save state & retry UI) */}
-          <span>{relativeDate(savedAt ?? lastModifiedAt)}</span>
-
-          {/* Tags */}
-          {tags && tags.length > 0 && (
-            <>
-              <span style={{ opacity: 0.4 }}>&middot;</span>
-              {tags.map((tag) => (
-                <span
-                  key={tag}
-                  style={{
-                    display: 'inline-flex',
-                    padding: '2px 8px',
-                    borderRadius: 999,
-                    fontSize: 11,
-                    fontWeight: 500,
-                    background: 'var(--purple-bg)',
-                    color: 'var(--purple-text)',
-                  }}
-                >
-                  {tag}
-                </span>
-              ))}
-            </>
-          )}
+          {/* Milkdown editor — borderless */}
+          <MilkdownEditor
+            key={`${pageId}:${restoreNonce}`}
+            content={initialContent}
+            editable={canEdit}
+            onChange={canEdit ? handleEditorChange : undefined}
+            className="borderless"
+            onEditorReady={handleEditorReady}
+            onCollabStatusChange={setCollabStatus}
+            onCollabPeersChange={setCollabPeers}
+            onDocReset={onDocReset}
+            pageContext={editorPageContext}
+          />
         </div>
-
-        {/* Milkdown editor — borderless */}
-        <MilkdownEditor
-          key={`${pageId}:${restoreNonce}`}
-          content={initialContent}
-          editable={canEdit}
-          onChange={canEdit ? handleEditorChange : undefined}
-          className="borderless"
-          onEditorReady={handleEditorReady}
-          onCollabStatusChange={setCollabStatus}
-          onCollabPeersChange={setCollabPeers}
-          onDocReset={onDocReset}
-          pageContext={editorPageContext}
-        />
       </div>
 
       {/* Status bar */}
-      <div style={statusBarStyle} aria-live="polite">
+      <div
+        style={{ ...statusBarStyle, position: 'relative' }}
+        className="shrink-0"
+        aria-live="polite"
+      >
         <div className="flex flex-wrap items-center gap-3">
           <span>{words} words</span>
           <span style={{ opacity: 0.4 }}>&middot;</span>
@@ -1944,7 +2057,7 @@ function PageEditor({
           </div>
         )}
       </div>
-    </>
+    </div>
   );
 }
 
@@ -2027,9 +2140,9 @@ function RevisionDiff({
         borderRadius: 'var(--radius-lg)',
         border: '1px solid var(--editor-border)',
         background: 'var(--editor-muted)',
-        overflow: 'hidden',
+        overflowX: 'auto',
         fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
-        fontSize: 12,
+        fontSize: 11.5,
         lineHeight: 1.5,
       }}
     >
@@ -2053,7 +2166,7 @@ function RevisionDiff({
             key={i}
             style={{
               display: 'grid',
-              gridTemplateColumns: '44px 44px 18px 1fr',
+              gridTemplateColumns: '28px 28px 14px 1fr',
               background: bg,
               padding: '1px 8px 1px 0',
               alignItems: 'baseline',
@@ -2063,7 +2176,7 @@ function RevisionDiff({
               style={{
                 color: 'var(--text-tertiary)',
                 textAlign: 'right',
-                paddingRight: 8,
+                paddingRight: 6,
                 userSelect: 'none',
                 opacity: 0.6,
               }}
@@ -2074,7 +2187,7 @@ function RevisionDiff({
               style={{
                 color: 'var(--text-tertiary)',
                 textAlign: 'right',
-                paddingRight: 8,
+                paddingRight: 6,
                 userSelect: 'none',
                 opacity: 0.6,
               }}
@@ -2096,7 +2209,7 @@ function RevisionDiff({
                 color: 'var(--text-primary)',
                 whiteSpace: 'pre-wrap',
                 wordBreak: 'break-word',
-                paddingRight: 12,
+                paddingRight: 8,
               }}
             >
               {row.text || '\u00a0'}
@@ -2108,6 +2221,22 @@ function RevisionDiff({
   );
 }
 
+const LIVE_DOCUMENT_BASE_ID = '__live__';
+
+function formatRevisionLabel(rev: {
+  timestamp: Date | string;
+  authorName: string;
+  message?: string | null;
+}) {
+  const dateStr = new Date(rev.timestamp).toLocaleDateString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+  return `${dateStr} · ${rev.authorName}`;
+}
+
 function PageHistory({
   workspaceId,
   pageId,
@@ -2115,7 +2244,9 @@ function PageHistory({
   requestedFilePath,
   basePath,
   canEdit,
+  liveContent,
   onRestored,
+  onClose,
 }: {
   workspaceId: string;
   pageId: string;
@@ -2123,11 +2254,20 @@ function PageHistory({
   requestedFilePath: string;
   basePath: string;
   canEdit: boolean;
+  liveContent: string;
   onRestored: () => void;
+  onClose?: () => void;
 }) {
-  const [selectedRevision, setSelectedRevision] = useState<string | null>(null);
+  const [selectedRevisionState, setSelectedRevisionState] = useState<
+    string | null
+  >(null);
+  const [baseRevisionState, setBaseRevisionState] = useState<{
+    forRevision: string;
+    baseId: string;
+  } | null>(null);
   const [viewMode, setViewMode] = useState<'diff' | 'preview'>('diff');
   const [confirmingRestore, setConfirmingRestore] = useState(false);
+  const baseSelectId = useId();
   const router = useRouter();
   const utils = trpc.useUtils();
 
@@ -2136,21 +2276,46 @@ function PageHistory({
     pageId,
   });
 
+  const selectedRevision =
+    selectedRevisionState &&
+    revisions?.some((r) => r.id === selectedRevisionState)
+      ? selectedRevisionState
+      : (revisions?.[0]?.id ?? null);
+
+  const selectedIndex = useMemo(() => {
+    if (!selectedRevision || !revisions) return -1;
+    return revisions.findIndex((r) => r.id === selectedRevision);
+  }, [selectedRevision, revisions]);
+
+  const parentRevisionId = useMemo(() => {
+    if (selectedIndex < 0 || !revisions) return null;
+    return revisions[selectedIndex + 1]?.id ?? null;
+  }, [selectedIndex, revisions]);
+
+  const defaultBaseId = parentRevisionId ?? LIVE_DOCUMENT_BASE_ID;
+  const effectiveBaseId =
+    selectedRevision &&
+    baseRevisionState?.forRevision === selectedRevision &&
+    baseRevisionState.baseId !== selectedRevision &&
+    (baseRevisionState.baseId === LIVE_DOCUMENT_BASE_ID ||
+      revisions?.some((r) => r.id === baseRevisionState.baseId))
+      ? baseRevisionState.baseId
+      : defaultBaseId;
+
+  const isComparingAgainstLive = effectiveBaseId === LIVE_DOCUMENT_BASE_ID;
+
   const { data: revisionContent } = trpc.page.historyContent.useQuery(
     { workspaceId, pageId, revisionId: selectedRevision! },
     { enabled: !!selectedRevision }
   );
 
-  const parentRevisionId = useMemo(() => {
-    if (!selectedRevision || !revisions) return null;
-    const idx = revisions.findIndex((r) => r.id === selectedRevision);
-    if (idx < 0) return null;
-    return revisions[idx + 1]?.id ?? null;
-  }, [selectedRevision, revisions]);
-
-  const { data: parentContent } = trpc.page.historyContent.useQuery(
-    { workspaceId, pageId, revisionId: parentRevisionId! },
-    { enabled: !!parentRevisionId }
+  const { data: baseRevisionContent } = trpc.page.historyContent.useQuery(
+    { workspaceId, pageId, revisionId: effectiveBaseId },
+    {
+      enabled: Boolean(
+        selectedRevision && effectiveBaseId && !isComparingAgainstLive
+      ),
+    }
   );
 
   const restoreMutation = trpc.page.restore.useMutation({
@@ -2190,290 +2355,425 @@ function PageHistory({
       ]);
 
       onRestored();
-      router.push(`${basePath}?restored=1`);
+      router.push(`${basePath}?restored=1`, { scroll: false });
     },
   });
 
-  if (isLoading) {
-    return (
-      <div className="mt-8 flex justify-center">
-        <Loader2
-          className="h-5 w-5 animate-spin"
-          style={{ color: 'var(--text-tertiary)' }}
-        />
-      </div>
-    );
-  }
+  const baseIndex = useMemo(() => {
+    if (isComparingAgainstLive || !revisions) return -1;
+    return revisions.findIndex((r) => r.id === effectiveBaseId);
+  }, [isComparingAgainstLive, revisions, effectiveBaseId]);
 
-  const effectiveViewMode: 'diff' | 'preview' = parentRevisionId
-    ? viewMode
-    : 'preview';
+  const diffPair = useMemo(() => {
+    if (!revisionContent) return null;
+    if (isComparingAgainstLive) {
+      return {
+        oldContent: revisionContent.content,
+        newContent: liveContent,
+        caption: 'Comparing selected version → Live document',
+      };
+    }
+    if (!baseRevisionContent) return null;
+    // revisions are sorted newest-first, so a smaller index is newer.
+    if (baseIndex >= 0 && selectedIndex >= 0 && baseIndex < selectedIndex) {
+      return {
+        oldContent: revisionContent.content,
+        newContent: baseRevisionContent.content,
+        caption: 'Comparing selected version → newer version',
+      };
+    }
+    return {
+      oldContent: baseRevisionContent.content,
+      newContent: revisionContent.content,
+      caption:
+        effectiveBaseId === parentRevisionId
+          ? 'Changes from previous version'
+          : 'Changes from selected base version',
+    };
+  }, [
+    revisionContent,
+    isComparingAgainstLive,
+    liveContent,
+    baseRevisionContent,
+    baseIndex,
+    selectedIndex,
+    effectiveBaseId,
+    parentRevisionId,
+  ]);
+
+  const otherRevisions = useMemo(() => {
+    if (!revisions) return [];
+    return revisions.filter((r) => r.id !== selectedRevision);
+  }, [revisions, selectedRevision]);
 
   return (
-    <div className="flex flex-col gap-6 px-4 py-6 md:flex-row md:px-8">
-      {/* Revision list */}
-      <div className="w-full shrink-0 md:w-[280px]">
-        <h3
-          style={{
-            fontSize: 13,
-            fontWeight: 500,
-            color: 'var(--text-secondary)',
-            marginBottom: 12,
-          }}
-        >
-          Versions
-        </h3>
-        {revisions?.length === 0 && (
-          <p style={{ fontSize: 13, color: 'var(--text-tertiary)' }}>
-            No history yet
-          </p>
-        )}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-          {revisions?.map((rev) => (
+    <div className="flex h-full min-h-0 flex-col">
+      {/* Pinned panel header */}
+      <div
+        className="shrink-0 border-b px-5 py-4"
+        style={{ borderColor: 'var(--border-weak)' }}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <h2
+            className="text-sm font-semibold"
+            style={{ color: 'var(--text-primary)' }}
+          >
+            Version history
+          </h2>
+          {onClose && (
             <button
-              key={rev.id}
               type="button"
-              onClick={() => {
-                setSelectedRevision(rev.id);
-                setConfirmingRestore(false);
-              }}
-              style={{
-                width: '100%',
-                textAlign: 'left',
-                padding: '8px 12px',
-                fontSize: 13,
-                borderRadius: 'var(--radius-sm)',
-                border: 'none',
-                cursor: 'pointer',
-                background:
-                  selectedRevision === rev.id
-                    ? 'var(--accent-light)'
-                    : 'transparent',
-                color:
-                  selectedRevision === rev.id
-                    ? 'var(--accent)'
-                    : 'var(--text-secondary)',
-              }}
-              className={
-                selectedRevision !== rev.id
-                  ? 'hover:bg-[var(--bg-secondary)]'
-                  : ''
-              }
+              onClick={onClose}
+              aria-label="Close panel"
+              className="inline-flex h-7 w-7 items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-secondary)]"
+              style={{ color: 'var(--text-secondary)' }}
             >
-              <div style={{ fontWeight: 500 }}>
-                {new Date(rev.timestamp).toLocaleDateString(undefined, {
-                  month: 'short',
-                  day: 'numeric',
-                  hour: '2-digit',
-                  minute: '2-digit',
-                })}
-              </div>
-              <div
-                style={{
-                  marginTop: 2,
-                  fontSize: 11,
-                  color: 'var(--text-tertiary)',
-                }}
-              >
-                {rev.authorName}
-                {rev.message && ` \u2014 ${rev.message}`}
-              </div>
+              <X className="h-4 w-4" />
             </button>
-          ))}
+          )}
         </div>
+        <p className="mt-1 text-xs" style={{ color: 'var(--text-tertiary)' }}>
+          Compare any two versions or diff against the live document
+        </p>
       </div>
 
-      {/* Revision content */}
-      <div style={{ flex: 1, minWidth: 0 }}>
-        {selectedRevision && revisionContent ? (
-          <div>
-            <div
-              style={{
-                marginBottom: 16,
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: 12,
-                flexWrap: 'wrap',
-              }}
-            >
-              <div
+      {/* Scrollable panel body */}
+      <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+        {isLoading ? (
+          <div className="mt-8 flex justify-center">
+            <Loader2
+              className="h-5 w-5 animate-spin"
+              style={{ color: 'var(--text-tertiary)' }}
+            />
+          </div>
+        ) : (
+          <div className="space-y-5">
+            {/* Revision list */}
+            <div>
+              <h3
                 style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 12,
-                  minWidth: 0,
-                  flex: 1,
+                  fontSize: 12,
+                  fontWeight: 600,
+                  color: 'var(--text-secondary)',
+                  marginBottom: 8,
                 }}
               >
-                <span
-                  style={{
-                    fontSize: 13,
-                    color: 'var(--text-tertiary)',
-                    whiteSpace: 'nowrap',
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                  }}
-                >
-                  {effectiveViewMode === 'diff'
-                    ? 'Changes from previous version'
-                    : 'Viewing version from'}{' '}
-                  {effectiveViewMode === 'preview' &&
-                    new Date(
-                      revisions?.find((r) => r.id === selectedRevision)
-                        ?.timestamp ?? ''
-                    ).toLocaleString()}
-                </span>
-                <div
-                  style={{
-                    display: 'inline-flex',
-                    background: 'var(--bg-secondary)',
-                    borderRadius: 'var(--radius-md)',
-                    padding: 2,
-                    gap: 2,
-                  }}
-                >
+                Versions
+              </h3>
+              {revisions?.length === 0 && (
+                <p style={{ fontSize: 13, color: 'var(--text-tertiary)' }}>
+                  No history yet
+                </p>
+              )}
+              <div
+                className="max-h-52 space-y-1 overflow-y-auto rounded-lg border p-1.5"
+                style={{ borderColor: 'var(--border-weak)' }}
+              >
+                {revisions?.map((rev, idx) => (
                   <button
+                    key={rev.id}
                     type="button"
-                    onClick={() => setViewMode('diff')}
-                    disabled={!parentRevisionId}
-                    title={
-                      parentRevisionId
-                        ? 'Show diff against previous version'
-                        : 'No previous version to diff against'
-                    }
-                    style={{
-                      padding: '3px 10px',
-                      fontSize: 12,
-                      fontWeight: effectiveViewMode === 'diff' ? 500 : 400,
-                      color:
-                        effectiveViewMode === 'diff'
-                          ? 'var(--text-primary)'
-                          : 'var(--text-secondary)',
-                      background:
-                        effectiveViewMode === 'diff'
-                          ? 'var(--bg-primary)'
-                          : 'transparent',
-                      border: 'none',
-                      borderRadius: 'var(--radius-sm)',
-                      cursor: parentRevisionId ? 'pointer' : 'not-allowed',
-                      opacity: parentRevisionId ? 1 : 0.5,
+                    onClick={() => {
+                      setSelectedRevisionState(rev.id);
+                      setConfirmingRestore(false);
                     }}
-                  >
-                    Diff
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setViewMode('preview')}
                     style={{
-                      padding: '3px 10px',
-                      fontSize: 12,
-                      fontWeight: effectiveViewMode === 'preview' ? 500 : 400,
-                      color:
-                        effectiveViewMode === 'preview'
-                          ? 'var(--text-primary)'
-                          : 'var(--text-secondary)',
-                      background:
-                        effectiveViewMode === 'preview'
-                          ? 'var(--bg-primary)'
-                          : 'transparent',
-                      border: 'none',
+                      width: '100%',
+                      textAlign: 'left',
+                      padding: '8px 10px',
+                      fontSize: 13,
                       borderRadius: 'var(--radius-sm)',
+                      border: 'none',
                       cursor: 'pointer',
+                      background:
+                        selectedRevision === rev.id
+                          ? 'var(--accent-light)'
+                          : 'transparent',
+                      color:
+                        selectedRevision === rev.id
+                          ? 'var(--accent)'
+                          : 'var(--text-secondary)',
+                    }}
+                    className={
+                      selectedRevision !== rev.id
+                        ? 'hover:bg-[var(--bg-secondary)]'
+                        : ''
+                    }
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span style={{ fontWeight: 500 }}>
+                        {new Date(rev.timestamp).toLocaleDateString(undefined, {
+                          month: 'short',
+                          day: 'numeric',
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })}
+                      </span>
+                      {idx === 0 && (
+                        <span
+                          className="rounded-full px-1.5 py-0.5 text-[10px] font-medium"
+                          style={{
+                            background: 'var(--bg-secondary)',
+                            color: 'var(--text-secondary)',
+                          }}
+                        >
+                          Latest
+                        </span>
+                      )}
+                    </div>
+                    <div
+                      style={{
+                        marginTop: 2,
+                        fontSize: 11,
+                        color: 'var(--text-tertiary)',
+                      }}
+                    >
+                      {rev.authorName}
+                      {rev.message && ` \u2014 ${rev.message}`}
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Selected revision controls & diff/preview */}
+            {selectedRevision && revisionContent ? (
+              <div className="space-y-3">
+                {/* Base-revision selector */}
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor={baseSelectId}
+                    className="block text-xs font-medium"
+                    style={{ color: 'var(--text-secondary)' }}
+                  >
+                    Compare against
+                  </label>
+                  <select
+                    id={baseSelectId}
+                    aria-label="Compare against"
+                    value={effectiveBaseId}
+                    onChange={(e) =>
+                      setBaseRevisionState({
+                        forRevision: selectedRevision,
+                        baseId: e.target.value,
+                      })
+                    }
+                    className="block w-full rounded-md border px-2.5 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-[var(--accent-light)]"
+                    style={{
+                      borderColor: 'var(--border-mid)',
+                      backgroundColor: 'var(--bg-primary)',
+                      color: 'var(--text-primary)',
                     }}
                   >
-                    Preview
-                  </button>
+                    <option value={LIVE_DOCUMENT_BASE_ID}>
+                      Live document (current)
+                    </option>
+                    {otherRevisions.map((rev) => (
+                      <option key={rev.id} value={rev.id}>
+                        {rev.id === parentRevisionId
+                          ? `Previous version — ${formatRevisionLabel(rev)}`
+                          : formatRevisionLabel(rev)}
+                      </option>
+                    ))}
+                  </select>
                 </div>
-              </div>
-              {canEdit && (
-                <div className="flex shrink-0 items-center gap-2">
-                  {confirmingRestore ? (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          restoreMutation.mutate({
-                            workspaceId,
-                            pageId,
-                            revisionId: selectedRevision,
-                          })
-                        }
-                        disabled={restoreMutation.isPending}
-                        style={{
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: 6,
-                          padding: '6px 14px',
-                          fontSize: 13,
-                          fontWeight: 500,
-                          color: '#eeedfe',
-                          background: 'var(--accent)',
-                          border: 'none',
-                          borderRadius: 'var(--radius-md)',
-                          cursor: 'pointer',
-                          opacity: restoreMutation.isPending ? 0.5 : 1,
-                        }}
-                        className="hover:!bg-[var(--accent-hover)]"
-                      >
-                        <RotateCcw style={{ width: 14, height: 14 }} />
-                        {restoreMutation.isPending
-                          ? 'Restoring…'
-                          : 'Confirm restore'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setConfirmingRestore(false)}
-                        disabled={restoreMutation.isPending}
-                        className="rounded-md border px-3 py-1.5 text-xs font-medium hover:bg-[var(--bg-secondary)]"
-                        style={{
-                          borderColor: 'var(--border-mid)',
-                          color: 'var(--text-secondary)',
-                        }}
-                      >
-                        Cancel
-                      </button>
-                    </>
-                  ) : (
+
+                {/* Mode toggle + Restore action */}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div
+                    style={{
+                      display: 'inline-flex',
+                      background: 'var(--bg-secondary)',
+                      borderRadius: 'var(--radius-md)',
+                      padding: 2,
+                      gap: 2,
+                    }}
+                  >
                     <button
                       type="button"
-                      onClick={() => setConfirmingRestore(true)}
-                      disabled={restoreMutation.isPending}
+                      onClick={() => setViewMode('diff')}
                       style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: 6,
-                        padding: '6px 14px',
-                        fontSize: 13,
-                        fontWeight: 500,
-                        color: '#eeedfe',
-                        background: 'var(--accent)',
+                        padding: '3px 10px',
+                        fontSize: 12,
+                        fontWeight: viewMode === 'diff' ? 500 : 400,
+                        color:
+                          viewMode === 'diff'
+                            ? 'var(--text-primary)'
+                            : 'var(--text-secondary)',
+                        background:
+                          viewMode === 'diff'
+                            ? 'var(--bg-primary)'
+                            : 'transparent',
                         border: 'none',
-                        borderRadius: 'var(--radius-md)',
+                        borderRadius: 'var(--radius-sm)',
                         cursor: 'pointer',
-                        opacity: restoreMutation.isPending ? 0.5 : 1,
                       }}
-                      className="hover:!bg-[var(--accent-hover)]"
                     >
-                      <RotateCcw style={{ width: 14, height: 14 }} />
-                      Restore this version
+                      Diff
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => setViewMode('preview')}
+                      style={{
+                        padding: '3px 10px',
+                        fontSize: 12,
+                        fontWeight: viewMode === 'preview' ? 500 : 400,
+                        color:
+                          viewMode === 'preview'
+                            ? 'var(--text-primary)'
+                            : 'var(--text-secondary)',
+                        background:
+                          viewMode === 'preview'
+                            ? 'var(--bg-primary)'
+                            : 'transparent',
+                        border: 'none',
+                        borderRadius: 'var(--radius-sm)',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      Preview
+                    </button>
+                  </div>
+
+                  {canEdit && (
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      {confirmingRestore ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              restoreMutation.mutate({
+                                workspaceId,
+                                pageId,
+                                revisionId: selectedRevision,
+                              })
+                            }
+                            disabled={restoreMutation.isPending}
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 5,
+                              padding: '5px 10px',
+                              fontSize: 12,
+                              fontWeight: 500,
+                              color: '#eeedfe',
+                              background: 'var(--accent)',
+                              border: 'none',
+                              borderRadius: 'var(--radius-md)',
+                              cursor: 'pointer',
+                              opacity: restoreMutation.isPending ? 0.5 : 1,
+                            }}
+                            className="hover:!bg-[var(--accent-hover)]"
+                          >
+                            <RotateCcw style={{ width: 13, height: 13 }} />
+                            {restoreMutation.isPending
+                              ? 'Restoring…'
+                              : 'Confirm restore'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmingRestore(false)}
+                            disabled={restoreMutation.isPending}
+                            className="rounded-md border px-2.5 py-1 text-xs font-medium hover:bg-[var(--bg-secondary)]"
+                            style={{
+                              borderColor: 'var(--border-mid)',
+                              color: 'var(--text-secondary)',
+                            }}
+                          >
+                            Cancel
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmingRestore(true)}
+                          disabled={restoreMutation.isPending}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 5,
+                            padding: '5px 10px',
+                            fontSize: 12,
+                            fontWeight: 500,
+                            color: '#eeedfe',
+                            background: 'var(--accent)',
+                            border: 'none',
+                            borderRadius: 'var(--radius-md)',
+                            cursor: 'pointer',
+                            opacity: restoreMutation.isPending ? 0.5 : 1,
+                          }}
+                          className="hover:!bg-[var(--accent-hover)]"
+                        >
+                          <RotateCcw style={{ width: 13, height: 13 }} />
+                          Restore this version
+                        </button>
+                      )}
+                    </div>
                   )}
                 </div>
-              )}
-            </div>
-            {restoreMutation.error && (
-              <p className="mb-3 text-xs text-red-600">
-                {restoreMutation.error.message}
-              </p>
-            )}
-            {effectiveViewMode === 'diff' ? (
-              parentContent ? (
-                <RevisionDiff
-                  oldContent={parentContent.content}
-                  newContent={revisionContent.content}
-                />
-              ) : (
+
+                <p
+                  className="text-xs"
+                  style={{ color: 'var(--text-tertiary)' }}
+                >
+                  {viewMode === 'diff'
+                    ? (diffPair?.caption ?? 'Loading comparison…')
+                    : `Viewing version from ${new Date(
+                        revisions?.find((r) => r.id === selectedRevision)
+                          ?.timestamp ?? ''
+                      ).toLocaleString()}`}
+                </p>
+
+                {restoreMutation.error && (
+                  <p className="text-xs text-red-600">
+                    {restoreMutation.error.message}
+                  </p>
+                )}
+
+                {viewMode === 'diff' ? (
+                  diffPair ? (
+                    <RevisionDiff
+                      oldContent={diffPair.oldContent}
+                      newContent={diffPair.newContent}
+                    />
+                  ) : (
+                    <div
+                      style={{
+                        display: 'flex',
+                        height: 120,
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        fontSize: 13,
+                        color: 'var(--text-tertiary)',
+                      }}
+                    >
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    </div>
+                  )
+                ) : (
+                  <div
+                    style={{
+                      borderRadius: 'var(--radius-lg)',
+                      border: '1px solid var(--editor-border)',
+                      background: 'var(--editor-muted)',
+                      padding: 16,
+                    }}
+                  >
+                    <MilkdownEditor
+                      content={revisionContent.content}
+                      editable={false}
+                      pageContext={{
+                        workspaceId,
+                        pageId,
+                        filePath: pageFilePath,
+                      }}
+                    />
+                  </div>
+                )}
+              </div>
+            ) : (
+              revisions &&
+              revisions.length > 0 && (
                 <div
                   style={{
                     display: 'flex',
@@ -2487,51 +2787,7 @@ function PageHistory({
                   <Loader2 className="h-4 w-4 animate-spin" />
                 </div>
               )
-            ) : (
-              <div
-                style={{
-                  borderRadius: 'var(--radius-lg)',
-                  border: '1px solid var(--editor-border)',
-                  background: 'var(--editor-muted)',
-                  padding: 24,
-                }}
-              >
-                <MilkdownEditor
-                  content={revisionContent.content}
-                  editable={false}
-                  pageContext={{
-                    workspaceId,
-                    pageId,
-                    filePath: pageFilePath,
-                  }}
-                />
-              </div>
             )}
-            {!parentRevisionId && (
-              <p
-                style={{
-                  marginTop: 12,
-                  fontSize: 12,
-                  color: 'var(--text-tertiary)',
-                  textAlign: 'center',
-                }}
-              >
-                This is the first version — nothing to diff against.
-              </p>
-            )}
-          </div>
-        ) : (
-          <div
-            style={{
-              display: 'flex',
-              height: 192,
-              alignItems: 'center',
-              justifyContent: 'center',
-              fontSize: 13,
-              color: 'var(--text-tertiary)',
-            }}
-          >
-            Select a version to view changes
           </div>
         )}
       </div>

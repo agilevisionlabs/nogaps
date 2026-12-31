@@ -484,7 +484,7 @@ export function CommentThread({
 
       {/* Reply form */}
       {showReplyForm && !isDeleted && (
-        <form id={replyFormId} onSubmit={handleReply} className="ml-9 mt-3">
+        <form id={replyFormId} onSubmit={handleReply} className="ml-5 mt-3">
           <FormField
             label="Reply"
             layout="compact"
@@ -538,7 +538,7 @@ export function CommentThread({
       {/* Child comments (replies) */}
       {children.length > 0 && (
         <div
-          className="ml-9 mt-3 space-y-3 border-l-2 pl-4"
+          className="ml-4 mt-3 space-y-3 border-l-2 pl-3"
           style={{ borderColor: 'var(--border-weak)' }}
         >
           {children.map((child) => (
