@@ -7,6 +7,7 @@ import { requirePageAccessById } from '@/server/access';
 import { toNextErrorResponse } from '@/server/http-error';
 import { revalidatePublishedSlugsForPage } from '@/server/published-revalidation';
 import { pages, withWorkspace, workspaces } from '@nogaps/db';
+import { stripMarkdownForExcerpt } from '@nogaps/markdown';
 
 const uuidSchema = z.string().uuid();
 
@@ -163,6 +164,7 @@ export async function PATCH(
           lastModifiedAt: new Date(),
           lastModifiedBy: ctx.userId,
           contentTsv: sql`to_tsvector('english', ${newTitle} || ' ' || ${newContent})`,
+          contentPlain: stripMarkdownForExcerpt(newContent),
         })
         .where(and(eq(pages.id, id), eq(pages.workspaceId, ctx.workspaceId)))
         .returning();

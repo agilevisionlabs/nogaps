@@ -20,6 +20,7 @@ import { and, eq, sql } from 'drizzle-orm';
 import * as schema from '../packages/db/src/schema';
 import { createStorageBackend } from '../packages/storage/src';
 import { serializePage } from '../packages/markdown/src/serialize';
+import { stripMarkdownForExcerpt } from '../packages/markdown/src/extract';
 import { hashPassword } from '../apps/web/server/lib/password';
 
 // Load env from apps/web/.env.local first, then repo root .env.local
@@ -527,6 +528,7 @@ async function main() {
           lastModifiedBy: authorId,
           sortOrder: def.sortOrder,
           contentTsv: sql`to_tsvector('english', ${def.title} || ' ' || ${def.content})`,
+          contentPlain: stripMarkdownForExcerpt(def.content),
         })
         .returning();
 
