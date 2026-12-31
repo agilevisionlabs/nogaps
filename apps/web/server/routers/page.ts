@@ -923,6 +923,22 @@ export const pageRouter = router({
             )
           )
           .returning();
+
+        if (!result) {
+          return undefined;
+        }
+
+        await db
+          .update(pages)
+          .set({ parentPageId: result.parentPageId })
+          .where(
+            and(
+              eq(pages.workspaceId, ctx.workspace.id),
+              eq(pages.parentPageId, result.id),
+              isNull(pages.deletedAt)
+            )
+          );
+
         return result;
       });
 

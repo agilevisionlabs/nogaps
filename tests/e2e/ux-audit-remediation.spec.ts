@@ -276,12 +276,16 @@ test.describe('UX Audit Remediation E2E Suite (F-01 through F-30)', () => {
         timeout: 10_000,
       });
 
-      // F-07: PageTree active-page Delete (2-step) redirects away cleanly
+      // F-07: PageTree active-page Delete modal redirects away cleanly
       await page
         .getByRole('button', { name: 'Page actions for Untitled' })
         .click();
       await page.getByRole('menuitem', { name: 'Delete' }).click();
-      await page.getByRole('menuitem', { name: 'Confirm delete?' }).click();
+      const deletePageDialog = page.getByRole('dialog');
+      await expect(deletePageDialog).toBeVisible();
+      await deletePageDialog
+        .getByRole('button', { name: 'Delete page' })
+        .click();
       await page.waitForURL(new RegExp(`/${wsSlug}/archive$`), {
         timeout: 10_000,
       });
@@ -1398,8 +1402,9 @@ test.describe('UX Audit Remediation E2E Suite (F-01 through F-30)', () => {
         ownerPage.getByText('Child reply survives tombstone')
       ).toBeVisible();
 
-      // Sign out redirects to /login
-      await ownerPage.getByRole('button', { name: 'Sign out' }).click();
+      // Sign out via footer account menu redirects to /login
+      await ownerPage.getByRole('button', { name: 'Account menu' }).click();
+      await ownerPage.getByRole('menuitem', { name: 'Sign out' }).click();
       await ownerPage.waitForURL(/\/login/, { timeout: 10_000 });
 
       ownerErrors.assertZeroErrors();

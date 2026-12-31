@@ -1,10 +1,11 @@
 import { z } from 'zod';
 import { TRPCError } from '@trpc/server';
-import { eq, and, sql } from 'drizzle-orm';
+import { eq, and, inArray, isNull, sql } from 'drizzle-orm';
 import { router, workspaceProcedure } from '../trpc';
 import {
   adminDb,
   withWorkspace,
+  pages,
   spaces,
   spaceMembers,
   workspaceMembers,
@@ -40,9 +41,36 @@ export const spaceRouter = router({
           userRole,
         });
 
+        if (accessibleSpaces.length === 0) {
+          return [];
+        }
+
+        const pageCountRows = await db
+          .select({
+            spaceId: pages.spaceId,
+            count: sql<number>`count(*)::int`,
+          })
+          .from(pages)
+          .where(
+            and(
+              eq(pages.workspaceId, ctx.workspace.id),
+              isNull(pages.deletedAt),
+              inArray(
+                pages.spaceId,
+                accessibleSpaces.map((s) => s.id)
+              )
+            )
+          )
+          .groupBy(pages.spaceId);
+
+        const pageCountBySpaceId = new Map<string, number>(
+          pageCountRows.map((row) => [row.spaceId, Number(row.count)])
+        );
+
         if (hasMinRole(userRole, 'admin')) {
           return accessibleSpaces.map((space) => ({
             ...space,
+            pageCount: pageCountBySpaceId.get(space.id) ?? 0,
             effectiveLevel: 'admin' as EffectiveLevel,
             canEdit: true,
           }));
@@ -71,6 +99,7 @@ export const spaceRouter = router({
           });
           return {
             ...space,
+            pageCount: pageCountBySpaceId.get(space.id) ?? 0,
             effectiveLevel,
             canEdit: canPerformAction(effectiveLevel, 'edit_page'),
           };
