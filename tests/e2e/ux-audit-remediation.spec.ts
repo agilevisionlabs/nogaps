@@ -814,6 +814,7 @@ test.describe('UX Audit Remediation E2E Suite (F-01 through F-30)', () => {
 
       await ownerPage.getByRole('button', { name: 'New workspace' }).click();
       await ownerPage.locator('#ws-name').fill('Bad Slug WS');
+      await ownerPage.getByRole('button', { name: 'Edit URL' }).click();
       await ownerPage.locator('#ws-slug').fill('Invalid_Slug!');
       await ownerPage
         .locator('form')
