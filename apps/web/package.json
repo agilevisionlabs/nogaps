@@ -21,7 +21,7 @@
     "@milkdown/plugin-collab": "^7.6.0",
     "@milkdown/plugin-cursor": "^7.6.0",
     "@milkdown/plugin-history": "^7.6.0",
-    "@milkdown/plugin-listener": "^7.6.0",
+    "@milkdown/plugin-listener": "^7.28.1",
     "@milkdown/plugin-slash": "^7.6.0",
     "@milkdown/plugin-tooltip": "^7.6.0",
     "@milkdown/plugin-upload": "^7.6.0",
