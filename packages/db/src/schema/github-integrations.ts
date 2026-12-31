@@ -102,6 +102,11 @@ export const githubSyncRuns = pgTable(
     index('github_sync_runs_integration_id_idx').on(table.integrationId),
     index('github_sync_runs_workspace_id_idx').on(table.workspaceId),
     index('github_sync_runs_started_at_idx').on(table.startedAt),
+    index('github_sync_runs_workspace_id_integration_id_started_at_idx').on(
+      table.workspaceId,
+      table.integrationId,
+      table.startedAt.desc().nullsFirst()
+    ),
     foreignKey({
       name: 'github_sync_runs_workspace_integration_fk',
       columns: [table.workspaceId, table.integrationId],

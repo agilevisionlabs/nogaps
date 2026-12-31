@@ -8,7 +8,7 @@ import {
   pages,
   type Database,
 } from '@nogaps/db';
-import { serializePage } from '@nogaps/markdown';
+import { serializePage, stripMarkdownForExcerpt } from '@nogaps/markdown';
 import type { StorageBackend } from '@nogaps/storage';
 import {
   createWorkspaceStorageBackend,
@@ -153,6 +153,7 @@ export async function provisionStarterWorkspace(
         lastModifiedBy: actor.id,
         sortOrder: 0,
         contentTsv: sql`to_tsvector('english', ${STARTER_PAGE_TITLE} || ' ' || ${starterContent})`,
+        contentPlain: stripMarkdownForExcerpt(starterContent),
       })
       .returning();
 
