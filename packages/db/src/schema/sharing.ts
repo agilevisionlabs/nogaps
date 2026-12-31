@@ -47,6 +47,11 @@ export const shareLinks = pgTable(
       .default(sql`now()`),
   },
   (table) => [
+    index('share_links_page_id_mode_idx').on(table.pageId, table.mode),
+    index('share_links_workspace_id_page_id_idx').on(
+      table.workspaceId,
+      table.pageId
+    ),
     check(
       'share_links_mode_check',
       sql`${table.mode} IN ('link', 'published')`
@@ -179,6 +184,11 @@ export const pagePermissions = pgTable(
       table.principalId,
       table.principalType
     ),
+    index('page_permissions_workspace_id_principal_id_principal_type_idx').on(
+      table.workspaceId,
+      table.principalId,
+      table.principalType
+    ),
     check(
       'page_permissions_principal_type_check',
       sql`${table.principalType} IN ('user', 'group')`
@@ -235,6 +245,14 @@ export const attachments = pgTable(
       .default(sql`now()`),
   },
   (table) => [
+    index('attachments_workspace_id_file_path_idx').on(
+      table.workspaceId,
+      table.filePath
+    ),
+    index('attachments_workspace_id_page_id_idx').on(
+      table.workspaceId,
+      table.pageId
+    ),
     foreignKey({
       name: 'attachments_workspace_page_fk',
       columns: [table.workspaceId, table.pageId],

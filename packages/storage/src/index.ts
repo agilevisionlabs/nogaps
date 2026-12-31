@@ -15,7 +15,7 @@ export type { StorageBackend } from './interface';
 export { GitBackend, FileNotFoundError } from './git-backend';
 export type { GitBackendOptions } from './git-backend';
 
-export { S3Backend } from './s3-backend';
+export { S3Backend, destroySharedS3Clients } from './s3-backend';
 export type { S3BackendOptions } from './s3-backend';
 
 // Factory

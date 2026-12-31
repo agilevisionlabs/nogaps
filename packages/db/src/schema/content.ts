@@ -83,6 +83,7 @@ export const pages = pgTable(
     filePath: text('file_path').notNull(),
     title: text('title').notNull(),
     contentTsv: tsvector('content_tsv'),
+    contentPlain: text('content_plain'),
     lastRevisionId: text('last_revision_id'),
     lastModifiedAt: timestamp('last_modified_at', {
       withTimezone: true,

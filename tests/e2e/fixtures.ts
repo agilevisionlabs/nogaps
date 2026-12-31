@@ -16,7 +16,7 @@ const webRequire = createRequire(
 
 const { S3Client, HeadBucketCommand, ListObjectsV2Command, GetObjectCommand } =
   storageRequire('@aws-sdk/client-s3') as typeof import('@aws-sdk/client-s3');
-const JSZip = webRequire('jszip') as typeof import('jszip');
+const { unzipSync } = webRequire('fflate') as typeof import('fflate');
 
 export const TEST_EMAIL = process.env.E2E_USER_EMAIL ?? 'owner@demo.local';
 export const TEST_WORKSPACE_SLUG =
@@ -366,8 +366,8 @@ export function createE2ES3Client() {
 }
 
 export async function parseZipEntries(buffer: Buffer): Promise<string[]> {
-  const zip = await JSZip.loadAsync(buffer);
-  return Object.keys(zip.files).filter((name) => !zip.files[name].dir);
+  const files = unzipSync(new Uint8Array(buffer));
+  return Object.keys(files).filter((name) => !name.endsWith('/'));
 }
 
 export interface TestPage {

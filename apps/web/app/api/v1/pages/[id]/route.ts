@@ -1,12 +1,13 @@
 import { type NextRequest } from 'next/server';
 import { eq, and, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { withApiWorkspace, withApiWorkspaceAndEvents } from '@/server/api-auth';
+import { requireApiAuth, withApiAuthAndEvents } from '@/server/api-auth';
 import { jsonOk, jsonError } from '@/server/api-response';
 import { requirePageAccessById } from '@/server/access';
 import { toNextErrorResponse } from '@/server/http-error';
 import { revalidatePublishedSlugsForPage } from '@/server/published-revalidation';
-import { pages, workspaces } from '@nogaps/db';
+import { pages, withWorkspace, workspaces } from '@nogaps/db';
+import { stripMarkdownForExcerpt } from '@nogaps/markdown';
 
 const uuidSchema = z.string().uuid();
 
@@ -19,7 +20,10 @@ export async function GET(
     return jsonError('Invalid page ID', 400);
   }
 
-  return withApiWorkspace(request, async (db, ctx) => {
+  const ctx = await requireApiAuth(request);
+  if (ctx instanceof Response) return ctx;
+
+  const lookup = await withWorkspace(ctx.workspaceId, async (db) => {
     let page;
     try {
       ({ page } = await requirePageAccessById({
@@ -30,7 +34,10 @@ export async function GET(
         action: 'view_page',
       }));
     } catch (error) {
-      return toNextErrorResponse(error, 'Page not found');
+      return {
+        ok: false as const,
+        response: toNextErrorResponse(error, 'Page not found'),
+      };
     }
 
     const [workspace] = await db
@@ -39,19 +46,23 @@ export async function GET(
       .where(eq(workspaces.id, ctx.workspaceId))
       .limit(1);
 
-    const { parsePage } = await import('@nogaps/markdown');
-    const { createWorkspaceStorageBackend } =
-      await import('@/server/storage-backend');
+    return { ok: true as const, page, workspace };
+  });
 
-    const backend = createWorkspaceStorageBackend(workspace);
-    const raw = await backend.readFile(page.filePath);
-    const parsed = parsePage(raw.toString('utf-8'));
+  if (!lookup.ok) return lookup.response;
 
-    return jsonOk({
-      ...page,
-      content: parsed.content,
-      frontmatter: parsed.frontmatter,
-    });
+  const { parsePage } = await import('@nogaps/markdown');
+  const { createWorkspaceStorageBackend } =
+    await import('@/server/storage-backend');
+
+  const backend = createWorkspaceStorageBackend(lookup.workspace);
+  const raw = await backend.readFile(lookup.page.filePath);
+  const parsed = parsePage(raw.toString('utf-8'));
+
+  return jsonOk({
+    ...lookup.page,
+    content: parsed.content,
+    frontmatter: parsed.frontmatter,
   });
 }
 
@@ -69,31 +80,45 @@ export async function PATCH(
     return jsonError('Invalid page ID', 400);
   }
 
-  return withApiWorkspaceAndEvents(request, async (db, ctx, emit) => {
+  return withApiAuthAndEvents(request, async (ctx, emit) => {
     const body = await request.json().catch(() => null);
     const parsed = updateSchema.safeParse(body);
     if (!parsed.success) {
       return jsonError(parsed.error.issues[0].message, 400);
     }
 
-    let page;
-    try {
-      ({ page } = await requirePageAccessById({
-        workspaceId: ctx.workspaceId,
-        userId: ctx.userId,
-        userRole: ctx.userRole,
-        pageId: id,
-        action: 'edit_page',
-      }));
-    } catch (error) {
-      return toNextErrorResponse(error, 'Unable to authorize page update');
-    }
+    const lookup = await withWorkspace(ctx.workspaceId, async (db) => {
+      let page;
+      try {
+        ({ page } = await requirePageAccessById({
+          workspaceId: ctx.workspaceId,
+          userId: ctx.userId,
+          userRole: ctx.userRole,
+          pageId: id,
+          action: 'edit_page',
+        }));
+      } catch (error) {
+        return {
+          ok: false as const,
+          response: toNextErrorResponse(
+            error,
+            'Unable to authorize page update'
+          ),
+        };
+      }
 
-    const [workspace] = await db
-      .select()
-      .from(workspaces)
-      .where(eq(workspaces.id, ctx.workspaceId))
-      .limit(1);
+      const [workspace] = await db
+        .select()
+        .from(workspaces)
+        .where(eq(workspaces.id, ctx.workspaceId))
+        .limit(1);
+
+      return { ok: true as const, page, workspace };
+    });
+
+    if (!lookup.ok) return lookup.response;
+
+    const { page, workspace } = lookup;
 
     const { parsePage, serializePage } = await import('@nogaps/markdown');
     const { createWorkspaceStorageBackend } =
@@ -130,17 +155,21 @@ export async function PATCH(
       }
     );
 
-    const [updated] = await db
-      .update(pages)
-      .set({
-        title: newTitle,
-        lastRevisionId: revision.id,
-        lastModifiedAt: new Date(),
-        lastModifiedBy: ctx.userId,
-        contentTsv: sql`to_tsvector('english', ${newTitle} || ' ' || ${newContent})`,
-      })
-      .where(and(eq(pages.id, id), eq(pages.workspaceId, ctx.workspaceId)))
-      .returning();
+    const updated = await withWorkspace(ctx.workspaceId, async (db) => {
+      const [row] = await db
+        .update(pages)
+        .set({
+          title: newTitle,
+          lastRevisionId: revision.id,
+          lastModifiedAt: new Date(),
+          lastModifiedBy: ctx.userId,
+          contentTsv: sql`to_tsvector('english', ${newTitle} || ' ' || ${newContent})`,
+          contentPlain: stripMarkdownForExcerpt(newContent),
+        })
+        .where(and(eq(pages.id, id), eq(pages.workspaceId, ctx.workspaceId)))
+        .returning();
+      return row;
+    });
 
     await revalidatePublishedSlugsForPage(id);
 
@@ -162,36 +191,48 @@ export async function DELETE(
     return jsonError('Invalid page ID', 400);
   }
 
-  return withApiWorkspaceAndEvents(request, async (db, ctx, emit) => {
-    let page;
-    try {
-      ({ page } = await requirePageAccessById({
-        workspaceId: ctx.workspaceId,
-        userId: ctx.userId,
-        userRole: ctx.userRole,
-        pageId: id,
-        action: 'delete_page',
-      }));
-    } catch (error) {
-      return toNextErrorResponse(error, 'Unable to authorize page deletion');
-    }
+  return withApiAuthAndEvents(request, async (ctx, emit) => {
+    const deletion = await withWorkspace(ctx.workspaceId, async (db) => {
+      let page;
+      try {
+        ({ page } = await requirePageAccessById({
+          workspaceId: ctx.workspaceId,
+          userId: ctx.userId,
+          userRole: ctx.userRole,
+          pageId: id,
+          action: 'delete_page',
+        }));
+      } catch (error) {
+        return {
+          ok: false as const,
+          response: toNextErrorResponse(
+            error,
+            'Unable to authorize page deletion'
+          ),
+        };
+      }
 
-    await db
-      .update(pages)
-      .set({ deletedAt: new Date() })
-      .where(
-        and(
-          eq(pages.id, id),
-          eq(pages.workspaceId, ctx.workspaceId),
-          isNull(pages.deletedAt)
-        )
-      );
+      await db
+        .update(pages)
+        .set({ deletedAt: new Date() })
+        .where(
+          and(
+            eq(pages.id, id),
+            eq(pages.workspaceId, ctx.workspaceId),
+            isNull(pages.deletedAt)
+          )
+        );
+
+      return { ok: true as const, page };
+    });
+
+    if (!deletion.ok) return deletion.response;
 
     await revalidatePublishedSlugsForPage(id);
 
     emit({
       type: 'page.deleted',
-      data: { id: page.id, title: page.title },
+      data: { id: deletion.page.id, title: deletion.page.title },
     });
 
     return jsonOk({ success: true });
