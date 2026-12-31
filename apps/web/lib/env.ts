@@ -36,9 +36,9 @@ const envSchema = z
   .superRefine((data, ctx) => {
     if (process.env.NODE_ENV === 'production' && data.AUTH_SECRET.length < 32) {
       ctx.addIssue({
-        code: z.ZodIssueCode.too_small,
+        code: 'too_small',
         minimum: 32,
-        type: 'string',
+        origin: 'string',
         inclusive: true,
         path: ['AUTH_SECRET'],
         message: 'AUTH_SECRET must be at least 32 characters in production',
