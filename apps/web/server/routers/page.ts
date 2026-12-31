@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { z } from 'zod';
-import { eq, and, inArray, sql, isNull } from 'drizzle-orm';
+import { eq, and, or, inArray, sql, isNull } from 'drizzle-orm';
 import { TRPCError } from '@trpc/server';
 
 import { router, workspaceProcedure } from '../trpc';
@@ -8,6 +8,7 @@ import { withWorkspace, type Database } from '@nogaps/db';
 import {
   pages,
   spaces,
+  spaceMembers,
   comments,
   attachments,
   pageSlugHistory,
@@ -20,7 +21,7 @@ import {
   stripMarkdownForExcerpt,
 } from '@nogaps/markdown';
 import { createPageSchema, updatePageSchema } from '@nogaps/shared';
-import type { WorkspaceRole } from '@nogaps/shared';
+import type { SpaceRole, WorkspaceRole } from '@nogaps/shared';
 import {
   canManageSharing,
   canPerformAction,
@@ -28,14 +29,13 @@ import {
   hasMinRole,
 } from '@nogaps/permissions';
 import {
+  authorizePageWithAncestors,
   buildAccessiblePagesFilter,
-  getUserAccessScope,
+  getPageAncestors,
   requirePageAccessById,
   requirePageAccessByIds,
-  requirePageAccessByPath,
   requireSpaceAccess,
   requireSpaceNavigationAccess,
-  type AuthorizedPage,
 } from '../access';
 import { notifyCollabDocReset } from '../collab-reset';
 import { revalidatePublishedSlugsForPage } from '../published-revalidation';
@@ -105,6 +105,23 @@ function slugify(text: string): string {
     .replace(/^-+|-+$/g, '');
 }
 
+function applyFallbackAuthor<T extends { authors?: string[] }>(
+  frontmatter: T,
+  fallbackAuthorLabel: string | null | undefined
+): T {
+  const existingAuthors = (frontmatter.authors ?? []).filter(
+    (name) => typeof name === 'string' && name.trim().length > 0
+  );
+  if (existingAuthors.length > 0 || !fallbackAuthorLabel) {
+    return frontmatter;
+  }
+
+  return {
+    ...frontmatter,
+    authors: [fallbackAuthorLabel],
+  };
+}
+
 async function resolveFrontmatterWithFallbackAuthor<
   T extends { authors?: string[] },
 >(
@@ -128,14 +145,7 @@ async function resolveFrontmatterWithFallbackAuthor<
     return modifier?.name?.trim() || modifier?.email?.trim() || null;
   });
 
-  if (!authorLabel) {
-    return frontmatter;
-  }
-
-  return {
-    ...frontmatter,
-    authors: [authorLabel],
-  };
+  return applyFallbackAuthor(frontmatter, authorLabel);
 }
 
 function getActor(
@@ -240,234 +250,275 @@ export const pageRouter = router({
       const userRole = ctx.membership.role as WorkspaceRole;
       const userId = ctx.user!.id!;
 
-      let authorized: AuthorizedPage | null = null;
-      try {
-        authorized = await requirePageAccessByPath({
-          workspaceId: ctx.workspace.id,
-          userId,
-          userRole,
-          filePath: input.filePath,
-          action: 'view_page',
-        });
-      } catch (err) {
-        if (!(err instanceof TRPCError) || err.code !== 'NOT_FOUND') {
-          throw err;
-        }
-      }
+      const withoutExt = input.filePath.replace(/\.md$/, '');
+      const segments = withoutExt.split('/').filter(Boolean);
+      const isHierarchicalCandidate = segments.length > 2;
+      const spaceSlug = isHierarchicalCandidate ? segments[0]! : null;
+      const intermediateSlugs = isHierarchicalCandidate
+        ? segments.slice(1, -1)
+        : [];
+      const leafSlug = isHierarchicalCandidate
+        ? segments[segments.length - 1]!
+        : null;
 
-      // 2. Hierarchical URL resolution (e.g. "space/parent/child.md")
-      if (!authorized) {
-        const withoutExt = input.filePath.replace(/\.md$/, '');
-        const segments = withoutExt.split('/').filter(Boolean);
-        if (segments.length > 2) {
-          const spaceSlug = segments[0]!;
-          const intermediateSlugs = segments.slice(1, -1);
-          const leafSlug = segments[segments.length - 1]!;
+      const commentCountExpr = sql<number>`(
+        SELECT count(*)::int
+        FROM ${comments}
+        WHERE ${comments.workspaceId} = ${pages.workspaceId}
+          AND ${comments.pageId} = ${pages.id}
+          AND ${comments.deletedAt} IS NULL
+      )`;
 
-          const matchedPageId = await withWorkspace(
-            ctx.workspace.id,
-            async (db) => {
-              const [space] = await db
-                .select({ id: spaces.id, gitPath: spaces.gitPath })
-                .from(spaces)
-                .where(
-                  and(
-                    eq(spaces.workspaceId, ctx.workspace.id),
-                    eq(spaces.slug, spaceSlug)
+      const resolved = await withWorkspace(ctx.workspace.id, async (db) => {
+        const formatFallbackAuthor = (
+          name: string | null,
+          email: string | null
+        ) => name?.trim() || email?.trim() || null;
+
+        // 1 & 2. Direct path and optional hierarchical candidate in one query
+        const pathCondition =
+          isHierarchicalCandidate && spaceSlug && leafSlug
+            ? or(
+                eq(pages.filePath, input.filePath),
+                and(
+                  eq(spaces.slug, spaceSlug),
+                  eq(
+                    pages.filePath,
+                    sql`${spaces.gitPath} || '/' || ${leafSlug} || '.md'`
                   )
-                );
-              if (!space) return null;
+                )
+              )
+            : eq(pages.filePath, input.filePath);
 
-              const candidateFilePath = `${space.gitPath}/${leafSlug}.md`;
-              const [candidate] = await db
-                .select({
-                  id: pages.id,
-                  parentPageId: pages.parentPageId,
-                })
-                .from(pages)
-                .where(
-                  and(
-                    eq(pages.workspaceId, ctx.workspace.id),
-                    eq(pages.spaceId, space.id),
-                    eq(pages.filePath, candidateFilePath),
-                    isNull(pages.deletedAt)
-                  )
-                );
-              if (!candidate) return null;
-
-              const ancestorSlugs: string[] = [];
-              const visited = new Set<string>([candidate.id]);
-              let currentParentId = candidate.parentPageId;
-              let depth = 0;
-
-              while (
-                currentParentId &&
-                !visited.has(currentParentId) &&
-                depth < 50
-              ) {
-                visited.add(currentParentId);
-                const [parent] = await db
-                  .select({
-                    id: pages.id,
-                    parentPageId: pages.parentPageId,
-                    filePath: pages.filePath,
-                  })
-                  .from(pages)
-                  .where(
-                    and(
-                      eq(pages.workspaceId, ctx.workspace.id),
-                      eq(pages.id, currentParentId),
-                      isNull(pages.deletedAt)
-                    )
-                  );
-                if (!parent) break;
-                ancestorSlugs.push(path.posix.basename(parent.filePath, '.md'));
-                currentParentId = parent.parentPageId;
-                depth += 1;
-              }
-
-              ancestorSlugs.reverse();
-              if (
-                ancestorSlugs.length === intermediateSlugs.length &&
-                ancestorSlugs.every((s, idx) => s === intermediateSlugs[idx])
-              ) {
-                return candidate.id;
-              }
-              return null;
-            }
+        const candidateRows = await db
+          .select({
+            page: pages,
+            space: spaces,
+            modifierName: users.name,
+            modifierEmail: users.email,
+            spaceRole: spaceMembers.role,
+            commentCount: commentCountExpr,
+          })
+          .from(pages)
+          .innerJoin(
+            spaces,
+            and(
+              eq(pages.spaceId, spaces.id),
+              eq(spaces.workspaceId, ctx.workspace.id)
+            )
+          )
+          .leftJoin(users, eq(pages.lastModifiedBy, users.id))
+          .leftJoin(
+            spaceMembers,
+            and(
+              eq(spaceMembers.workspaceId, ctx.workspace.id),
+              eq(spaceMembers.spaceId, spaces.id),
+              eq(spaceMembers.userId, userId)
+            )
+          )
+          .where(
+            and(
+              eq(pages.workspaceId, ctx.workspace.id),
+              isNull(pages.deletedAt),
+              pathCondition
+            )
           );
 
-          if (matchedPageId) {
-            authorized = await requirePageAccessById({
-              workspaceId: ctx.workspace.id,
-              userId,
-              userRole,
-              pageId: matchedPageId,
-              action: 'view_page',
-            });
+        // 1. Direct path match
+        const directRow = candidateRows.find(
+          (row) => row.page.filePath === input.filePath
+        );
+        if (directRow) {
+          const allAncestors = await getPageAncestors(
+            db,
+            ctx.workspace.id,
+            directRow.page.id,
+            directRow.page.parentPageId
+          );
+          try {
+            const { effectiveLevel, visibleAncestors } =
+              await authorizePageWithAncestors(db, {
+                workspaceId: ctx.workspace.id,
+                userId,
+                userRole,
+                pageId: directRow.page.id,
+                spaceVisibility: directRow.space.visibility,
+                spaceRole: (directRow.spaceRole as SpaceRole | null) ?? null,
+                ancestors: allAncestors,
+                action: 'view_page',
+              });
+            return {
+              page: directRow.page,
+              space: directRow.space,
+              effectiveLevel,
+              ancestors: visibleAncestors.map((anc) => ({
+                id: anc.id,
+                title: anc.title,
+                filePath: anc.filePath,
+              })),
+              commentCount: Number(directRow.commentCount ?? 0),
+              fallbackAuthorLabel: formatFallbackAuthor(
+                directRow.modifierName,
+                directRow.modifierEmail
+              ),
+            };
+          } catch (err) {
+            if (!(err instanceof TRPCError) || err.code !== 'NOT_FOUND') {
+              throw err;
+            }
           }
         }
-      }
 
-      // 3. Slug history resolution (stale post-rename URLs)
-      if (!authorized) {
-        const historyPageId = await withWorkspace(
-          ctx.workspace.id,
-          async (db) => {
-            const [hist] = await db
-              .select({ pageId: pageSlugHistory.pageId })
-              .from(pageSlugHistory)
-              .where(
-                and(
-                  eq(pageSlugHistory.workspaceId, ctx.workspace.id),
-                  eq(pageSlugHistory.oldFilePath, input.filePath)
-                )
-              );
-            return hist?.pageId ?? null;
+        // 2. Hierarchical URL resolution (e.g. "space/parent/child.md")
+        if (isHierarchicalCandidate && spaceSlug) {
+          const hierarchicalRow = candidateRows.find(
+            (row) =>
+              row.page.filePath !== input.filePath &&
+              row.space.slug === spaceSlug
+          );
+          if (hierarchicalRow) {
+            const allAncestors = await getPageAncestors(
+              db,
+              ctx.workspace.id,
+              hierarchicalRow.page.id,
+              hierarchicalRow.page.parentPageId
+            );
+            const ancestorSlugs = allAncestors.map((anc) =>
+              path.posix.basename(anc.filePath, '.md')
+            );
+            if (
+              ancestorSlugs.length === intermediateSlugs.length &&
+              ancestorSlugs.every((s, idx) => s === intermediateSlugs[idx])
+            ) {
+              const { effectiveLevel, visibleAncestors } =
+                await authorizePageWithAncestors(db, {
+                  workspaceId: ctx.workspace.id,
+                  userId,
+                  userRole,
+                  pageId: hierarchicalRow.page.id,
+                  spaceVisibility: hierarchicalRow.space.visibility,
+                  spaceRole:
+                    (hierarchicalRow.spaceRole as SpaceRole | null) ?? null,
+                  ancestors: allAncestors,
+                  action: 'view_page',
+                });
+              return {
+                page: hierarchicalRow.page,
+                space: hierarchicalRow.space,
+                effectiveLevel,
+                ancestors: visibleAncestors.map((anc) => ({
+                  id: anc.id,
+                  title: anc.title,
+                  filePath: anc.filePath,
+                })),
+                commentCount: Number(hierarchicalRow.commentCount ?? 0),
+                fallbackAuthorLabel: formatFallbackAuthor(
+                  hierarchicalRow.modifierName,
+                  hierarchicalRow.modifierEmail
+                ),
+              };
+            }
           }
-        );
+        }
 
-        if (historyPageId) {
-          authorized = await requirePageAccessById({
+        // 3. Slug history resolution (stale post-rename URLs)
+        const [historyRow] = await db
+          .select({
+            page: pages,
+            space: spaces,
+            modifierName: users.name,
+            modifierEmail: users.email,
+            spaceRole: spaceMembers.role,
+            commentCount: commentCountExpr,
+          })
+          .from(pageSlugHistory)
+          .innerJoin(
+            pages,
+            and(
+              eq(pageSlugHistory.pageId, pages.id),
+              eq(pages.workspaceId, ctx.workspace.id),
+              isNull(pages.deletedAt)
+            )
+          )
+          .innerJoin(
+            spaces,
+            and(
+              eq(pages.spaceId, spaces.id),
+              eq(spaces.workspaceId, ctx.workspace.id)
+            )
+          )
+          .leftJoin(users, eq(pages.lastModifiedBy, users.id))
+          .leftJoin(
+            spaceMembers,
+            and(
+              eq(spaceMembers.workspaceId, ctx.workspace.id),
+              eq(spaceMembers.spaceId, spaces.id),
+              eq(spaceMembers.userId, userId)
+            )
+          )
+          .where(
+            and(
+              eq(pageSlugHistory.workspaceId, ctx.workspace.id),
+              eq(pageSlugHistory.oldFilePath, input.filePath)
+            )
+          )
+          .limit(1);
+
+        if (!historyRow) {
+          throw new TRPCError({ code: 'NOT_FOUND', message: 'Page not found' });
+        }
+
+        const allAncestors = await getPageAncestors(
+          db,
+          ctx.workspace.id,
+          historyRow.page.id,
+          historyRow.page.parentPageId
+        );
+        const { effectiveLevel, visibleAncestors } =
+          await authorizePageWithAncestors(db, {
             workspaceId: ctx.workspace.id,
             userId,
             userRole,
-            pageId: historyPageId,
+            pageId: historyRow.page.id,
+            spaceVisibility: historyRow.space.visibility,
+            spaceRole: (historyRow.spaceRole as SpaceRole | null) ?? null,
+            ancestors: allAncestors,
             action: 'view_page',
           });
-        }
-      }
 
-      if (!authorized) {
-        throw new TRPCError({ code: 'NOT_FOUND', message: 'Page not found' });
-      }
+        return {
+          page: historyRow.page,
+          space: historyRow.space,
+          effectiveLevel,
+          ancestors: visibleAncestors.map((anc) => ({
+            id: anc.id,
+            title: anc.title,
+            filePath: anc.filePath,
+          })),
+          commentCount: Number(historyRow.commentCount ?? 0),
+          fallbackAuthorLabel: formatFallbackAuthor(
+            historyRow.modifierName,
+            historyRow.modifierEmail
+          ),
+        };
+      });
 
-      const { page, space, effectiveLevel } = authorized;
+      const {
+        page,
+        space,
+        effectiveLevel,
+        ancestors,
+        commentCount,
+        fallbackAuthorLabel,
+      } = resolved;
 
-      const { ancestors, commentCount } = await withWorkspace(
-        ctx.workspace.id,
-        async (db) => {
-          const collected: Array<{
-            id: string;
-            title: string;
-            filePath: string;
-          }> = [];
-          const visited = new Set<string>([page.id]);
-          let currentParentId = page.parentPageId;
-          let depth = 0;
-
-          while (
-            currentParentId &&
-            !visited.has(currentParentId) &&
-            depth < 50
-          ) {
-            visited.add(currentParentId);
-            const [parent] = await db
-              .select({
-                id: pages.id,
-                title: pages.title,
-                filePath: pages.filePath,
-                parentPageId: pages.parentPageId,
-              })
-              .from(pages)
-              .where(
-                and(
-                  eq(pages.workspaceId, ctx.workspace.id),
-                  eq(pages.id, currentParentId),
-                  isNull(pages.deletedAt)
-                )
-              );
-            if (!parent) break;
-            collected.push({
-              id: parent.id,
-              title: parent.title,
-              filePath: parent.filePath,
-            });
-            currentParentId = parent.parentPageId;
-            depth += 1;
-          }
-
-          collected.reverse();
-
-          let visibleAncestors = collected;
-          if (!hasMinRole(userRole, 'admin') && collected.length > 0) {
-            const scope = await getUserAccessScope(db, {
-              workspaceId: ctx.workspace.id,
-              userId,
-              userRole,
-            });
-            if (!scope.unrestricted && !scope.fullSpaceIds.has(space.id)) {
-              visibleAncestors = collected.filter((anc) =>
-                scope.grantedPageIds.has(anc.id)
-              );
-            }
-          }
-
-          const [countRow] = await db
-            .select({ count: sql<number>`count(*)::int` })
-            .from(comments)
-            .where(
-              and(
-                eq(comments.workspaceId, ctx.workspace.id),
-                eq(comments.pageId, page.id),
-                isNull(comments.deletedAt)
-              )
-            );
-
-          return {
-            ancestors: visibleAncestors,
-            commentCount: countRow?.count ?? 0,
-          };
-        }
-      );
-
+      // Read markdown content from storage outside the DB transaction
       const backend = getBackend(ctx.workspace);
       const raw = await backend.readFile(page.filePath);
       const parsed = parsePage(raw.toString('utf-8'));
-      const frontmatter = await resolveFrontmatterWithFallbackAuthor(
-        ctx.workspace.id,
+      const frontmatter = applyFallbackAuthor(
         parsed.frontmatter,
-        page.lastModifiedBy
+        fallbackAuthorLabel
       );
 
       return {
@@ -1233,7 +1284,12 @@ export const pageRouter = router({
 
   history: workspaceProcedure
     .input(
-      z.object({ workspaceId: z.string().uuid(), pageId: z.string().uuid() })
+      z.object({
+        workspaceId: z.string().uuid(),
+        pageId: z.string().uuid(),
+        limit: z.number().int().min(1).max(100).optional(),
+        offset: z.number().int().min(0).optional(),
+      })
     )
     .query(async ({ ctx, input }) => {
       const userRole = ctx.membership.role as WorkspaceRole;
@@ -1246,7 +1302,11 @@ export const pageRouter = router({
       });
 
       const backend = getBackend(ctx.workspace);
-      return backend.listRevisions(page.filePath);
+      const pagination =
+        input.limit !== undefined || input.offset !== undefined
+          ? { limit: input.limit, offset: input.offset }
+          : undefined;
+      return backend.listRevisions(page.filePath, pagination);
     }),
 
   historyContent: workspaceProcedure

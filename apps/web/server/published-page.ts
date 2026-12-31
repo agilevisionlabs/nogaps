@@ -26,42 +26,41 @@ export async function renderMarkdownWithAttachmentShareToken(opts: {
   pageFilePath: string;
   shareLinkId: string;
 }): Promise<string> {
-  const allowedAttachmentIds = new Set<string>();
-  const allowedPaths = new Set<string>();
+  return renderMarkdown(opts.markdown, {
+    prepareUrlRewriter: async (urls) => {
+      const allowedAttachmentIds = new Set<string>();
+      const allowedPaths = new Set<string>();
 
-  const initialHtml = await renderMarkdown(opts.markdown, {
-    rewriteUrl: (rawUrl) => {
-      const uuidMatch = ATTACHMENT_URL_MATCH_RE.exec(rawUrl);
-      if (uuidMatch?.[1]) {
-        allowedAttachmentIds.add(uuidMatch[1].toLowerCase());
-      } else if (rawUrl.startsWith('./') || rawUrl.startsWith('../')) {
-        const resolved = resolveFromPage(opts.pageFilePath, rawUrl);
-        if (resolved) {
-          allowedPaths.add(resolved);
+      for (const { rawUrl } of urls) {
+        const uuidMatch = ATTACHMENT_URL_MATCH_RE.exec(rawUrl);
+        if (uuidMatch?.[1]) {
+          allowedAttachmentIds.add(uuidMatch[1].toLowerCase());
+        } else if (rawUrl.startsWith('./') || rawUrl.startsWith('../')) {
+          const resolved = resolveFromPage(opts.pageFilePath, rawUrl);
+          if (resolved) {
+            allowedPaths.add(resolved);
+          }
         }
       }
-      return rawUrl;
+
+      if (allowedAttachmentIds.size === 0 && allowedPaths.size === 0) {
+        return undefined;
+      }
+
+      const attachmentShareToken = await signAttachmentShareToken({
+        pageId: opts.pageId,
+        shareLinkId: opts.shareLinkId,
+        workspaceId: opts.workspaceId,
+        allowedAttachmentIds: [...allowedAttachmentIds],
+        allowedPaths: [...allowedPaths],
+      });
+
+      return buildPublishedUrlRewriter({
+        workspaceId: opts.workspaceId,
+        pageFilePath: opts.pageFilePath,
+        shareToken: attachmentShareToken,
+      });
     },
-  });
-
-  if (allowedAttachmentIds.size === 0 && allowedPaths.size === 0) {
-    return initialHtml;
-  }
-
-  const attachmentShareToken = await signAttachmentShareToken({
-    pageId: opts.pageId,
-    shareLinkId: opts.shareLinkId,
-    workspaceId: opts.workspaceId,
-    allowedAttachmentIds: [...allowedAttachmentIds],
-    allowedPaths: [...allowedPaths],
-  });
-
-  return renderMarkdown(opts.markdown, {
-    rewriteUrl: buildPublishedUrlRewriter({
-      workspaceId: opts.workspaceId,
-      pageFilePath: opts.pageFilePath,
-      shareToken: attachmentShareToken,
-    }),
   });
 }
 

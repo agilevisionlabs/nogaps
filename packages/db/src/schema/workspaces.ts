@@ -59,6 +59,7 @@ export const workspaceMembers = pgTable(
   },
   (table) => [
     primaryKey({ columns: [table.workspaceId, table.userId] }),
+    index('workspace_members_user_id_idx').on(table.userId),
     check(
       'workspace_members_role_check',
       sql`${table.role} IN ('owner', 'admin', 'member', 'guest')`
