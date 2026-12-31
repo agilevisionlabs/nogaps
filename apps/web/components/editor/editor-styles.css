@@ -1,0 +1,957 @@
+/* Milkdown / ProseMirror editor styles */
+
+/*
+ * Content rules use the selector pair `.milkdown .editor, .nogaps-content`
+ * so the same typography applies to both the live Milkdown editor (in the
+ * authenticated app) and the static HTML rendered on public/published pages
+ * (`<article class="nogaps-content">`). Editor-only affordances (placeholder,
+ * ProseMirror internals, toolbars) stay scoped to `.milkdown .editor`.
+ */
+
+.milkdown-editor-wrapper {
+  position: relative;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+
+/* Core content area */
+.milkdown .editor,
+.nogaps-content {
+  outline: none;
+  min-height: 300px;
+  max-width: 100%;
+  min-width: 0;
+  overflow-wrap: break-word;
+  padding: 0;
+  font-size: 15px;
+  line-height: 1.65;
+  color: var(--editor-text);
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  cursor: text;
+  caret-color: var(--editor-text-strong);
+}
+
+.nogaps-content {
+  cursor: auto;
+  min-height: 0;
+}
+
+/* Placeholder for completely empty editor (editor-only) */
+.milkdown .editor > .paragraph:only-child:first-child.is-empty::before {
+  content: 'Start writing, or type / for a block\2026';
+  color: var(--text-tertiary);
+  pointer-events: none;
+  float: left;
+  height: 0;
+  font-style: italic;
+}
+
+/* ── Headings ─────────────────────────────────────────────── */
+
+.milkdown .editor h1,
+.nogaps-content h1 {
+  font-size: 2em;
+  font-weight: 700;
+  margin-top: 1.5em;
+  margin-bottom: 0.5em;
+  line-height: 1.15;
+  color: var(--editor-text-strong);
+  letter-spacing: -0.01em;
+}
+
+.milkdown .editor h2,
+.nogaps-content h2 {
+  font-size: 20px;
+  font-weight: 700;
+  margin: 32px 0 12px;
+  line-height: 1.25;
+  color: var(--editor-text-strong);
+  letter-spacing: -0.005em;
+}
+
+.milkdown .editor h3,
+.nogaps-content h3 {
+  font-size: 16px;
+  font-weight: 700;
+  margin: 24px 0 10px;
+  line-height: 1.35;
+  color: var(--editor-text-strong);
+}
+
+.milkdown .editor h1:first-child,
+.milkdown .editor h2:first-child,
+.milkdown .editor h3:first-child,
+.nogaps-content h1:first-child,
+.nogaps-content h2:first-child,
+.nogaps-content h3:first-child {
+  margin-top: 0;
+}
+
+/* ── Paragraphs ───────────────────────────────────────────── */
+
+.milkdown .editor p,
+.nogaps-content p {
+  margin-top: 0;
+  margin-bottom: 16px;
+  color: var(--editor-text);
+}
+
+/* ── Links ────────────────────────────────────────────────── */
+
+.milkdown .editor a,
+.nogaps-content a {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--editor-quote-border);
+  text-underline-offset: 2px;
+  transition: text-decoration-color 120ms ease;
+}
+
+.milkdown .editor a:hover,
+.nogaps-content a:hover {
+  color: var(--editor-text-strong);
+  text-decoration-color: currentColor;
+}
+
+/* ── Lists ────────────────────────────────────────────────── */
+
+.milkdown .editor ul,
+.milkdown .editor ol,
+.nogaps-content ul,
+.nogaps-content ol {
+  margin: 0 0 14px 22px;
+  padding-left: 0;
+  color: var(--editor-text);
+}
+
+.milkdown .editor ul,
+.nogaps-content ul {
+  list-style-type: disc;
+}
+
+.milkdown .editor ol,
+.nogaps-content ol {
+  list-style-type: decimal;
+}
+
+.milkdown .editor li,
+.nogaps-content li {
+  margin-bottom: 5px;
+}
+
+.milkdown .editor li > p,
+.nogaps-content li > p {
+  margin-bottom: 0.25em;
+}
+
+.milkdown .editor ul ul,
+.milkdown .editor ol ol,
+.milkdown .editor ul ol,
+.milkdown .editor ol ul,
+.nogaps-content ul ul,
+.nogaps-content ol ol,
+.nogaps-content ul ol,
+.nogaps-content ol ul {
+  margin-top: 0.25em;
+  margin-bottom: 0.25em;
+}
+
+/* ── Task lists (GFM) ────────────────────────────────────── */
+
+.milkdown .editor ul.task-list-item,
+.milkdown .editor li.task-list-item,
+.nogaps-content ul.task-list-item,
+.nogaps-content li.task-list-item {
+  list-style-type: none;
+  position: relative;
+}
+
+.milkdown .editor ul:has(> li.task-list-item),
+.nogaps-content ul:has(> li.task-list-item) {
+  padding-left: 0.5em;
+}
+
+.milkdown .editor li.task-list-item,
+.nogaps-content li.task-list-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5em;
+}
+
+.milkdown .editor li.task-list-item input[type='checkbox'],
+.nogaps-content li.task-list-item input[type='checkbox'] {
+  margin-top: 0.35em;
+  width: 1em;
+  height: 1em;
+  accent-color: var(--editor-text-strong);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+/* ── Blockquotes ──────────────────────────────────────────── */
+
+.milkdown .editor blockquote,
+.nogaps-content blockquote {
+  background: transparent;
+  border-left: 3px solid var(--editor-quote-border);
+  border-radius: 0;
+  padding: 2px 0 2px 16px;
+  margin: 16px 0;
+  font-size: 15px;
+  color: var(--editor-text-muted);
+}
+
+.milkdown .editor blockquote p,
+.nogaps-content blockquote p {
+  color: inherit;
+}
+
+.milkdown .editor blockquote p:last-child,
+.nogaps-content blockquote p:last-child {
+  margin-bottom: 0;
+}
+
+/* ── Code blocks ──────────────────────────────────────────── */
+
+.milkdown .editor .milkdown-code-block {
+  max-width: 100%;
+  min-width: 0;
+}
+
+.milkdown .editor .milkdown-code-standard {
+  border: 1px solid var(--editor-border);
+  border-radius: 6px;
+  margin: 14px 0;
+  background: var(--editor-muted);
+  overflow: hidden;
+}
+
+.milkdown-code-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--editor-border);
+  background: var(--editor-muted);
+  user-select: none;
+}
+
+.milkdown-code-lang-select {
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  color: var(--editor-text-muted);
+  font-size: 11px;
+  font-family: inherit;
+  padding: 2px 6px;
+  cursor: pointer;
+}
+
+.milkdown-code-lang-select:hover:not(:disabled),
+.milkdown-code-lang-select:focus-visible {
+  color: var(--editor-text-strong);
+  border-color: var(--editor-border);
+  background: var(--editor-bg);
+}
+
+.milkdown-code-lang-select:disabled {
+  cursor: default;
+  opacity: 0.8;
+}
+
+.milkdown .editor .milkdown-code-standard > pre {
+  margin: 0;
+  border: none;
+  border-radius: 0;
+}
+
+.milkdown .editor pre,
+.nogaps-content pre {
+  background: var(--editor-muted);
+  border: 1px solid var(--editor-border);
+  border-radius: 6px;
+  padding: 14px 18px;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1.65;
+  margin: 14px 0;
+  color: var(--editor-text);
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow-x: auto;
+  white-space: pre;
+}
+
+.milkdown .editor pre code,
+.nogaps-content pre code {
+  background: none;
+  padding: 0;
+  border-radius: 0;
+  font-size: inherit;
+  color: inherit;
+}
+
+/* ── Mermaid diagram block ────────────────────────────────── */
+
+.milkdown .editor .milkdown-mermaid-block {
+  position: relative;
+  border: 1px solid var(--editor-border);
+  border-radius: 6px;
+  margin: 14px 0;
+  background: var(--editor-bg, transparent);
+  overflow: hidden;
+}
+
+.milkdown .editor .milkdown-mermaid-block > pre {
+  margin: 0;
+  border: none;
+  border-radius: 0;
+  border-top: 1px solid var(--editor-border);
+  transition: opacity 120ms;
+}
+
+.milkdown-mermaid-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 12px;
+  background: var(--editor-muted);
+  font-size: 12px;
+  user-select: none;
+}
+
+.milkdown-mermaid-label {
+  font-weight: 600;
+  color: var(--editor-text-strong);
+  letter-spacing: 0.02em;
+}
+
+.milkdown-mermaid-toggle {
+  background: transparent;
+  border: 1px solid var(--editor-border);
+  border-radius: 4px;
+  color: var(--editor-text);
+  font-size: 12px;
+  padding: 3px 10px;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.milkdown-mermaid-toggle:hover {
+  background: var(--editor-bg, rgba(0, 0, 0, 0.04));
+}
+
+.milkdown-mermaid-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  position: relative;
+}
+
+.milkdown-mermaid-menu {
+  position: relative;
+}
+
+.milkdown-mermaid-menu-button {
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  color: var(--editor-text);
+  font-size: 14px;
+  line-height: 1;
+  padding: 2px 6px;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.milkdown-mermaid-menu-button:hover,
+.milkdown-mermaid-menu.open .milkdown-mermaid-menu-button {
+  background: var(--editor-bg, rgba(0, 0, 0, 0.04));
+  border-color: var(--editor-border);
+}
+
+.milkdown-mermaid-menu-popup {
+  display: none;
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  min-width: 140px;
+  background: var(--editor-bg, #fff);
+  border: 1px solid var(--editor-border);
+  border-radius: 6px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
+  padding: 4px;
+  z-index: 5;
+}
+
+.milkdown-mermaid-menu.open .milkdown-mermaid-menu-popup {
+  display: block;
+}
+
+.milkdown-mermaid-menu-item {
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border: none;
+  padding: 6px 10px;
+  font-size: 13px;
+  font-family: inherit;
+  color: var(--editor-text);
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.milkdown-mermaid-menu-item:hover {
+  background: var(--editor-muted);
+}
+
+/* In rendered mode the <pre> collapses to zero height (but stays in the
+   DOM so ProseMirror's contentDOM/selection model keeps working) and the
+   preview takes the block's natural height from the diagram. */
+.milkdown-mermaid-preview {
+  display: none;
+  padding: 16px;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.milkdown .editor .milkdown-mermaid-block.mermaid-mode-rendered > pre {
+  height: 0;
+  padding-top: 0;
+  padding-bottom: 0;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+  border-top-width: 0;
+}
+
+.milkdown
+  .editor
+  .milkdown-mermaid-block.mermaid-mode-rendered
+  .milkdown-mermaid-preview {
+  display: flex;
+}
+
+.milkdown-mermaid-svg {
+  max-width: 100%;
+  overflow-x: auto;
+  color: var(--editor-text-tertiary, #888);
+  font-size: 13px;
+}
+
+.milkdown-mermaid-svg svg {
+  max-width: 100%;
+  height: auto;
+}
+
+.milkdown-mermaid-error {
+  color: #c53030;
+  background: rgba(197, 48, 48, 0.08);
+  border: 1px solid rgba(197, 48, 48, 0.2);
+  border-radius: 4px;
+  padding: 8px 12px;
+  font-size: 12px;
+  white-space: pre-wrap;
+  margin: 0;
+  width: 100%;
+  font-family: var(--font-mono);
+}
+
+.milkdown-mermaid-error:empty {
+  display: none;
+}
+
+/* ── Table hover handles ──────────────────────────────────── */
+
+.milkdown-table-add-handle {
+  background: rgb(99, 102, 241);
+  color: white;
+  border: 2px solid var(--editor-bg, #fff);
+  border-radius: 50%;
+  width: 20px;
+  height: 20px;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  font-family: inherit;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.18);
+  transition:
+    transform 120ms,
+    background 120ms;
+  z-index: 11;
+}
+
+.milkdown-table-add-handle:hover {
+  background: rgb(79, 82, 221);
+  transform: scale(1.08);
+}
+
+/* Divider highlight shown alongside the "+" handle */
+.milkdown-table-divider {
+  background: rgb(99, 102, 241);
+  border-radius: 1px;
+  z-index: 9;
+}
+
+/* Pale red overlay shown while hovering "Delete row/column" */
+.milkdown-table-delete-preview {
+  background: rgba(220, 38, 38, 0.12);
+  outline: 1px solid rgba(220, 38, 38, 0.35);
+  z-index: 8;
+}
+
+/* Row / column handles — single, contextual, outside the table */
+.milkdown-table-row-handle,
+.milkdown-table-col-handle {
+  background: var(--editor-muted, rgba(0, 0, 0, 0.04));
+  color: var(--editor-text-tertiary, rgba(0, 0, 0, 0.55));
+  border: 1px solid var(--editor-border);
+  border-radius: 4px;
+  width: 20px;
+  height: 20px;
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  font-family: inherit;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  opacity: 0.55;
+  transition:
+    opacity 120ms,
+    background 120ms,
+    color 120ms;
+  z-index: 10;
+}
+
+.milkdown-table-row-handle:hover,
+.milkdown-table-col-handle:hover,
+.milkdown-table-row-handle[data-active='true'],
+.milkdown-table-col-handle[data-active='true'] {
+  opacity: 1;
+  background: rgb(99, 102, 241);
+  color: white;
+  border-color: rgb(99, 102, 241);
+}
+
+.milkdown-table-menu-popup {
+  min-width: 168px;
+  background: var(--editor-bg, #fff);
+  border: 1px solid var(--editor-border);
+  border-radius: 6px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
+  padding: 4px;
+  z-index: 12;
+}
+
+.milkdown-table-menu-item {
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border: none;
+  padding: 6px 10px;
+  font-size: 13px;
+  font-family: inherit;
+  color: var(--editor-text);
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.milkdown-table-menu-item:hover {
+  background: var(--editor-muted);
+}
+
+.milkdown-table-menu-item-danger {
+  color: #c53030;
+}
+
+.milkdown-table-menu-item-danger:hover {
+  background: rgba(197, 48, 48, 0.08);
+}
+
+/* ── Inline code ──────────────────────────────────────────── */
+
+.milkdown .editor code,
+.nogaps-content code {
+  background-color: var(--editor-muted);
+  color: var(--editor-text-strong);
+  padding: 0.15em 0.4em;
+  border-radius: 4px;
+  font-family: var(--font-mono);
+  font-size: 0.88em;
+}
+
+/* ── Tables (GFM) ────────────────────────────────────────── */
+
+.milkdown .editor .tableWrapper {
+  overflow-x: auto;
+  margin: 14px 0;
+  max-width: 100%;
+}
+
+.milkdown .editor table,
+.nogaps-content table {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  margin: 14px 0;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+
+.milkdown .editor .tableWrapper > table {
+  display: table;
+  width: 100%;
+  max-width: none;
+  overflow: visible;
+  margin: 0;
+}
+
+.milkdown .editor th,
+.milkdown .editor td,
+.nogaps-content th,
+.nogaps-content td {
+  border: 1px solid var(--editor-border);
+  padding: 8px 10px;
+  text-align: left;
+  min-width: 120px;
+  box-sizing: border-box;
+  vertical-align: top;
+}
+
+.milkdown .editor th,
+.milkdown .editor td {
+  position: relative;
+}
+
+/* Keep prosemirror-tables' column-resize-handle strictly out of normal flow
+   so hovering between cell borders never mutates cell geometry or reflows. */
+.milkdown .editor .column-resize-handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: -2px;
+  width: 4px;
+  z-index: 2;
+  pointer-events: none;
+  background-color: transparent;
+}
+
+.milkdown .editor.resize-cursor {
+  cursor: col-resize;
+}
+
+.milkdown .editor .selectedCell::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: rgba(99, 102, 241, 0.14);
+  pointer-events: none;
+}
+
+.milkdown .editor th,
+.nogaps-content th {
+  background-color: var(--editor-muted-strong);
+  color: var(--editor-text-strong);
+  font-weight: 600;
+}
+
+/* ── Horizontal rules ─────────────────────────────────────── */
+
+.milkdown .editor hr,
+.nogaps-content hr {
+  border: none;
+  border-top: 1px solid var(--editor-border);
+  margin: 24px 0;
+}
+
+/* ── Images ───────────────────────────────────────────────── */
+
+.milkdown .editor img,
+.nogaps-content img {
+  max-width: 100%;
+  height: auto;
+  border-radius: var(--radius-md);
+  margin: 1em 0;
+}
+
+.milkdown .editor .nogaps-image,
+.nogaps-content .nogaps-image {
+  display: block;
+  width: auto;
+}
+
+.milkdown .editor .nogaps-image--size-small,
+.nogaps-content .nogaps-image--size-small {
+  max-width: min(100%, 240px);
+}
+
+.milkdown .editor .nogaps-image--size-medium,
+.nogaps-content .nogaps-image--size-medium {
+  max-width: min(100%, 420px);
+}
+
+.milkdown .editor .nogaps-image--size-large,
+.nogaps-content .nogaps-image--size-large {
+  width: 100%;
+  max-width: 100%;
+}
+
+.milkdown .editor .nogaps-image--align-left,
+.nogaps-content .nogaps-image--align-left {
+  margin-left: 0;
+  margin-right: auto;
+}
+
+.milkdown .editor .nogaps-image--align-center,
+.nogaps-content .nogaps-image--align-center {
+  margin-left: auto;
+  margin-right: auto;
+}
+
+.milkdown .editor .nogaps-image--align-right,
+.nogaps-content .nogaps-image--align-right {
+  margin-left: auto;
+  margin-right: 0;
+}
+
+/* ── Strikethrough (GFM) ─────────────────────────────────── */
+
+.milkdown .editor del,
+.nogaps-content del {
+  text-decoration: line-through;
+  color: var(--editor-text-muted);
+}
+
+/* ── Strong / Emphasis ────────────────────────────────────── */
+
+.milkdown .editor strong,
+.nogaps-content strong {
+  font-weight: 700;
+  color: var(--editor-text-strong);
+}
+
+.milkdown .editor em,
+.nogaps-content em {
+  font-style: italic;
+}
+
+/* ── Selection ────────────────────────────────────────────── */
+
+.milkdown .editor ::selection,
+.nogaps-content ::selection {
+  background-color: #bfdbfe;
+}
+
+.milkdown .editor .ProseMirror-selectednode {
+  outline: 2px solid var(--border-info);
+  outline-offset: 2px;
+  border-radius: 0.25rem;
+}
+
+/* ── Focus ring ───────────────────────────────────────────── */
+
+.milkdown .editor:focus {
+  outline: none;
+}
+
+/* ── Placeholder for empty editor (editor-only) ───────────── */
+
+.milkdown .editor > p:only-child:empty::before,
+.milkdown .editor > p:only-child:has(br:only-child)::before,
+.milkdown .editor p.is-editor-empty:first-child::before,
+.milkdown .editor .is-empty::before {
+  content: 'Start writing, or type / for a block\2026';
+  color: var(--text-tertiary);
+  pointer-events: none;
+  float: left;
+  height: 0;
+  font-style: italic;
+}
+
+/* ProseMirror placeholder (gapcursor / empty doc) */
+.milkdown .editor.ProseMirror-focused .ProseMirror-gapcursor::after {
+  border-top-color: var(--text-primary);
+}
+
+/* ── Borderless variant (when inside a parent container) ──── */
+
+.milkdown-editor-wrapper.borderless .milkdown .editor {
+  border: none;
+  border-radius: 0;
+  padding: 0;
+}
+
+.milkdown-upload-error {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: #fff4eb;
+  color: #b14c1d;
+  font-size: 13px;
+  border: 1px solid #f0c7af;
+}
+
+.milkdown-slash-menu {
+  position: fixed;
+  z-index: 40;
+  width: min(280px, calc(100vw - 24px));
+}
+
+.milkdown-slash-menu[data-show='false'] {
+  display: none;
+}
+
+.milkdown-slash-menu-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px;
+  border-radius: var(--radius-md);
+  border: 0.5px solid var(--border-mid);
+  background: var(--bg-primary);
+  box-shadow: 0 18px 40px rgba(15, 23, 42, 0.14);
+}
+
+.milkdown-slash-menu-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  padding: 10px 12px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.milkdown-slash-menu-item[data-active='true'] {
+  background: var(--bg-secondary);
+}
+
+.milkdown-slash-menu-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.milkdown-slash-menu-description {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.milkdown-image-toolbar {
+  position: fixed;
+  z-index: 45;
+  transform: translate(-50%, calc(-100% - 8px));
+}
+
+.milkdown-image-toolbar[data-show='false'] {
+  display: none;
+}
+
+.milkdown-image-toolbar-panel {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px;
+  border-radius: calc(var(--radius-md) + 2px);
+  border: 0.5px solid var(--border-mid);
+  background: var(--bg-primary);
+  box-shadow: 0 18px 40px rgba(15, 23, 42, 0.18);
+}
+
+.milkdown-image-toolbar-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.milkdown-image-toolbar-separator {
+  width: 1px;
+  align-self: stretch;
+  background: var(--border-weak);
+}
+
+.milkdown-image-toolbar-button {
+  min-width: 64px;
+  padding: 8px 10px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
+}
+
+.milkdown-image-toolbar-button:hover,
+.milkdown-image-toolbar-button[data-active='true'] {
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+}
+
+/* ── Read-only state ──────────────────────────────────────── */
+
+.milkdown .editor[contenteditable='false'] {
+  cursor: default;
+  opacity: 0.85;
+}
+
+.milkdown .editor[contenteditable='false'] a {
+  pointer-events: auto;
+}
+
+/* ── Realtime collaboration cursors ───────────────────────── */
+
+.milkdown .editor .ProseMirror-yjs-cursor {
+  position: relative;
+  margin-left: -1px;
+  margin-right: -1px;
+  border-left: 2px solid;
+  border-right: none;
+  word-break: normal;
+  pointer-events: none;
+}
+
+.milkdown .editor .ProseMirror-yjs-cursor > div {
+  position: absolute;
+  top: -1.35em;
+  left: -2px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.2;
+  padding: 2px 6px;
+  border-radius: 4px 4px 4px 0;
+  color: #ffffff;
+  white-space: nowrap;
+  user-select: none;
+  pointer-events: none;
+  z-index: 20;
+}
+
+.milkdown .editor .ProseMirror-yjs-selection {
+  opacity: 0.25;
+}

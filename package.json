@@ -1,0 +1,94 @@
+{
+  "name": "nogaps",
+  "description": "Open-source, Markdown-first team knowledge base backed by Git or S3 with real-time collaboration, PostgreSQL RLS, REST API, webhooks, and MCP support.",
+  "license": "AGPL-3.0-only",
+  "private": true,
+  "homepage": "https://github.com/agilevisionlabs/nogaps#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/agilevisionlabs/nogaps.git"
+  },
+  "bugs": {
+    "url": "https://github.com/agilevisionlabs/nogaps/issues"
+  },
+  "keywords": [
+    "knowledge-base",
+    "wiki",
+    "markdown",
+    "git",
+    "collaboration",
+    "milkdown",
+    "yjs",
+    "mcp",
+    "nextjs",
+    "self-hosted"
+  ],
+  "scripts": {
+    "dev": "turbo dev",
+    "dev:local": "bash scripts/dev-local.sh",
+    "db:seed": "tsx --tsconfig apps/web/tsconfig.json scripts/seed-local.ts",
+    "build": "turbo build",
+    "lint": "eslint .",
+    "db:generate": "turbo db:generate --filter=@nogaps/db",
+    "db:migrate": "turbo db:migrate --filter=@nogaps/db",
+    "db:push": "turbo db:push --filter=@nogaps/db",
+    "knip": "knip --include files,dependencies,unlisted,binaries,unresolved",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "typecheck": "turbo typecheck",
+    "test:security": "tsx --tsconfig apps/web/tsconfig.json --test --test-force-exit tests/security/*.test.ts",
+    "test:security:unit": "tsx --tsconfig apps/web/tsconfig.json --test --test-force-exit tests/security/crypto-markdown-storage.test.ts tests/security/mcp-tools.test.ts tests/security/vps-hosting.test.ts",
+    "e2e": "playwright test",
+    "e2e:ui": "playwright test --ui",
+    "prepare": "husky"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.4",
+    "@next/eslint-plugin-next": "^16.2.4",
+    "@playwright/test": "^1.60.0",
+    "dotenv": "^17.4.2",
+    "eslint": "^9.39.4",
+    "eslint-config-prettier": "^10.1.8",
+    "eslint-plugin-react": "^7.37.5",
+    "eslint-plugin-react-hooks": "^7.1.0",
+    "husky": "^9.1.7",
+    "knip": "^6.4.1",
+    "lint-staged": "^16.4.0",
+    "prettier": "^3.8.3",
+    "tsx": "^4.19.0",
+    "turbo": "^2.9.14",
+    "typescript": "^5.7.0",
+    "typescript-eslint": "^8.58.2"
+  },
+  "lint-staged": {
+    "{apps,packages,scripts}/**/*.{ts,tsx}": [
+      "eslint --fix",
+      "prettier --write"
+    ],
+    "*.{ts,js,cjs,mjs,json,md,yml,yaml}": [
+      "prettier --write"
+    ],
+    "{apps,packages}/**/*.{js,jsx,cjs,mjs,json,md,css,yml,yaml}": [
+      "prettier --write"
+    ]
+  },
+  "packageManager": "pnpm@9.15.0",
+  "engines": {
+    "node": ">=20.16.0"
+  },
+  "pnpm": {
+    "overrides": {
+      "dompurify@<3.4.0": "^3.4.0",
+      "esbuild@<0.25.0": "^0.25.0",
+      "nanoid@>=4.0.0 <5.0.9": "^5.0.9",
+      "hono@<4.12.21": "^4.12.21",
+      "ws@>=8.0.0 <8.20.1": "^8.20.1",
+      "uuid@>=11.0.0 <11.1.1": "^11.1.1",
+      "qs@>=6.11.1 <6.15.2": "^6.15.2",
+      "brace-expansion@>=5.0.0 <5.0.6": "^5.0.6",
+      "fast-xml-parser@<5.7.0": "^5.7.0",
+      "fast-xml-builder@<1.1.7": "^1.1.7",
+      "postcss@<8.5.10": "^8.5.10"
+    }
+  }
+}

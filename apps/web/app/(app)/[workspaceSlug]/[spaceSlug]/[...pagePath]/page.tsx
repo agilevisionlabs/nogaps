@@ -1,0 +1,2544 @@
+'use client';
+
+import {
+  Suspense,
+  memo,
+  useState,
+  useEffect,
+  useRef,
+  useCallback,
+  useMemo,
+} from 'react';
+import { useParams, useSearchParams, useRouter } from 'next/navigation';
+import Link from 'next/link';
+import { trpc } from '@/lib/trpc';
+import { useCollabUrl } from '@/components/runtime-config';
+import { useDocumentTitle } from '@/lib/use-document-title';
+import { openMobileNav, registerCustomMobileHeader } from '@/lib/mobile-nav';
+import { registerPendingSaveFlusher } from '@/lib/pending-save-coordinator';
+import { MilkdownEditor } from '@/components/editor/milkdown-editor';
+import type {
+  CollabConnectionStatus,
+  CollabPeer,
+} from '@/components/editor/collab-provider';
+import { sanitizeLinkHref } from '@/components/editor/markdown-input-rules';
+import {
+  Loader2,
+  RotateCcw,
+  List,
+  ListOrdered,
+  Link2,
+  Info,
+  Check,
+  Menu,
+  X,
+  AlertCircle,
+  RefreshCw,
+} from 'lucide-react';
+import { diffLines } from 'diff';
+import { CommentSection } from '@/components/comments/comment-section';
+import { ShareDialog } from '@/components/sharing/share-dialog';
+import {
+  type CmdKey,
+  commandsCtx,
+  editorViewCtx,
+  type Editor,
+} from '@milkdown/core';
+import {
+  toggleStrongCommand,
+  toggleEmphasisCommand,
+  wrapInHeadingCommand,
+  wrapInBulletListCommand,
+  wrapInOrderedListCommand,
+  createCodeBlockCommand,
+  wrapInBlockquoteCommand,
+  insertHrCommand,
+  toggleLinkCommand,
+  turnIntoTextCommand,
+} from '@milkdown/preset-commonmark';
+import { toggleStrikethroughCommand } from '@milkdown/preset-gfm';
+import { lift } from '@milkdown/prose/commands';
+
+async function copyTextToClipboard(text: string): Promise<boolean> {
+  try {
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Fall back to execCommand below
+  }
+  try {
+    const textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.setAttribute('readonly', '');
+    textarea.style.position = 'fixed';
+    textarea.style.opacity = '0';
+    document.body.appendChild(textarea);
+    textarea.select();
+    const ok = document.execCommand('copy');
+    textarea.remove();
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+/* ─── helpers ────────────────────────────────────────────────────────────── */
+
+function relativeDate(date: Date | string | null | undefined): string {
+  if (!date) return '';
+  const d = new Date(date);
+  const now = new Date();
+  const diffMs = now.getTime() - d.getTime();
+  const diffMin = Math.floor(diffMs / 60000);
+  if (diffMin < 1) return 'Updated just now';
+  if (diffMin < 60) return `Updated ${diffMin}m ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `Updated ${diffHr}h ago`;
+  const diffDay = Math.floor(diffHr / 24);
+  if (diffDay === 1) return 'Updated yesterday';
+  if (diffDay < 7) return `Updated ${diffDay}d ago`;
+  return `Updated ${d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`;
+}
+
+function getInitials(name: string): string {
+  return name
+    .split(/\s+/)
+    .map((w) => w[0])
+    .join('')
+    .slice(0, 2)
+    .toUpperCase();
+}
+
+function wordCount(text: string): number {
+  const trimmed = text.trim();
+  if (!trimmed) return 0;
+  return trimmed.split(/\s+/).length;
+}
+
+function charCount(text: string): number {
+  return text.length;
+}
+
+function callCmd<P>(editor: Editor, command: { key: CmdKey<P> }, payload?: P) {
+  editor.action((ctx) => ctx.get(commandsCtx).call(command.key, payload));
+}
+
+/* ─── styles (inline objects for elements that need CSS vars) ────────── */
+
+const topBarStyle: React.CSSProperties = {
+  minHeight: 44,
+  borderBottom: '0.5px solid var(--border-weak)',
+  background: 'var(--bg-primary)',
+  display: 'flex',
+  flexWrap: 'wrap',
+  alignItems: 'center',
+  padding: '6px 16px',
+  gap: 8,
+};
+
+const fmtBarStyle: React.CSSProperties = {
+  borderBottom: '0.5px solid var(--border-weak)',
+  background: 'var(--bg-primary)',
+  zIndex: 9,
+  display: 'flex',
+  flexWrap: 'wrap',
+  alignItems: 'center',
+  gap: 2,
+  padding: '5px 16px',
+  minHeight: 38,
+};
+
+const tabBarStyle: React.CSSProperties = {
+  borderBottom: '0.5px solid var(--border-weak)',
+  background: 'var(--bg-primary)',
+  display: 'flex',
+  flexWrap: 'wrap',
+  alignItems: 'center',
+  gap: 4,
+  padding: '4px 16px',
+  minHeight: 38,
+};
+
+const statusBarStyle: React.CSSProperties = {
+  minHeight: 28,
+  borderTop: '0.5px solid var(--border-weak)',
+  background: 'var(--bg-primary)',
+  display: 'flex',
+  flexWrap: 'wrap',
+  alignItems: 'center',
+  justifyContent: 'space-between',
+  padding: '4px 16px',
+  gap: 12,
+  fontSize: 11,
+  color: 'var(--text-tertiary)',
+  position: 'sticky',
+  bottom: 0,
+  zIndex: 10,
+};
+
+/* ─── Main page component ──────────────────────────────────────────────── */
+
+function PageLoadingFallback() {
+  return (
+    <div className="flex h-full min-h-[240px] items-center justify-center">
+      <Loader2
+        className="h-6 w-6 animate-spin"
+        style={{ color: 'var(--text-tertiary)' }}
+      />
+    </div>
+  );
+}
+
+export default function PageViewPage() {
+  return (
+    <Suspense fallback={<PageLoadingFallback />}>
+      <PageViewContent />
+    </Suspense>
+  );
+}
+
+function PageViewContent() {
+  const params = useParams<{
+    workspaceSlug: string;
+    spaceSlug: string;
+    pagePath: string[];
+  }>();
+  const searchParams = useSearchParams();
+  const router = useRouter();
+  const utils = trpc.useUtils();
+  const { workspaceSlug, spaceSlug, pagePath } = params;
+  const pagePathStr = pagePath.join('/');
+  const rawView = searchParams.get('view');
+  const view = rawView === 'history' || rawView === 'comments' ? rawView : null;
+  const isRestoredParam = searchParams.get('restored') === '1';
+
+  const {
+    data: workspace,
+    isLoading: wsLoading,
+    error: wsError,
+  } = trpc.workspace.getBySlug.useQuery({
+    slug: workspaceSlug,
+  });
+
+  const { data: space, error: spaceError } = trpc.space.getBySlug.useQuery(
+    { workspaceId: workspace?.id ?? '', slug: spaceSlug },
+    { enabled: !!workspace?.id }
+  );
+
+  const filePath = `${spaceSlug}/${pagePathStr}.md`;
+
+  const {
+    data: page,
+    isLoading: pageLoading,
+    error: pageError,
+  } = trpc.page.getByPath.useQuery(
+    { workspaceId: workspace?.id ?? '', filePath },
+    { enabled: !!workspace?.id }
+  );
+
+  // Lift title & live path state keyed to the current route filePath so
+  // navigating to another page resets them without an effect.
+  const [liveTitleState, setLiveTitleState] = useState<{
+    forPath: string;
+    title: string;
+  } | null>(null);
+  const [liveFilePathState, setLiveFilePathState] = useState<{
+    forPath: string;
+    filePath: string;
+  } | null>(null);
+  const [restoreNonce, setRestoreNonce] = useState(0);
+  const [restoredDismissed, setRestoredDismissed] = useState(false);
+  const [localRestoredNotice, setLocalRestoredNotice] = useState(false);
+
+  const liveTitle =
+    liveTitleState?.forPath === filePath ? liveTitleState.title : null;
+  const liveFilePath =
+    liveFilePathState?.forPath === filePath ? liveFilePathState.filePath : null;
+  const showRestoredNotice =
+    (isRestoredParam && !restoredDismissed) || localRestoredNotice;
+
+  const setLiveTitle = useCallback(
+    (nextTitle: string) => {
+      setLiveTitleState({ forPath: filePath, title: nextTitle });
+    },
+    [filePath]
+  );
+
+  const setLiveFilePath = useCallback(
+    (nextFilePath: string) => {
+      setLiveFilePathState({ forPath: filePath, filePath: nextFilePath });
+    },
+    [filePath]
+  );
+
+  const canonicalFilePath = page?.canonicalFilePath ?? page?.filePath ?? null;
+  const needsCanonicalRedirect = Boolean(
+    canonicalFilePath && canonicalFilePath !== filePath
+  );
+  const hasInvalidView =
+    rawView !== null && rawView !== 'history' && rawView !== 'comments';
+
+  useEffect(() => {
+    if (!page && !hasInvalidView) return;
+    if (!needsCanonicalRedirect && !hasInvalidView) return;
+
+    const targetFilePath = canonicalFilePath ?? filePath;
+    const targetPagePath = targetFilePath.replace(/\.md$/, '');
+    const nextParams = new URLSearchParams(searchParams.toString());
+    if (hasInvalidView) {
+      nextParams.delete('view');
+    }
+    const qs = nextParams.toString();
+    const targetBase = `/${workspaceSlug}/${targetPagePath}`;
+    router.replace(qs ? `${targetBase}?${qs}` : targetBase);
+  }, [
+    page,
+    needsCanonicalRedirect,
+    hasInvalidView,
+    canonicalFilePath,
+    filePath,
+    searchParams,
+    workspaceSlug,
+    router,
+  ]);
+
+  const handleDismissRestoredNotice = useCallback(() => {
+    setRestoredDismissed(true);
+    setLocalRestoredNotice(false);
+  }, []);
+
+  const workspaceId = workspace?.id;
+  const handleDocReset = useCallback(async () => {
+    if (!workspaceId) return;
+    const targetFilePath = liveFilePath ?? filePath;
+    await utils.page.getByPath.invalidate({ workspaceId, filePath });
+    if (targetFilePath !== filePath) {
+      await utils.page.getByPath.invalidate({
+        workspaceId,
+        filePath: targetFilePath,
+      });
+    }
+    try {
+      const fresh = await utils.page.getByPath.fetch(
+        { workspaceId, filePath: targetFilePath },
+        { staleTime: 0 }
+      );
+      utils.page.getByPath.setData({ workspaceId, filePath }, fresh);
+      if (targetFilePath !== filePath) {
+        utils.page.getByPath.setData(
+          { workspaceId, filePath: targetFilePath },
+          fresh
+        );
+      }
+    } catch {
+      // Fallback: invalidation above already marked queries stale
+    }
+    await utils.page.history.invalidate();
+    setRestoreNonce((n) => n + 1);
+    setLocalRestoredNotice(true);
+  }, [utils, workspaceId, filePath, liveFilePath]);
+
+  useDocumentTitle([liveTitle ?? page?.title, page?.spaceName ?? space?.name]);
+
+  // 1. Terminal error states (checked before loading spin so errors never hang)
+  if (wsError || (!wsLoading && !workspace)) {
+    return (
+      <PageErrorCard
+        message="Page not found. It may have been moved or deleted."
+        ctaHref="/dashboard"
+        ctaLabel="Return to workspace"
+      />
+    );
+  }
+
+  if (wsLoading || (workspace && pageLoading && !pageError)) {
+    return <PageLoadingFallback />;
+  }
+
+  if (pageError || !page || !workspace || (spaceError && !page)) {
+    return (
+      <PageErrorCard
+        message="Page not found. It may have been moved or deleted."
+        ctaHref={`/${workspaceSlug}`}
+        ctaLabel="Return to workspace"
+      />
+    );
+  }
+
+  if (needsCanonicalRedirect) {
+    return <PageLoadingFallback />;
+  }
+
+  const effectiveFilePath = liveFilePath ?? page.filePath;
+  const effectiveSpaceSlug = effectiveFilePath.split('/')[0] ?? spaceSlug;
+  const effectivePagePath = effectiveFilePath
+    .replace(`${effectiveSpaceSlug}/`, '')
+    .replace(/\.md$/, '');
+  const basePath = `/${workspaceSlug}/${effectiveSpaceSlug}/${effectivePagePath}`;
+  const displayTitle = liveTitle ?? page.title;
+  const spaceDisplayName = page.spaceName ?? space?.name ?? spaceSlug;
+
+  return (
+    <div
+      style={{ display: 'flex', flexDirection: 'column', minHeight: '100%' }}
+    >
+      <header
+        className="sticky top-0 z-20"
+        style={{ background: 'var(--bg-primary)' }}
+      >
+        {/* ── Top bar ─────────────────────────────────────────────────── */}
+        <TopBar
+          workspaceSlug={workspaceSlug}
+          workspaceName={workspace.name}
+          spaceSlug={effectiveSpaceSlug}
+          spaceName={spaceDisplayName}
+          ancestors={page.ancestors ?? []}
+          pageTitle={displayTitle}
+          workspaceId={workspace.id}
+          pageId={page.id}
+          pagePath={effectivePagePath}
+          canManageSharing={page.canManageSharing}
+          canPublish={page.canPublish}
+        />
+
+        {/* ── Tab bar (always rendered on document views) ──────────────── */}
+        <ViewTabBar
+          basePath={basePath}
+          view={view}
+          commentCount={page.commentCount ?? 0}
+        />
+      </header>
+
+      {/* ── Content area ────────────────────────────────────────────── */}
+      <div
+        className="min-w-0 flex-1"
+        style={{ background: 'var(--editor-bg)' }}
+      >
+        {view === 'history' ? (
+          <PageHistory
+            workspaceId={workspace.id}
+            pageId={page.id}
+            pageFilePath={effectiveFilePath}
+            requestedFilePath={filePath}
+            basePath={basePath}
+            canEdit={page.canEdit}
+            onRestored={() => {
+              setRestoreNonce((n) => n + 1);
+              setLocalRestoredNotice(true);
+            }}
+          />
+        ) : view === 'comments' ? (
+          <div className="mx-auto max-w-3xl px-4 py-6 pb-16 md:px-8 md:py-8">
+            <CommentSection
+              workspaceId={workspace.id}
+              pageId={page.id}
+              currentUserId={workspace.currentUserId}
+            />
+          </div>
+        ) : (
+          <PageEditor
+            key={`${page.id}:${restoreNonce}`}
+            restoreNonce={restoreNonce}
+            workspaceId={workspace.id}
+            workspaceSlug={workspaceSlug}
+            spaceId={page.spaceId}
+            spaceSlug={effectiveSpaceSlug}
+            pageId={page.id}
+            initialTitle={page.title}
+            initialContent={page.content}
+            initialFilePath={effectiveFilePath}
+            requestedFilePath={filePath}
+            lastModifiedAt={page.lastModifiedAt}
+            authors={page.frontmatter?.authors}
+            tags={page.frontmatter?.tags}
+            canEdit={page.canEdit}
+            showRestoredNotice={showRestoredNotice}
+            onDismissRestoredNotice={handleDismissRestoredNotice}
+            onDocReset={handleDocReset}
+            onTitleChange={setLiveTitle}
+            onFilePathChange={setLiveFilePath}
+          />
+        )}
+      </div>
+    </div>
+  );
+}
+
+function PageErrorCard({
+  message,
+  ctaHref,
+  ctaLabel,
+}: {
+  message: string;
+  ctaHref: string;
+  ctaLabel: string;
+}) {
+  return (
+    <div className="flex h-full min-h-[320px] items-center justify-center p-6">
+      <div
+        className="w-full max-w-md rounded-xl border p-6 text-center shadow-sm"
+        style={{
+          background: 'var(--bg-primary)',
+          borderColor: 'var(--border-mid)',
+        }}
+      >
+        <div
+          className="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-full"
+          style={{
+            background: 'var(--bg-secondary)',
+            color: 'var(--text-secondary)',
+          }}
+        >
+          <AlertCircle className="h-5 w-5" />
+        </div>
+        <h1
+          className="text-base font-semibold"
+          style={{ color: 'var(--text-primary)' }}
+        >
+          Page not found
+        </h1>
+        <p
+          className="mt-1.5 text-sm"
+          style={{ color: 'var(--text-secondary)' }}
+        >
+          {message}
+        </p>
+        <div className="mt-5">
+          <Link
+            href={ctaHref}
+            className="inline-flex items-center justify-center rounded-md px-4 py-2 text-sm font-medium text-white transition-colors"
+            style={{ backgroundColor: 'var(--accent)' }}
+          >
+            {ctaLabel}
+          </Link>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ─── Top bar ──────────────────────────────────────────────────────────── */
+
+const TopBar = memo(function TopBar({
+  workspaceSlug,
+  workspaceName,
+  spaceSlug,
+  spaceName,
+  ancestors,
+  pageTitle,
+  workspaceId,
+  pageId,
+  pagePath,
+  canManageSharing,
+  canPublish,
+}: {
+  workspaceSlug: string;
+  workspaceName: string;
+  spaceSlug: string;
+  spaceName: string;
+  ancestors: Array<{ id: string; title: string; filePath: string }>;
+  pageTitle: string;
+  workspaceId: string;
+  pageId: string;
+  pagePath: string;
+  canManageSharing: boolean;
+  canPublish: boolean;
+}) {
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    return registerCustomMobileHeader();
+  }, []);
+
+  const handleCopyLink = useCallback(async () => {
+    // Read pathname directly so a slug rename via history.replaceState is reflected
+    const url = `${window.location.origin}${window.location.pathname}`;
+    const ok = await copyTextToClipboard(url);
+    if (ok) {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    }
+  }, []);
+
+  return (
+    <div style={topBarStyle}>
+      {/* Mobile drawer trigger */}
+      <button
+        type="button"
+        aria-label="Open navigation"
+        onClick={openMobileNav}
+        className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border md:hidden hover:bg-[var(--bg-secondary)]"
+        style={{
+          borderColor: 'var(--border-mid)',
+          color: 'var(--text-secondary)',
+        }}
+      >
+        <Menu className="h-4 w-4" />
+      </button>
+
+      {/* Breadcrumb */}
+      <nav
+        aria-label="Breadcrumb"
+        className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 text-xs"
+      >
+        <Link
+          href={`/${workspaceSlug}`}
+          style={{
+            color: 'var(--text-secondary)',
+            textDecoration: 'none',
+            whiteSpace: 'nowrap',
+          }}
+          className="hover:!text-[var(--text-primary)]"
+        >
+          {workspaceName}
+        </Link>
+        <span
+          aria-hidden="true"
+          style={{
+            color: 'var(--text-tertiary)',
+            opacity: 0.4,
+            userSelect: 'none',
+          }}
+        >
+          /
+        </span>
+        <Link
+          href={`/${workspaceSlug}/${spaceSlug}`}
+          style={{
+            color: 'var(--text-secondary)',
+            textDecoration: 'none',
+            whiteSpace: 'nowrap',
+          }}
+          className="hover:!text-[var(--text-primary)]"
+        >
+          {spaceName}
+        </Link>
+        {ancestors.map((anc) => (
+          <span
+            key={anc.id}
+            className="inline-flex items-center gap-1.5 min-w-0"
+          >
+            <span
+              aria-hidden="true"
+              style={{
+                color: 'var(--text-tertiary)',
+                opacity: 0.4,
+                userSelect: 'none',
+              }}
+            >
+              /
+            </span>
+            <Link
+              href={`/${workspaceSlug}/${anc.filePath.replace(/\.md$/, '')}`}
+              style={{
+                color: 'var(--text-secondary)',
+                textDecoration: 'none',
+              }}
+              className="max-w-[160px] truncate hover:!text-[var(--text-primary)]"
+            >
+              {anc.title}
+            </Link>
+          </span>
+        ))}
+        <span
+          aria-hidden="true"
+          style={{
+            color: 'var(--text-tertiary)',
+            opacity: 0.4,
+            userSelect: 'none',
+          }}
+        >
+          /
+        </span>
+        <span
+          className="truncate"
+          style={{
+            color: 'var(--text-primary)',
+            fontWeight: 500,
+          }}
+        >
+          {pageTitle}
+        </span>
+      </nav>
+
+      {/* Actions */}
+      <div className="flex shrink-0 items-center gap-1.5">
+        {/* Copy link */}
+        <button
+          type="button"
+          onClick={() => void handleCopyLink()}
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 5,
+            padding: '4px 10px',
+            fontSize: 12,
+            color: copied ? 'var(--teal-text)' : 'var(--text-secondary)',
+            background: copied ? 'var(--teal-bg)' : 'transparent',
+            border: copied
+              ? '0.5px solid transparent'
+              : '0.5px solid var(--border-mid)',
+            borderRadius: 'var(--radius-md)',
+            cursor: 'pointer',
+            whiteSpace: 'nowrap',
+            transition: 'all 150ms',
+          }}
+          className="hover:bg-[var(--bg-secondary)]"
+        >
+          {copied ? (
+            <Check style={{ width: 13, height: 13 }} />
+          ) : (
+            <Link2 style={{ width: 13, height: 13 }} />
+          )}
+          {copied ? 'Copied' : 'Copy link'}
+        </button>
+
+        {/* Share */}
+        {canManageSharing && (
+          <ShareDialog
+            workspaceId={workspaceId}
+            pageId={pageId}
+            pagePath={pagePath}
+            spaceSlug={spaceSlug}
+            workspaceSlug={workspaceSlug}
+            canPublish={canPublish}
+          />
+        )}
+      </div>
+    </div>
+  );
+});
+
+/* ─── Format toolbar ───────────────────────────────────────────────────── */
+
+function FmtSep() {
+  return (
+    <div
+      style={{
+        width: 0.5,
+        height: 16,
+        background: 'var(--border-weak)',
+        margin: '0 4px',
+        flexShrink: 0,
+      }}
+    />
+  );
+}
+
+function FmtBtn({
+  children,
+  title,
+  ariaLabel,
+  style: extraStyle,
+  onClick,
+}: {
+  children: React.ReactNode;
+  title?: string;
+  ariaLabel?: string;
+  style?: React.CSSProperties;
+  onClick?: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      title={title}
+      aria-label={ariaLabel ?? title}
+      style={{
+        display: 'inline-flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        minWidth: 28,
+        padding: '4px 7px',
+        fontSize: 13,
+        color: 'var(--text-secondary)',
+        background: 'none',
+        border: 'none',
+        borderRadius: 5,
+        cursor: 'pointer',
+        ...extraStyle,
+      }}
+      className="hover:bg-[var(--bg-secondary)] hover:!text-[var(--text-primary)]"
+    >
+      {children}
+    </button>
+  );
+}
+
+const FormatToolbar = memo(function FormatToolbar({
+  onCommand,
+}: {
+  onCommand: (fn: (editor: Editor) => void) => void;
+}) {
+  const [linkPopoverOpen, setLinkPopoverOpen] = useState(false);
+  const [linkUrl, setLinkUrl] = useState('');
+  const [linkError, setLinkError] = useState<string | null>(null);
+  const linkPopoverRef = useRef<HTMLDivElement | null>(null);
+  const linkInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!linkPopoverOpen) return;
+    linkInputRef.current?.focus();
+
+    const handleOutside = (event: MouseEvent) => {
+      if (
+        linkPopoverRef.current &&
+        !linkPopoverRef.current.contains(event.target as Node)
+      ) {
+        setLinkPopoverOpen(false);
+        setLinkError(null);
+      }
+    };
+    const handleEsc = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setLinkPopoverOpen(false);
+        setLinkError(null);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleEsc);
+    };
+  }, [linkPopoverOpen]);
+
+  const handleLinkSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const safeHref = sanitizeLinkHref(linkUrl);
+    if (!safeHref) {
+      setLinkError('Enter a valid http(s), mailto, or relative URL');
+      return;
+    }
+    onCommand((editor) => {
+      callCmd(editor, toggleLinkCommand, { href: safeHref });
+      try {
+        editor.action((ctx) => ctx.get(editorViewCtx).focus());
+      } catch {
+        // Ignore
+      }
+    });
+    setLinkUrl('');
+    setLinkError(null);
+    setLinkPopoverOpen(false);
+  };
+
+  return (
+    <div
+      style={fmtBarStyle}
+      className="md:sticky md:top-[82px]"
+      role="toolbar"
+      aria-label="Formatting toolbar"
+    >
+      {/* Block type select */}
+      <select
+        aria-label="Block type"
+        defaultValue="body"
+        onChange={(e) => {
+          const val = e.target.value;
+          onCommand((editor) => {
+            if (val === 'body') {
+              callCmd(editor, turnIntoTextCommand);
+            } else if (val === 'h2') {
+              callCmd(editor, wrapInHeadingCommand, 2);
+            } else if (val === 'h3') {
+              callCmd(editor, wrapInHeadingCommand, 3);
+            } else if (val === 'code') {
+              callCmd(editor, createCodeBlockCommand, '');
+            }
+          });
+        }}
+        style={{
+          appearance: 'none',
+          WebkitAppearance: 'none',
+          background: 'none',
+          border: 'none',
+          fontSize: 13,
+          color: 'var(--text-secondary)',
+          padding: '4px 7px',
+          borderRadius: 5,
+          cursor: 'pointer',
+          outline: 'none',
+        }}
+        className="hover:bg-[var(--bg-secondary)]"
+      >
+        <option value="body">Body</option>
+        <option value="h2">Heading 2</option>
+        <option value="h3">Heading 3</option>
+        <option value="code">Code</option>
+      </select>
+
+      <FmtSep />
+
+      <FmtBtn
+        title="Bold"
+        style={{ fontWeight: 'bold' }}
+        onClick={() =>
+          onCommand((editor) => callCmd(editor, toggleStrongCommand))
+        }
+      >
+        B
+      </FmtBtn>
+      <FmtBtn
+        title="Italic"
+        style={{ fontStyle: 'italic' }}
+        onClick={() =>
+          onCommand((editor) => callCmd(editor, toggleEmphasisCommand))
+        }
+      >
+        I
+      </FmtBtn>
+      <FmtBtn
+        title="Strikethrough"
+        style={{ textDecoration: 'line-through' }}
+        onClick={() =>
+          onCommand((editor) => callCmd(editor, toggleStrikethroughCommand))
+        }
+      >
+        S
+      </FmtBtn>
+
+      <FmtSep />
+
+      <FmtBtn
+        title="Bullet list"
+        onClick={() =>
+          onCommand((editor) => callCmd(editor, wrapInBulletListCommand))
+        }
+      >
+        <List style={{ width: 15, height: 15 }} />
+      </FmtBtn>
+      <FmtBtn
+        title="Numbered list"
+        onClick={() =>
+          onCommand((editor) => callCmd(editor, wrapInOrderedListCommand))
+        }
+      >
+        <ListOrdered style={{ width: 15, height: 15 }} />
+      </FmtBtn>
+
+      <FmtSep />
+
+      <FmtBtn
+        title="Blockquote"
+        onClick={() =>
+          onCommand((editor) => {
+            editor.action((ctx) => {
+              const view = ctx.get(editorViewCtx);
+              const { $from } = view.state.selection;
+              let inBlockquote = false;
+              for (let d = $from.depth; d > 0; d -= 1) {
+                if ($from.node(d).type.name === 'blockquote') {
+                  inBlockquote = true;
+                  break;
+                }
+              }
+              if (inBlockquote) {
+                lift(view.state, view.dispatch);
+              } else {
+                ctx.get(commandsCtx).call(wrapInBlockquoteCommand.key);
+              }
+            });
+          })
+        }
+      >
+        <Info style={{ width: 15, height: 15 }} />
+      </FmtBtn>
+      <FmtBtn
+        title="Code block"
+        style={{ fontFamily: 'var(--font-mono)', fontSize: 12 }}
+        onClick={() =>
+          onCommand((editor) => callCmd(editor, createCodeBlockCommand, ''))
+        }
+      >
+        {'</>'}
+      </FmtBtn>
+      <FmtBtn
+        title="Divider"
+        onClick={() => onCommand((editor) => callCmd(editor, insertHrCommand))}
+      >
+        &mdash;
+      </FmtBtn>
+
+      <FmtSep />
+
+      <div ref={linkPopoverRef} className="relative">
+        <FmtBtn
+          title="Insert link"
+          onClick={() => {
+            setLinkError(null);
+            setLinkPopoverOpen((open) => !open);
+          }}
+        >
+          <Link2 style={{ width: 15, height: 15 }} />
+        </FmtBtn>
+        {linkPopoverOpen && (
+          <form
+            onSubmit={handleLinkSubmit}
+            className="absolute left-0 top-full z-30 mt-1.5 w-72 max-w-[calc(100vw-2rem)] rounded-lg border p-2.5 shadow-lg"
+            style={{
+              backgroundColor: 'var(--bg-primary)',
+              borderColor: 'var(--border-mid)',
+            }}
+          >
+            <label
+              className="mb-1 block text-xs font-medium"
+              style={{ color: 'var(--text-secondary)' }}
+            >
+              Link URL
+            </label>
+            <input
+              ref={linkInputRef}
+              type="text"
+              value={linkUrl}
+              onChange={(e) => {
+                setLinkUrl(e.target.value);
+                if (linkError) setLinkError(null);
+              }}
+              placeholder="https://example.com"
+              aria-label="Link URL"
+              className="w-full rounded-md border px-2.5 py-1.5 text-xs focus:outline-none focus:ring-1"
+              style={{
+                borderColor: 'var(--border-mid)',
+                backgroundColor: 'var(--bg-primary)',
+                color: 'var(--text-primary)',
+              }}
+            />
+            {linkError && (
+              <p className="mt-1 text-xs text-red-600">{linkError}</p>
+            )}
+            <div className="mt-2 flex items-center justify-end gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setLinkPopoverOpen(false);
+                  setLinkError(null);
+                }}
+                className="rounded-md px-2.5 py-1 text-xs"
+                style={{ color: 'var(--text-secondary)' }}
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="rounded-md px-2.5 py-1 text-xs font-medium text-white"
+                style={{ backgroundColor: 'var(--accent)' }}
+              >
+                Apply
+              </button>
+            </div>
+          </form>
+        )}
+      </div>
+
+      {/* Spacer */}
+      <div style={{ flex: 1 }} />
+    </div>
+  );
+});
+
+/* ─── View tab bar (edit / history / comments) ───────────────────────── */
+
+const ViewTabBar = memo(function ViewTabBar({
+  basePath,
+  view,
+  commentCount,
+}: {
+  basePath: string;
+  view: string | null;
+  commentCount: number;
+}) {
+  const tabs = [
+    { label: 'Edit', href: basePath, active: !view },
+    {
+      label: 'History',
+      href: `${basePath}?view=history`,
+      active: view === 'history',
+    },
+    {
+      label: `Comments (${commentCount})`,
+      href: `${basePath}?view=comments`,
+      active: view === 'comments',
+    },
+  ];
+
+  return (
+    <div style={tabBarStyle} role="tablist" aria-label="Document view">
+      {tabs.map((tab) => (
+        <Link
+          key={tab.href}
+          href={tab.href}
+          role="tab"
+          aria-selected={tab.active}
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            padding: '4px 12px',
+            fontSize: 13,
+            fontWeight: tab.active ? 500 : 400,
+            color: tab.active ? 'var(--text-primary)' : 'var(--text-secondary)',
+            background: tab.active ? 'var(--bg-secondary)' : 'transparent',
+            borderRadius: 'var(--radius-sm)',
+            textDecoration: 'none',
+            transition: 'all 120ms',
+          }}
+          className={tab.active ? '' : 'hover:!text-[var(--text-primary)]'}
+        >
+          {tab.label}
+        </Link>
+      ))}
+    </div>
+  );
+});
+
+/* ─── Isolated save status ticker (avoids 10s re-renders of PageEditor) ─ */
+
+const SaveStatusIndicator = memo(function SaveStatusIndicator({
+  isOnline,
+  isSaving,
+  saveError,
+  hasPendingSave,
+  savedAt,
+  retryCount,
+  onRetry,
+}: {
+  isOnline: boolean;
+  isSaving: boolean;
+  saveError: boolean;
+  hasPendingSave: boolean;
+  savedAt: Date | null;
+  retryCount: number;
+  onRetry: () => void;
+}) {
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (!savedAt) return;
+    const interval = setInterval(() => setNow(Date.now()), 10000);
+    return () => clearInterval(interval);
+  }, [savedAt]);
+
+  let saveStatusText: string | null = null;
+  if (!isOnline && (isSaving || saveError || hasPendingSave)) {
+    saveStatusText = 'Offline — changes pending';
+  } else if (!isOnline) {
+    saveStatusText = 'Offline';
+  } else if (isSaving) {
+    saveStatusText = 'Saving…';
+  } else if (saveError) {
+    saveStatusText =
+      retryCount < 3 ? `Retrying… (${retryCount}/3)` : 'Failed to save';
+  } else if (savedAt) {
+    const sec = Math.max(0, Math.floor((now - savedAt.getTime()) / 1000));
+    if (sec < 5) saveStatusText = 'Saved just now';
+    else if (sec < 60) saveStatusText = `Saved ${sec}s ago`;
+    else saveStatusText = `Saved ${Math.floor(sec / 60)}m ago`;
+  }
+
+  if (!saveStatusText) return null;
+
+  return (
+    <>
+      <span style={{ opacity: 0.4 }}>&middot;</span>
+      <span
+        className="inline-flex items-center gap-1.5"
+        style={{
+          color:
+            !isOnline || saveError
+              ? '#d85a30'
+              : isSaving
+                ? 'var(--text-secondary)'
+                : 'var(--teal-text)',
+        }}
+      >
+        <span>{saveStatusText}</span>
+        {(saveError || (!isOnline && hasPendingSave)) && (
+          <button
+            type="button"
+            onClick={onRetry}
+            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium underline hover:opacity-80"
+          >
+            <RefreshCw className="h-2.5 w-2.5" />
+            Retry
+          </button>
+        )}
+      </span>
+    </>
+  );
+});
+
+/* ─── Editor ───────────────────────────────────────────────────────────── */
+
+function PageEditor({
+  restoreNonce,
+  workspaceId,
+  workspaceSlug,
+  spaceId,
+  spaceSlug,
+  pageId,
+  initialTitle,
+  initialContent,
+  lastModifiedAt,
+  authors,
+  tags,
+  initialFilePath,
+  requestedFilePath,
+  canEdit,
+  showRestoredNotice,
+  onDismissRestoredNotice,
+  onDocReset,
+  onTitleChange,
+  onFilePathChange,
+}: {
+  restoreNonce: number;
+  workspaceId: string;
+  workspaceSlug: string;
+  spaceId: string;
+  spaceSlug: string;
+  pageId: string;
+  initialTitle: string;
+  initialContent: string;
+  initialFilePath: string;
+  requestedFilePath: string;
+  lastModifiedAt?: Date | string | null;
+  authors?: string[];
+  tags?: string[];
+  canEdit: boolean;
+  showRestoredNotice: boolean;
+  onDismissRestoredNotice: () => void;
+  onDocReset: () => void;
+  onTitleChange?: (title: string) => void;
+  onFilePathChange?: (filePath: string) => void;
+}) {
+  const [title, setTitle] = useState(initialTitle);
+  const [content, setContent] = useState(initialContent);
+  const [isSaving, setIsSaving] = useState(false);
+  const [hasPendingSave, setHasPendingSave] = useState(false);
+  const [savedAt, setSavedAt] = useState<Date | null>(null);
+  const [saveError, setSaveError] = useState(false);
+  const [retryCount, setRetryCount] = useState(0);
+  const [isOnline, setIsOnline] = useState(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
+  const [collabStatus, setCollabStatus] =
+    useState<CollabConnectionStatus>('connecting');
+  const [collabPeers, setCollabPeers] = useState<CollabPeer[]>([]);
+
+  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const titleSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const retryCountRef = useRef(0);
+  const pendingSaveRef = useRef<{ title: string; content: string } | null>(
+    null
+  );
+  const inFlightPromiseRef = useRef<Promise<void> | null>(null);
+  const inFlightPayloadRef = useRef<{ title: string; content: string } | null>(
+    null
+  );
+  const queuedSaveRef = useRef<{ title: string; content: string } | null>(null);
+  const doSaveRef = useRef<
+    ((newTitle: string, newContent: string) => void) | null
+  >(null);
+  const titleInputRef = useRef<HTMLInputElement | null>(null);
+  // Tracks the last title/content persisted to the server so the title input's
+  // onBlur can skip a save when the title hasn't actually changed since the last save.
+  const savedTitleRef = useRef(initialTitle);
+  const savedContentRef = useRef(initialContent);
+  // Keep refs current synchronously and across renders so beforeunload &
+  // pendingSaveCoordinator always read the latest edited values.
+  const titleRef = useRef(title);
+  const contentRef = useRef(content);
+
+  const getEditor = useRef<(() => Editor | undefined) | null>(null);
+  const utils = trpc.useUtils();
+
+  const collabUrl = useCollabUrl();
+  const collabEnabled = canEdit && Boolean(collabUrl);
+
+  const handleEditorReady = useCallback((getter: () => Editor | undefined) => {
+    getEditor.current = getter;
+  }, []);
+
+  const execCommand = useCallback((fn: (editor: Editor) => void) => {
+    const editor = getEditor.current?.();
+    if (editor) fn(editor);
+  }, []);
+
+  const currentFilePathRef = useRef(initialFilePath);
+  const [currentFilePath, setCurrentFilePath] = useState(initialFilePath);
+
+  // Autofocus and select Title on new blank pages (Untitled, empty body)
+  useEffect(() => {
+    if (canEdit && initialTitle === 'Untitled' && initialContent === '') {
+      titleInputRef.current?.focus();
+      titleInputRef.current?.select();
+    }
+  }, [canEdit, initialTitle, initialContent]);
+
+  const applySaveSuccess = useCallback(
+    (
+      data:
+        | {
+            title?: string;
+            filePath?: string;
+            lastModifiedAt?: Date | null;
+            lastRevisionId?: string | null;
+          }
+        | undefined,
+      savedContent: string
+    ) => {
+      const prevSavedTitle = savedTitleRef.current;
+      const prevFilePath = currentFilePathRef.current;
+      const newFilePath = data?.filePath ?? prevFilePath;
+      const nextTitle = data?.title ?? prevSavedTitle;
+      const titleChanged = nextTitle !== prevSavedTitle;
+      const filePathChanged = newFilePath !== prevFilePath;
+
+      setIsSaving(false);
+      setSaveError(false);
+      retryCountRef.current = 0;
+      setRetryCount(0);
+      setSavedAt(new Date());
+      if (!queuedSaveRef.current) {
+        pendingSaveRef.current = null;
+        setHasPendingSave(false);
+      }
+      if (data?.title) savedTitleRef.current = data.title;
+      savedContentRef.current = savedContent;
+
+      // Seed the new path's getByPath cache BEFORE calling history.replaceState.
+      // Next.js App Router syncs useParams()/usePathname() on replaceState; if
+      // the new key is missing from React Query's cache, PageViewContent falls
+      // back to the loading spinner and unmounts the entire editor + collab WS.
+      const existingPage =
+        utils.page.getByPath.getData({ workspaceId, filePath: prevFilePath }) ??
+        utils.page.getByPath.getData({
+          workspaceId,
+          filePath: requestedFilePath,
+        });
+
+      const buildPatchedPage = (
+        prev: typeof existingPage | undefined
+      ): typeof existingPage | undefined => {
+        const base = prev ?? existingPage;
+        if (!base) return prev;
+        return {
+          ...base,
+          title: data?.title ?? base.title,
+          filePath: newFilePath,
+          canonicalFilePath: newFilePath,
+          lastModifiedAt: data?.lastModifiedAt ?? base.lastModifiedAt,
+          lastRevisionId: data?.lastRevisionId ?? base.lastRevisionId,
+          content: savedContent ?? base.content,
+        };
+      };
+
+      utils.page.getByPath.setData(
+        { workspaceId, filePath: newFilePath },
+        buildPatchedPage
+      );
+      if (requestedFilePath !== newFilePath) {
+        utils.page.getByPath.setData(
+          { workspaceId, filePath: requestedFilePath },
+          buildPatchedPage
+        );
+      }
+      if (prevFilePath !== newFilePath && prevFilePath !== requestedFilePath) {
+        utils.page.getByPath.setData(
+          { workspaceId, filePath: prevFilePath },
+          buildPatchedPage
+        );
+      }
+
+      // Only touch sidebar's page.list cache when title or filePath changed.
+      // Patching in place synchronously BEFORE history.replaceState keeps the
+      // active sidebar link matched in the same render frame (zero blinking).
+      if (titleChanged || filePathChanged) {
+        utils.page.list.setData({ workspaceId, spaceId }, (prevList) =>
+          prevList?.map((item) =>
+            item.id === pageId
+              ? {
+                  ...item,
+                  title: nextTitle,
+                  filePath: newFilePath,
+                  lastModifiedAt: data?.lastModifiedAt ?? item.lastModifiedAt,
+                }
+              : item
+          )
+        );
+      }
+
+      if (filePathChanged && data?.filePath) {
+        currentFilePathRef.current = data.filePath;
+        setCurrentFilePath(data.filePath);
+        onFilePathChange?.(data.filePath);
+        const newSpaceSlug = data.filePath.split('/')[0] ?? spaceSlug;
+        const newPagePath = data.filePath
+          .replace(`${newSpaceSlug}/`, '')
+          .replace(/\.md$/, '');
+        window.history.replaceState(
+          null,
+          '',
+          `/${workspaceSlug}/${newSpaceSlug}/${newPagePath}`
+        );
+      }
+    },
+    [
+      onFilePathChange,
+      pageId,
+      requestedFilePath,
+      spaceId,
+      spaceSlug,
+      utils,
+      workspaceId,
+      workspaceSlug,
+    ]
+  );
+
+  const updatePage = trpc.page.update.useMutation({
+    onSuccess: (data, variables) => {
+      applySaveSuccess(data, variables.content);
+    },
+    onError: (err) => {
+      setIsSaving(false);
+      setSaveError(true);
+      console.error('[autosave] Failed to save:', err.message);
+      // Auto-retry up to 3 times with backoff when online
+      if (
+        retryCountRef.current < 3 &&
+        pendingSaveRef.current &&
+        (typeof navigator === 'undefined' || navigator.onLine)
+      ) {
+        const nextRetry = retryCountRef.current + 1;
+        const delay = nextRetry * 2000;
+        retryCountRef.current = nextRetry;
+        setRetryCount(nextRetry);
+        if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
+        retryTimerRef.current = setTimeout(() => {
+          if (pendingSaveRef.current) {
+            doSaveRef.current?.(
+              pendingSaveRef.current.title,
+              pendingSaveRef.current.content
+            );
+          }
+        }, delay);
+      }
+    },
+  });
+
+  // Keep mutateAsync behind a ref so doSave / scheduleSave / flushSave stay
+  // referentially stable across mutation state transitions (idle -> pending ->
+  // success) and never trigger mid-save useEffect cleanups.
+  const updatePageMutateRef = useRef(updatePage.mutateAsync);
+  useEffect(() => {
+    updatePageMutateRef.current = updatePage.mutateAsync;
+  }, [updatePage.mutateAsync]);
+
+  const doSave = useCallback(
+    (newTitle: string, newContent: string) => {
+      if (!canEdit) return;
+      if (retryTimerRef.current) {
+        clearTimeout(retryTimerRef.current);
+        retryTimerRef.current = null;
+      }
+      titleRef.current = newTitle;
+      contentRef.current = newContent;
+      pendingSaveRef.current = { title: newTitle, content: newContent };
+      setHasPendingSave(true);
+
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        setIsOnline(false);
+        setIsSaving(false);
+        setSaveError(true);
+        return;
+      }
+
+      if (inFlightPromiseRef.current) {
+        const activeTarget =
+          queuedSaveRef.current ?? inFlightPayloadRef.current;
+        if (
+          activeTarget &&
+          activeTarget.title === newTitle &&
+          activeTarget.content === newContent
+        ) {
+          return;
+        }
+        queuedSaveRef.current = { title: newTitle, content: newContent };
+        return;
+      }
+
+      inFlightPayloadRef.current = { title: newTitle, content: newContent };
+      setIsSaving(true);
+      setSaveError(false);
+      const promise = updatePageMutateRef
+        .current({
+          workspaceId,
+          pageId,
+          ...(newTitle.trim() ? { title: newTitle } : {}),
+          content: newContent,
+        })
+        .then(() => undefined)
+        .catch(() => undefined)
+        .finally(() => {
+          if (inFlightPromiseRef.current === promise) {
+            inFlightPromiseRef.current = null;
+            inFlightPayloadRef.current = null;
+          }
+          const queued = queuedSaveRef.current;
+          if (queued) {
+            queuedSaveRef.current = null;
+            doSaveRef.current?.(queued.title, queued.content);
+          }
+        });
+      inFlightPromiseRef.current = promise;
+    },
+    [canEdit, workspaceId, pageId]
+  );
+
+  useEffect(() => {
+    doSaveRef.current = doSave;
+  }, [doSave]);
+
+  const scheduleSave = useCallback(
+    (newTitle: string, newContent: string) => {
+      if (!canEdit) return;
+      titleRef.current = newTitle;
+      contentRef.current = newContent;
+      pendingSaveRef.current = { title: newTitle, content: newContent };
+      setHasPendingSave(true);
+      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = setTimeout(() => {
+        saveTimerRef.current = null;
+        const latest = pendingSaveRef.current ?? {
+          title: titleRef.current,
+          content: contentRef.current,
+        };
+        doSave(latest.title, latest.content);
+      }, 1000);
+    },
+    [canEdit, doSave]
+  );
+
+  useEffect(() => {
+    titleRef.current = title;
+    contentRef.current = content;
+  }, [title, content]);
+
+  const flushSave = useCallback(async () => {
+    if (!canEdit) return;
+
+    if (saveTimerRef.current) {
+      clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+      pendingSaveRef.current = pendingSaveRef.current ?? {
+        title: titleRef.current,
+        content: contentRef.current,
+      };
+    }
+
+    const isDirty =
+      pendingSaveRef.current !== null ||
+      titleRef.current !== savedTitleRef.current;
+
+    if (isDirty) {
+      const targetTitle = pendingSaveRef.current?.title ?? titleRef.current;
+      const targetContent =
+        pendingSaveRef.current?.content ?? contentRef.current;
+      doSave(targetTitle, targetContent);
+    }
+
+    while (inFlightPromiseRef.current) {
+      await inFlightPromiseRef.current;
+    }
+  }, [canEdit, doSave]);
+
+  // Register flusher with pending-save-coordinator and flush on unmount if dirty
+  useEffect(() => {
+    if (!canEdit) return;
+    const unregister = registerPendingSaveFlusher(flushSave);
+    return () => {
+      unregister();
+      if (
+        saveTimerRef.current !== null ||
+        titleRef.current !== savedTitleRef.current
+      ) {
+        void flushSave();
+      }
+    };
+  }, [canEdit, flushSave]);
+
+  // Track browser online/offline state and retry pending changes on reconnect
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleOnline = () => {
+      setIsOnline(true);
+      if (canEdit && pendingSaveRef.current) {
+        doSave(pendingSaveRef.current.title, pendingSaveRef.current.content);
+      }
+    };
+    const handleOffline = () => {
+      setIsOnline(false);
+    };
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, [canEdit, doSave]);
+
+  // Flush pending save on page unload (editable sessions only)
+  useEffect(() => {
+    if (!canEdit) return;
+    function handleBeforeUnload() {
+      if (saveTimerRef.current || titleRef.current !== savedTitleRef.current) {
+        if (saveTimerRef.current) {
+          clearTimeout(saveTimerRef.current);
+          saveTimerRef.current = null;
+        }
+        try {
+          const xhr = new XMLHttpRequest();
+          xhr.open('POST', '/api/trpc/page.update?batch=1', false);
+          xhr.setRequestHeader('Content-Type', 'application/json');
+          const payload: Record<string, unknown> = {
+            workspaceId,
+            pageId,
+            content: contentRef.current,
+          };
+          if (titleRef.current.trim()) payload.title = titleRef.current;
+          xhr.send(JSON.stringify({ '0': { json: payload } }));
+        } catch {
+          // Best-effort
+        }
+      }
+    }
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => {
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+      if (titleSyncTimerRef.current) clearTimeout(titleSyncTimerRef.current);
+      if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
+    };
+  }, [canEdit, workspaceId, pageId]);
+
+  const handleManualRetry = useCallback(() => {
+    const target = pendingSaveRef.current ?? {
+      title: titleRef.current,
+      content: contentRef.current,
+    };
+    retryCountRef.current = 0;
+    setRetryCount(0);
+    doSave(target.title, target.content);
+  }, [doSave]);
+
+  const words = useMemo(() => wordCount(content), [content]);
+  const chars = useMemo(() => charCount(content), [content]);
+
+  const editorPageContext = useMemo(
+    () => ({
+      workspaceId,
+      pageId,
+      filePath: currentFilePath,
+    }),
+    [workspaceId, pageId, currentFilePath]
+  );
+
+  const handleEditorChange = useCallback(
+    (md: string, meta?: { isRemote?: boolean }) => {
+      contentRef.current = md;
+      setContent(md);
+      if (!meta?.isRemote) {
+        scheduleSave(titleRef.current, md);
+      }
+    },
+    [scheduleSave]
+  );
+
+  const authorName = authors?.[0] ?? 'Unknown';
+  const remotePeers = useMemo(
+    () => collabPeers.filter((p) => !p.isSelf),
+    [collabPeers]
+  );
+
+  return (
+    <>
+      {/* Format toolbar */}
+      {canEdit && <FormatToolbar onCommand={execCommand} />}
+
+      {/* Editor area */}
+      <div
+        style={{
+          maxWidth: 768,
+          margin: '0 auto',
+          padding: '56px 32px 120px',
+        }}
+        className="max-[700px]:!px-5 max-[700px]:!pt-6 max-[700px]:!pb-20"
+      >
+        {showRestoredNotice && (
+          <div
+            role="status"
+            className="mb-4 flex items-center justify-between gap-3 rounded-lg border px-3 py-2 text-xs"
+            style={{
+              backgroundColor: 'var(--teal-bg)',
+              color: 'var(--teal-text)',
+              borderColor: 'transparent',
+            }}
+          >
+            <span className="flex items-center gap-1.5 font-medium">
+              <Check className="h-3.5 w-3.5" />
+              Restored revision
+            </span>
+            <button
+              type="button"
+              onClick={onDismissRestoredNotice}
+              aria-label="Dismiss notice"
+              className="rounded p-0.5 opacity-80 hover:opacity-100"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
+
+        {/* Page title */}
+        <input
+          ref={titleInputRef}
+          type="text"
+          value={title}
+          readOnly={!canEdit}
+          aria-label="Page title"
+          onChange={
+            canEdit
+              ? (e) => {
+                  const newTitle = e.target.value;
+                  titleRef.current = newTitle;
+                  setTitle(newTitle);
+                  if (titleSyncTimerRef.current) {
+                    clearTimeout(titleSyncTimerRef.current);
+                  }
+                  titleSyncTimerRef.current = setTimeout(() => {
+                    titleSyncTimerRef.current = null;
+                    onTitleChange?.(titleRef.current);
+                  }, 150);
+                }
+              : undefined
+          }
+          onKeyDown={
+            canEdit
+              ? (e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    if (titleSyncTimerRef.current) {
+                      clearTimeout(titleSyncTimerRef.current);
+                      titleSyncTimerRef.current = null;
+                    }
+                    onTitleChange?.(titleRef.current);
+                    if (saveTimerRef.current) {
+                      clearTimeout(saveTimerRef.current);
+                      saveTimerRef.current = null;
+                    }
+                    if (
+                      titleRef.current !== savedTitleRef.current ||
+                      pendingSaveRef.current !== null
+                    ) {
+                      doSave(titleRef.current, contentRef.current);
+                    }
+                    const editor = getEditor.current?.();
+                    if (editor) {
+                      try {
+                        editor.action((ctx) => {
+                          ctx.get(editorViewCtx).focus();
+                        });
+                        return;
+                      } catch {
+                        // Fall through to DOM focus
+                      }
+                    }
+                    const proseMirror = document.querySelector<HTMLElement>(
+                      '.milkdown .ProseMirror'
+                    );
+                    proseMirror?.focus();
+                  }
+                }
+              : undefined
+          }
+          onBlur={
+            canEdit
+              ? () => {
+                  if (titleSyncTimerRef.current) {
+                    clearTimeout(titleSyncTimerRef.current);
+                    titleSyncTimerRef.current = null;
+                  }
+                  onTitleChange?.(titleRef.current);
+                  if (saveTimerRef.current) {
+                    clearTimeout(saveTimerRef.current);
+                    saveTimerRef.current = null;
+                  }
+                  if (
+                    titleRef.current !== savedTitleRef.current ||
+                    pendingSaveRef.current !== null
+                  ) {
+                    doSave(titleRef.current, contentRef.current);
+                  }
+                }
+              : undefined
+          }
+          placeholder="Untitled"
+          style={{
+            width: '100%',
+            fontSize: 30,
+            fontWeight: 500,
+            lineHeight: 1.25,
+            marginBottom: 10,
+            border: 'none',
+            outline: 'none',
+            background: 'transparent',
+            color: 'var(--text-primary)',
+            caretColor: canEdit ? 'var(--text-primary)' : 'transparent',
+            cursor: canEdit ? 'text' : 'default',
+          }}
+          className="placeholder:text-[var(--text-tertiary)]"
+        />
+
+        {/* Page meta */}
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 10,
+            fontSize: 12,
+            color: 'var(--text-tertiary)',
+            marginBottom: 28,
+            paddingBottom: 20,
+            borderBottom: '0.5px solid var(--border-weak)',
+            flexWrap: 'wrap',
+          }}
+        >
+          {/* Avatar */}
+          <div
+            style={{
+              width: 22,
+              height: 22,
+              borderRadius: '50%',
+              background: '#9fe1cb',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              fontSize: 9,
+              fontWeight: 600,
+              color: '#085041',
+              flexShrink: 0,
+            }}
+          >
+            {getInitials(authorName)}
+          </div>
+          <span>{authorName}</span>
+          <span style={{ opacity: 0.4 }}>&middot;</span>
+
+          {/* Last modified timestamp (StatusBar owns live save state & retry UI) */}
+          <span>{relativeDate(savedAt ?? lastModifiedAt)}</span>
+
+          {/* Tags */}
+          {tags && tags.length > 0 && (
+            <>
+              <span style={{ opacity: 0.4 }}>&middot;</span>
+              {tags.map((tag) => (
+                <span
+                  key={tag}
+                  style={{
+                    display: 'inline-flex',
+                    padding: '2px 8px',
+                    borderRadius: 999,
+                    fontSize: 11,
+                    fontWeight: 500,
+                    background: 'var(--purple-bg)',
+                    color: 'var(--purple-text)',
+                  }}
+                >
+                  {tag}
+                </span>
+              ))}
+            </>
+          )}
+        </div>
+
+        {/* Milkdown editor — borderless */}
+        <MilkdownEditor
+          key={`${pageId}:${restoreNonce}`}
+          content={initialContent}
+          editable={canEdit}
+          onChange={canEdit ? handleEditorChange : undefined}
+          className="borderless"
+          onEditorReady={handleEditorReady}
+          onCollabStatusChange={setCollabStatus}
+          onCollabPeersChange={setCollabPeers}
+          onDocReset={onDocReset}
+          pageContext={editorPageContext}
+        />
+      </div>
+
+      {/* Status bar */}
+      <div style={statusBarStyle} aria-live="polite">
+        <div className="flex flex-wrap items-center gap-3">
+          <span>{words} words</span>
+          <span style={{ opacity: 0.4 }}>&middot;</span>
+          <span>{chars} chars</span>
+          {canEdit && (
+            <SaveStatusIndicator
+              isOnline={isOnline}
+              isSaving={isSaving}
+              saveError={saveError}
+              hasPendingSave={hasPendingSave}
+              savedAt={savedAt}
+              retryCount={retryCount}
+              onRetry={handleManualRetry}
+            />
+          )}
+        </div>
+
+        {collabEnabled && (
+          <div className="flex items-center gap-2.5">
+            <span
+              className="inline-flex items-center gap-1.5"
+              title={`Realtime sync: ${collabStatus}`}
+            >
+              <span
+                className="h-2 w-2 rounded-full"
+                style={{
+                  backgroundColor:
+                    collabStatus === 'live'
+                      ? '#10b981'
+                      : collabStatus === 'connecting'
+                        ? '#f59e0b'
+                        : '#9ca3af',
+                }}
+              />
+              <span>
+                {collabStatus === 'live'
+                  ? 'Live'
+                  : collabStatus === 'connecting'
+                    ? 'Connecting…'
+                    : 'Offline'}
+              </span>
+            </span>
+
+            {remotePeers.length > 0 && (
+              <span
+                className="inline-flex items-center gap-1"
+                title={remotePeers.map((p) => p.name).join(', ')}
+              >
+                <span className="inline-flex -space-x-1">
+                  {remotePeers.slice(0, 3).map((peer) => (
+                    <span
+                      key={peer.clientId}
+                      className="inline-flex h-4 w-4 items-center justify-center rounded-full text-[9px] font-semibold text-white ring-1 ring-[var(--bg-primary)]"
+                      style={{ backgroundColor: peer.color }}
+                    >
+                      {getInitials(peer.name)}
+                    </span>
+                  ))}
+                </span>
+                <span>
+                  {remotePeers.length}{' '}
+                  {remotePeers.length === 1 ? 'collaborator' : 'collaborators'}
+                </span>
+              </span>
+            )}
+          </div>
+        )}
+      </div>
+    </>
+  );
+}
+
+/* ─── History ──────────────────────────────────────────────────────────── */
+
+type DiffRow = {
+  type: 'added' | 'removed' | 'unchanged';
+  oldLine: number | null;
+  newLine: number | null;
+  text: string;
+};
+
+function RevisionDiff({
+  oldContent,
+  newContent,
+}: {
+  oldContent: string;
+  newContent: string;
+}) {
+  const rows = useMemo<DiffRow[]>(() => {
+    const parts = diffLines(oldContent, newContent);
+    const out: DiffRow[] = [];
+    let oldLineNum = 1;
+    let newLineNum = 1;
+
+    for (const part of parts) {
+      const lines = part.value.split('\n');
+      if (lines.length > 0 && lines[lines.length - 1] === '') lines.pop();
+
+      for (const line of lines) {
+        if (part.added) {
+          out.push({
+            type: 'added',
+            oldLine: null,
+            newLine: newLineNum++,
+            text: line,
+          });
+        } else if (part.removed) {
+          out.push({
+            type: 'removed',
+            oldLine: oldLineNum++,
+            newLine: null,
+            text: line,
+          });
+        } else {
+          out.push({
+            type: 'unchanged',
+            oldLine: oldLineNum++,
+            newLine: newLineNum++,
+            text: line,
+          });
+        }
+      }
+    }
+    return out;
+  }, [oldContent, newContent]);
+
+  const hasChanges = rows.some((r) => r.type !== 'unchanged');
+  if (!hasChanges) {
+    return (
+      <div
+        style={{
+          padding: '32px 24px',
+          fontSize: 13,
+          color: 'var(--text-tertiary)',
+          textAlign: 'center',
+          borderRadius: 'var(--radius-lg)',
+          border: '1px solid var(--editor-border)',
+          background: 'var(--editor-muted)',
+        }}
+      >
+        No content changes between these versions.
+      </div>
+    );
+  }
+
+  return (
+    <div
+      style={{
+        borderRadius: 'var(--radius-lg)',
+        border: '1px solid var(--editor-border)',
+        background: 'var(--editor-muted)',
+        overflow: 'hidden',
+        fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+        fontSize: 12,
+        lineHeight: 1.5,
+      }}
+    >
+      {rows.map((row, i) => {
+        const bg =
+          row.type === 'added'
+            ? 'rgba(34,197,94,0.12)'
+            : row.type === 'removed'
+              ? 'rgba(239,68,68,0.12)'
+              : 'transparent';
+        const marker =
+          row.type === 'added' ? '+' : row.type === 'removed' ? '-' : ' ';
+        const markerColor =
+          row.type === 'added'
+            ? 'rgb(22,163,74)'
+            : row.type === 'removed'
+              ? 'rgb(220,38,38)'
+              : 'var(--text-tertiary)';
+        return (
+          <div
+            key={i}
+            style={{
+              display: 'grid',
+              gridTemplateColumns: '44px 44px 18px 1fr',
+              background: bg,
+              padding: '1px 8px 1px 0',
+              alignItems: 'baseline',
+            }}
+          >
+            <span
+              style={{
+                color: 'var(--text-tertiary)',
+                textAlign: 'right',
+                paddingRight: 8,
+                userSelect: 'none',
+                opacity: 0.6,
+              }}
+            >
+              {row.oldLine ?? ''}
+            </span>
+            <span
+              style={{
+                color: 'var(--text-tertiary)',
+                textAlign: 'right',
+                paddingRight: 8,
+                userSelect: 'none',
+                opacity: 0.6,
+              }}
+            >
+              {row.newLine ?? ''}
+            </span>
+            <span
+              style={{
+                color: markerColor,
+                fontWeight: 600,
+                userSelect: 'none',
+                textAlign: 'center',
+              }}
+            >
+              {marker}
+            </span>
+            <span
+              style={{
+                color: 'var(--text-primary)',
+                whiteSpace: 'pre-wrap',
+                wordBreak: 'break-word',
+                paddingRight: 12,
+              }}
+            >
+              {row.text || '\u00a0'}
+            </span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function PageHistory({
+  workspaceId,
+  pageId,
+  pageFilePath,
+  requestedFilePath,
+  basePath,
+  canEdit,
+  onRestored,
+}: {
+  workspaceId: string;
+  pageId: string;
+  pageFilePath: string;
+  requestedFilePath: string;
+  basePath: string;
+  canEdit: boolean;
+  onRestored: () => void;
+}) {
+  const [selectedRevision, setSelectedRevision] = useState<string | null>(null);
+  const [viewMode, setViewMode] = useState<'diff' | 'preview'>('diff');
+  const [confirmingRestore, setConfirmingRestore] = useState(false);
+  const router = useRouter();
+  const utils = trpc.useUtils();
+
+  const { data: revisions, isLoading } = trpc.page.history.useQuery({
+    workspaceId,
+    pageId,
+  });
+
+  const { data: revisionContent } = trpc.page.historyContent.useQuery(
+    { workspaceId, pageId, revisionId: selectedRevision! },
+    { enabled: !!selectedRevision }
+  );
+
+  const parentRevisionId = useMemo(() => {
+    if (!selectedRevision || !revisions) return null;
+    const idx = revisions.findIndex((r) => r.id === selectedRevision);
+    if (idx < 0) return null;
+    return revisions[idx + 1]?.id ?? null;
+  }, [selectedRevision, revisions]);
+
+  const { data: parentContent } = trpc.page.historyContent.useQuery(
+    { workspaceId, pageId, revisionId: parentRevisionId! },
+    { enabled: !!parentRevisionId }
+  );
+
+  const restoreMutation = trpc.page.restore.useMutation({
+    onSuccess: async (restored) => {
+      setConfirmingRestore(false);
+      const patchCache = (targetFilePath: string) => {
+        utils.page.getByPath.setData(
+          { workspaceId, filePath: targetFilePath },
+          (prev) =>
+            prev
+              ? {
+                  ...prev,
+                  title: restored.title ?? prev.title,
+                  lastRevisionId:
+                    restored.lastRevisionId ?? prev.lastRevisionId,
+                  lastModifiedAt:
+                    restored.lastModifiedAt ?? prev.lastModifiedAt,
+                  content: restored.content ?? prev.content,
+                  frontmatter: restored.frontmatter ?? prev.frontmatter,
+                }
+              : prev
+        );
+      };
+
+      patchCache(pageFilePath);
+      if (requestedFilePath !== pageFilePath) {
+        patchCache(requestedFilePath);
+      }
+
+      await Promise.all([
+        utils.page.getByPath.invalidate({
+          workspaceId,
+          filePath: pageFilePath,
+        }),
+        utils.page.list.invalidate(),
+        utils.page.history.invalidate({ workspaceId, pageId }),
+      ]);
+
+      onRestored();
+      router.push(`${basePath}?restored=1`);
+    },
+  });
+
+  if (isLoading) {
+    return (
+      <div className="mt-8 flex justify-center">
+        <Loader2
+          className="h-5 w-5 animate-spin"
+          style={{ color: 'var(--text-tertiary)' }}
+        />
+      </div>
+    );
+  }
+
+  const effectiveViewMode: 'diff' | 'preview' = parentRevisionId
+    ? viewMode
+    : 'preview';
+
+  return (
+    <div className="flex flex-col gap-6 px-4 py-6 md:flex-row md:px-8">
+      {/* Revision list */}
+      <div className="w-full shrink-0 md:w-[280px]">
+        <h3
+          style={{
+            fontSize: 13,
+            fontWeight: 500,
+            color: 'var(--text-secondary)',
+            marginBottom: 12,
+          }}
+        >
+          Versions
+        </h3>
+        {revisions?.length === 0 && (
+          <p style={{ fontSize: 13, color: 'var(--text-tertiary)' }}>
+            No history yet
+          </p>
+        )}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+          {revisions?.map((rev) => (
+            <button
+              key={rev.id}
+              type="button"
+              onClick={() => {
+                setSelectedRevision(rev.id);
+                setConfirmingRestore(false);
+              }}
+              style={{
+                width: '100%',
+                textAlign: 'left',
+                padding: '8px 12px',
+                fontSize: 13,
+                borderRadius: 'var(--radius-sm)',
+                border: 'none',
+                cursor: 'pointer',
+                background:
+                  selectedRevision === rev.id
+                    ? 'var(--accent-light)'
+                    : 'transparent',
+                color:
+                  selectedRevision === rev.id
+                    ? 'var(--accent)'
+                    : 'var(--text-secondary)',
+              }}
+              className={
+                selectedRevision !== rev.id
+                  ? 'hover:bg-[var(--bg-secondary)]'
+                  : ''
+              }
+            >
+              <div style={{ fontWeight: 500 }}>
+                {new Date(rev.timestamp).toLocaleDateString(undefined, {
+                  month: 'short',
+                  day: 'numeric',
+                  hour: '2-digit',
+                  minute: '2-digit',
+                })}
+              </div>
+              <div
+                style={{
+                  marginTop: 2,
+                  fontSize: 11,
+                  color: 'var(--text-tertiary)',
+                }}
+              >
+                {rev.authorName}
+                {rev.message && ` \u2014 ${rev.message}`}
+              </div>
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Revision content */}
+      <div style={{ flex: 1, minWidth: 0 }}>
+        {selectedRevision && revisionContent ? (
+          <div>
+            <div
+              style={{
+                marginBottom: 16,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 12,
+                flexWrap: 'wrap',
+              }}
+            >
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 12,
+                  minWidth: 0,
+                  flex: 1,
+                }}
+              >
+                <span
+                  style={{
+                    fontSize: 13,
+                    color: 'var(--text-tertiary)',
+                    whiteSpace: 'nowrap',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                  }}
+                >
+                  {effectiveViewMode === 'diff'
+                    ? 'Changes from previous version'
+                    : 'Viewing version from'}{' '}
+                  {effectiveViewMode === 'preview' &&
+                    new Date(
+                      revisions?.find((r) => r.id === selectedRevision)
+                        ?.timestamp ?? ''
+                    ).toLocaleString()}
+                </span>
+                <div
+                  style={{
+                    display: 'inline-flex',
+                    background: 'var(--bg-secondary)',
+                    borderRadius: 'var(--radius-md)',
+                    padding: 2,
+                    gap: 2,
+                  }}
+                >
+                  <button
+                    type="button"
+                    onClick={() => setViewMode('diff')}
+                    disabled={!parentRevisionId}
+                    title={
+                      parentRevisionId
+                        ? 'Show diff against previous version'
+                        : 'No previous version to diff against'
+                    }
+                    style={{
+                      padding: '3px 10px',
+                      fontSize: 12,
+                      fontWeight: effectiveViewMode === 'diff' ? 500 : 400,
+                      color:
+                        effectiveViewMode === 'diff'
+                          ? 'var(--text-primary)'
+                          : 'var(--text-secondary)',
+                      background:
+                        effectiveViewMode === 'diff'
+                          ? 'var(--bg-primary)'
+                          : 'transparent',
+                      border: 'none',
+                      borderRadius: 'var(--radius-sm)',
+                      cursor: parentRevisionId ? 'pointer' : 'not-allowed',
+                      opacity: parentRevisionId ? 1 : 0.5,
+                    }}
+                  >
+                    Diff
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setViewMode('preview')}
+                    style={{
+                      padding: '3px 10px',
+                      fontSize: 12,
+                      fontWeight: effectiveViewMode === 'preview' ? 500 : 400,
+                      color:
+                        effectiveViewMode === 'preview'
+                          ? 'var(--text-primary)'
+                          : 'var(--text-secondary)',
+                      background:
+                        effectiveViewMode === 'preview'
+                          ? 'var(--bg-primary)'
+                          : 'transparent',
+                      border: 'none',
+                      borderRadius: 'var(--radius-sm)',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    Preview
+                  </button>
+                </div>
+              </div>
+              {canEdit && (
+                <div className="flex shrink-0 items-center gap-2">
+                  {confirmingRestore ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          restoreMutation.mutate({
+                            workspaceId,
+                            pageId,
+                            revisionId: selectedRevision,
+                          })
+                        }
+                        disabled={restoreMutation.isPending}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 6,
+                          padding: '6px 14px',
+                          fontSize: 13,
+                          fontWeight: 500,
+                          color: '#eeedfe',
+                          background: 'var(--accent)',
+                          border: 'none',
+                          borderRadius: 'var(--radius-md)',
+                          cursor: 'pointer',
+                          opacity: restoreMutation.isPending ? 0.5 : 1,
+                        }}
+                        className="hover:!bg-[var(--accent-hover)]"
+                      >
+                        <RotateCcw style={{ width: 14, height: 14 }} />
+                        {restoreMutation.isPending
+                          ? 'Restoring…'
+                          : 'Confirm restore'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmingRestore(false)}
+                        disabled={restoreMutation.isPending}
+                        className="rounded-md border px-3 py-1.5 text-xs font-medium hover:bg-[var(--bg-secondary)]"
+                        style={{
+                          borderColor: 'var(--border-mid)',
+                          color: 'var(--text-secondary)',
+                        }}
+                      >
+                        Cancel
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmingRestore(true)}
+                      disabled={restoreMutation.isPending}
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 6,
+                        padding: '6px 14px',
+                        fontSize: 13,
+                        fontWeight: 500,
+                        color: '#eeedfe',
+                        background: 'var(--accent)',
+                        border: 'none',
+                        borderRadius: 'var(--radius-md)',
+                        cursor: 'pointer',
+                        opacity: restoreMutation.isPending ? 0.5 : 1,
+                      }}
+                      className="hover:!bg-[var(--accent-hover)]"
+                    >
+                      <RotateCcw style={{ width: 14, height: 14 }} />
+                      Restore this version
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+            {restoreMutation.error && (
+              <p className="mb-3 text-xs text-red-600">
+                {restoreMutation.error.message}
+              </p>
+            )}
+            {effectiveViewMode === 'diff' ? (
+              parentContent ? (
+                <RevisionDiff
+                  oldContent={parentContent.content}
+                  newContent={revisionContent.content}
+                />
+              ) : (
+                <div
+                  style={{
+                    display: 'flex',
+                    height: 120,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    fontSize: 13,
+                    color: 'var(--text-tertiary)',
+                  }}
+                >
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                </div>
+              )
+            ) : (
+              <div
+                style={{
+                  borderRadius: 'var(--radius-lg)',
+                  border: '1px solid var(--editor-border)',
+                  background: 'var(--editor-muted)',
+                  padding: 24,
+                }}
+              >
+                <MilkdownEditor
+                  content={revisionContent.content}
+                  editable={false}
+                  pageContext={{
+                    workspaceId,
+                    pageId,
+                    filePath: pageFilePath,
+                  }}
+                />
+              </div>
+            )}
+            {!parentRevisionId && (
+              <p
+                style={{
+                  marginTop: 12,
+                  fontSize: 12,
+                  color: 'var(--text-tertiary)',
+                  textAlign: 'center',
+                }}
+              >
+                This is the first version — nothing to diff against.
+              </p>
+            )}
+          </div>
+        ) : (
+          <div
+            style={{
+              display: 'flex',
+              height: 192,
+              alignItems: 'center',
+              justifyContent: 'center',
+              fontSize: 13,
+              color: 'var(--text-tertiary)',
+            }}
+          >
+            Select a version to view changes
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

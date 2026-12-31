@@ -1,0 +1,734 @@
+import { TRPCError } from '@trpc/server';
+import { and, eq, inArray, isNull, or, sql, type SQL } from 'drizzle-orm';
+
+import {
+  withWorkspace,
+  pages,
+  spaces,
+  spaceMembers,
+  type Database,
+} from '@nogaps/db';
+import {
+  hasMinRole,
+  resolveEffectiveLevel,
+  canPerformAction,
+} from '@nogaps/permissions';
+import type {
+  WorkspaceRole,
+  SpaceRole,
+  SpaceVisibility,
+  PermissionLevel,
+  EffectiveLevel,
+} from '@nogaps/shared';
+
+type PageAction =
+  | 'view_page'
+  | 'comment'
+  | 'edit_page'
+  | 'delete_page'
+  | 'manage_sharing';
+
+export interface AuthorizedSpace {
+  space: typeof spaces.$inferSelect;
+  effectiveLevel: EffectiveLevel;
+}
+
+export interface AuthorizedPage {
+  page: typeof pages.$inferSelect;
+  space: typeof spaces.$inferSelect;
+  effectiveLevel: EffectiveLevel;
+}
+
+export interface UserAccessScope {
+  unrestricted: boolean;
+  fullSpaceIds: Set<string>;
+  pageOnlySpaceIds: Set<string>;
+  accessibleSpaceIds: Set<string>;
+  grantedPageIds: Set<string>;
+  grantedPageIdsBySpace: Map<string, string[]>;
+}
+
+interface SpaceAccessInput {
+  workspaceId: string;
+  userId: string;
+  userRole: WorkspaceRole;
+  spaceId: string;
+  action: PageAction;
+}
+
+interface PageAccessByIdInput {
+  workspaceId: string;
+  userId: string;
+  userRole: WorkspaceRole;
+  pageId: string;
+  action: PageAction;
+}
+
+interface PageAccessByPathInput {
+  workspaceId: string;
+  userId: string;
+  userRole: WorkspaceRole;
+  filePath: string;
+  action: PageAction;
+}
+
+function notFound(message: string): never {
+  throw new TRPCError({ code: 'NOT_FOUND', message });
+}
+
+function forbidden(message: string): never {
+  throw new TRPCError({ code: 'FORBIDDEN', message });
+}
+
+function asVisibility(value: string | null | undefined): SpaceVisibility {
+  return value === 'private' ? 'private' : 'open';
+}
+
+// ─── Permission Resolution Helpers ─────────────────────────────────────────
+
+async function getSpaceRole(
+  db: Database,
+  workspaceId: string,
+  spaceId: string,
+  userId: string
+): Promise<SpaceRole | null> {
+  const [row] = await db
+    .select({ role: spaceMembers.role })
+    .from(spaceMembers)
+    .where(
+      and(
+        eq(spaceMembers.workspaceId, workspaceId),
+        eq(spaceMembers.spaceId, spaceId),
+        eq(spaceMembers.userId, userId)
+      )
+    );
+  return (row?.role as SpaceRole) ?? null;
+}
+
+async function getPageAncestorPermission(
+  db: Database,
+  workspaceId: string,
+  pageId: string,
+  userId: string
+): Promise<PermissionLevel | null> {
+  const result = await db.execute(sql`
+    WITH RECURSIVE ancestors AS (
+      SELECT id, parent_page_id, ARRAY[id] AS path, 0 AS depth
+      FROM pages
+      WHERE id = ${pageId}
+        AND workspace_id = ${workspaceId}
+        AND deleted_at IS NULL
+      UNION ALL
+      SELECT p.id, p.parent_page_id, a.path || p.id, a.depth + 1
+      FROM pages p
+      JOIN ancestors a ON a.parent_page_id = p.id
+      WHERE p.workspace_id = ${workspaceId}
+        AND p.deleted_at IS NULL
+        AND NOT (p.id = ANY(a.path))
+        AND a.depth < 50
+    )
+    SELECT pp.level
+    FROM page_permissions pp
+    JOIN ancestors a ON pp.page_id = a.id
+    WHERE pp.principal_id = ${userId}
+      AND pp.principal_type = 'user'
+      AND pp.workspace_id = ${workspaceId}
+    ORDER BY CASE pp.level WHEN 'editor' THEN 2 WHEN 'viewer' THEN 1 END DESC
+    LIMIT 1
+  `);
+  const rows = result.rows as Array<{ level: string }>;
+  return (rows[0]?.level as PermissionLevel) ?? null;
+}
+
+async function getPageAncestorPermissionsBatch(
+  db: Database,
+  workspaceId: string,
+  pageIds: string[],
+  userId: string
+): Promise<Map<string, PermissionLevel>> {
+  const permissionsByPageId = new Map<string, PermissionLevel>();
+  if (pageIds.length === 0) {
+    return permissionsByPageId;
+  }
+
+  const pageIdList = sql.join(
+    pageIds.map((id) => sql`${id}`),
+    sql`, `
+  );
+
+  const result = await db.execute(sql`
+    WITH RECURSIVE ancestors AS (
+      SELECT id AS target_page_id, id, parent_page_id, ARRAY[id] AS path, 0 AS depth
+      FROM pages
+      WHERE id IN (${pageIdList})
+        AND workspace_id = ${workspaceId}
+        AND deleted_at IS NULL
+      UNION ALL
+      SELECT a.target_page_id, p.id, p.parent_page_id, a.path || p.id, a.depth + 1
+      FROM pages p
+      JOIN ancestors a ON a.parent_page_id = p.id
+      WHERE p.workspace_id = ${workspaceId}
+        AND p.deleted_at IS NULL
+        AND NOT (p.id = ANY(a.path))
+        AND a.depth < 50
+    )
+    SELECT DISTINCT ON (a.target_page_id) a.target_page_id, pp.level
+    FROM page_permissions pp
+    JOIN ancestors a ON pp.page_id = a.id
+    WHERE pp.principal_id = ${userId}
+      AND pp.principal_type = 'user'
+      AND pp.workspace_id = ${workspaceId}
+    ORDER BY a.target_page_id, CASE pp.level WHEN 'editor' THEN 2 WHEN 'viewer' THEN 1 END DESC
+  `);
+
+  const rows = result.rows as Array<{ target_page_id: string; level: string }>;
+  for (const row of rows) {
+    if (row.level === 'editor' || row.level === 'viewer') {
+      permissionsByPageId.set(row.target_page_id, row.level);
+    }
+  }
+  return permissionsByPageId;
+}
+
+async function getGrantedPagesAndDescendants(
+  db: Database,
+  workspaceId: string,
+  userId: string
+): Promise<Array<{ id: string; spaceId: string }>> {
+  const result = await db.execute(sql`
+    WITH RECURSIVE granted AS (
+      SELECT p.id, p.space_id, ARRAY[p.id] AS path, 0 AS depth
+      FROM page_permissions pp
+      JOIN pages p ON p.id = pp.page_id
+      WHERE pp.workspace_id = ${workspaceId}
+        AND pp.principal_id = ${userId}
+        AND pp.principal_type = 'user'
+        AND p.workspace_id = ${workspaceId}
+        AND p.deleted_at IS NULL
+      UNION ALL
+      SELECT child.id, child.space_id, g.path || child.id, g.depth + 1
+      FROM pages child
+      JOIN granted g ON child.parent_page_id = g.id
+      WHERE child.workspace_id = ${workspaceId}
+        AND child.deleted_at IS NULL
+        AND NOT (child.id = ANY(g.path))
+        AND g.depth < 50
+    )
+    SELECT DISTINCT id, space_id
+    FROM granted
+  `);
+  const rows = result.rows as Array<{ id: string; space_id: string }>;
+  return rows.map((row) => ({ id: row.id, spaceId: row.space_id }));
+}
+
+// ─── Authorization ─────────────────────────────────────────────────────────
+
+function authorize(
+  effectiveLevel: EffectiveLevel | null,
+  action: PageAction,
+  resourceLabel: 'Space' | 'Page',
+  userRole?: WorkspaceRole
+): asserts effectiveLevel is EffectiveLevel {
+  // Return NOT_FOUND when the user has zero access to avoid leaking the
+  // existence of private spaces or restricted pages.
+  if (!effectiveLevel) {
+    notFound(`${resourceLabel} not found`);
+  }
+
+  if (userRole === 'guest' && action === 'manage_sharing') {
+    forbidden('Guests cannot manage sharing');
+  }
+
+  if (!canPerformAction(effectiveLevel, action)) {
+    const messages: Record<PageAction, string> = {
+      manage_sharing: 'Insufficient permissions to manage sharing',
+      comment: 'Insufficient permissions to comment',
+      view_page: 'Insufficient permissions to view pages',
+      delete_page: 'Insufficient permissions to delete pages',
+      edit_page: 'Insufficient permissions to edit pages',
+    };
+    forbidden(messages[action]);
+  }
+}
+
+// ─── Scope / Listing Helpers ───────────────────────────────────────────────
+
+export async function getUserAccessScope(
+  db: Database,
+  input: {
+    workspaceId: string;
+    userId: string;
+    userRole: WorkspaceRole;
+  }
+): Promise<UserAccessScope> {
+  if (hasMinRole(input.userRole, 'admin')) {
+    return {
+      unrestricted: true,
+      fullSpaceIds: new Set(),
+      pageOnlySpaceIds: new Set(),
+      accessibleSpaceIds: new Set(),
+      grantedPageIds: new Set(),
+      grantedPageIdsBySpace: new Map(),
+    };
+  }
+
+  const [memberSpaceRows, openSpaceRows, grantedPages] = await Promise.all([
+    db
+      .select({ spaceId: spaceMembers.spaceId })
+      .from(spaceMembers)
+      .where(
+        and(
+          eq(spaceMembers.workspaceId, input.workspaceId),
+          eq(spaceMembers.userId, input.userId)
+        )
+      ),
+    input.userRole === 'member'
+      ? db
+          .select({ id: spaces.id })
+          .from(spaces)
+          .where(
+            and(
+              eq(spaces.workspaceId, input.workspaceId),
+              eq(spaces.visibility, 'open')
+            )
+          )
+      : Promise.resolve([]),
+    getGrantedPagesAndDescendants(db, input.workspaceId, input.userId),
+  ]);
+
+  const fullSpaceIds = new Set<string>();
+  for (const row of openSpaceRows) {
+    fullSpaceIds.add(row.id);
+  }
+  for (const row of memberSpaceRows) {
+    fullSpaceIds.add(row.spaceId);
+  }
+
+  const grantedPageIds = new Set<string>();
+  const grantedPageIdsBySpace = new Map<string, string[]>();
+  const pageOnlySpaceIds = new Set<string>();
+
+  for (const row of grantedPages) {
+    grantedPageIds.add(row.id);
+    const list = grantedPageIdsBySpace.get(row.spaceId);
+    if (list) {
+      list.push(row.id);
+    } else {
+      grantedPageIdsBySpace.set(row.spaceId, [row.id]);
+    }
+    if (!fullSpaceIds.has(row.spaceId)) {
+      pageOnlySpaceIds.add(row.spaceId);
+    }
+  }
+
+  const accessibleSpaceIds = new Set<string>([
+    ...fullSpaceIds,
+    ...pageOnlySpaceIds,
+  ]);
+
+  return {
+    unrestricted: false,
+    fullSpaceIds,
+    pageOnlySpaceIds,
+    accessibleSpaceIds,
+    grantedPageIds,
+    grantedPageIdsBySpace,
+  };
+}
+
+export async function listAccessibleSpaces(
+  db: Database,
+  input: {
+    workspaceId: string;
+    userId: string;
+    userRole: WorkspaceRole;
+  }
+): Promise<Array<typeof spaces.$inferSelect>> {
+  const scope = await getUserAccessScope(db, input);
+
+  if (scope.unrestricted) {
+    return db
+      .select()
+      .from(spaces)
+      .where(eq(spaces.workspaceId, input.workspaceId))
+      .orderBy(spaces.sortOrder);
+  }
+
+  if (scope.accessibleSpaceIds.size === 0) {
+    return [];
+  }
+
+  return db
+    .select()
+    .from(spaces)
+    .where(
+      and(
+        eq(spaces.workspaceId, input.workspaceId),
+        inArray(spaces.id, [...scope.accessibleSpaceIds])
+      )
+    )
+    .orderBy(spaces.sortOrder);
+}
+
+/**
+ * Builds a Drizzle SQL predicate that restricts `pages` queries to rows the
+ * user is allowed to view (respecting private spaces and restricted guests).
+ */
+export async function buildAccessiblePagesFilter(
+  db: Database,
+  input: {
+    workspaceId: string;
+    userId: string;
+    userRole: WorkspaceRole;
+    spaceId?: string;
+  }
+): Promise<{ allowed: false } | { allowed: true; condition: SQL | null }> {
+  const scope = await getUserAccessScope(db, input);
+
+  if (input.spaceId) {
+    if (scope.unrestricted || scope.fullSpaceIds.has(input.spaceId)) {
+      return { allowed: true, condition: eq(pages.spaceId, input.spaceId) };
+    }
+    const pageIds = scope.grantedPageIdsBySpace.get(input.spaceId);
+    if (pageIds && pageIds.length > 0) {
+      return {
+        allowed: true,
+        condition: and(
+          eq(pages.spaceId, input.spaceId),
+          inArray(pages.id, pageIds)
+        )!,
+      };
+    }
+    return { allowed: false };
+  }
+
+  if (scope.unrestricted) {
+    return { allowed: true, condition: null };
+  }
+
+  const parts: SQL[] = [];
+  if (scope.fullSpaceIds.size > 0) {
+    parts.push(inArray(pages.spaceId, [...scope.fullSpaceIds]));
+  }
+  if (scope.grantedPageIds.size > 0) {
+    parts.push(inArray(pages.id, [...scope.grantedPageIds]));
+  }
+
+  if (parts.length === 0) {
+    return { allowed: false };
+  }
+  if (parts.length === 1) {
+    return { allowed: true, condition: parts[0] };
+  }
+  return { allowed: true, condition: or(parts[0], parts[1])! };
+}
+
+/**
+ * Allows navigating to a space if the user has space-level view access OR
+ * at least one explicitly shared page inside that space.
+ */
+export async function requireSpaceNavigationAccess(input: {
+  workspaceId: string;
+  userId: string;
+  userRole: WorkspaceRole;
+  spaceId: string;
+}): Promise<{
+  space: typeof spaces.$inferSelect;
+  hasFullSpaceAccess: boolean;
+  grantedPageIds: string[];
+}> {
+  return withWorkspace(input.workspaceId, async (db) => {
+    const [space] = await db
+      .select()
+      .from(spaces)
+      .where(
+        and(
+          eq(spaces.id, input.spaceId),
+          eq(spaces.workspaceId, input.workspaceId)
+        )
+      );
+
+    if (!space) {
+      notFound('Space not found');
+    }
+
+    if (hasMinRole(input.userRole, 'admin')) {
+      return { space, hasFullSpaceAccess: true, grantedPageIds: [] };
+    }
+
+    const spaceRole = await getSpaceRole(
+      db,
+      input.workspaceId,
+      space.id,
+      input.userId
+    );
+    const spaceLevel = resolveEffectiveLevel({
+      workspaceRole: input.userRole,
+      spaceVisibility: asVisibility(space.visibility),
+      spaceRole,
+    });
+
+    if (canPerformAction(spaceLevel, 'view_page')) {
+      return { space, hasFullSpaceAccess: true, grantedPageIds: [] };
+    }
+
+    const grantedPages = await getGrantedPagesAndDescendants(
+      db,
+      input.workspaceId,
+      input.userId
+    );
+    const grantedPageIds = grantedPages
+      .filter((row) => row.spaceId === space.id)
+      .map((row) => row.id);
+
+    if (grantedPageIds.length === 0) {
+      notFound('Space not found');
+    }
+
+    return { space, hasFullSpaceAccess: false, grantedPageIds };
+  });
+}
+
+// ─── Public Action Authorization API ───────────────────────────────────────
+
+export async function requireSpaceAccess(
+  input: SpaceAccessInput
+): Promise<AuthorizedSpace> {
+  return withWorkspace(input.workspaceId, async (db) => {
+    const [space] = await db
+      .select()
+      .from(spaces)
+      .where(
+        and(
+          eq(spaces.id, input.spaceId),
+          eq(spaces.workspaceId, input.workspaceId)
+        )
+      );
+
+    if (!space) {
+      notFound('Space not found');
+    }
+
+    // Admin shortcut — skip space membership lookup
+    if (hasMinRole(input.userRole, 'admin')) {
+      authorize('admin', input.action, 'Space', input.userRole);
+      return { space, effectiveLevel: 'admin' };
+    }
+
+    const spaceRole = await getSpaceRole(
+      db,
+      input.workspaceId,
+      input.spaceId,
+      input.userId
+    );
+
+    const effectiveLevel = resolveEffectiveLevel({
+      workspaceRole: input.userRole,
+      spaceVisibility: asVisibility(space.visibility),
+      spaceRole,
+    });
+
+    authorize(effectiveLevel, input.action, 'Space', input.userRole);
+    return { space, effectiveLevel };
+  });
+}
+
+export async function requirePageAccessById(
+  input: PageAccessByIdInput
+): Promise<AuthorizedPage> {
+  return withWorkspace(input.workspaceId, async (db) => {
+    const [row] = await db
+      .select({ page: pages, space: spaces })
+      .from(pages)
+      .innerJoin(
+        spaces,
+        and(
+          eq(pages.spaceId, spaces.id),
+          eq(spaces.workspaceId, input.workspaceId)
+        )
+      )
+      .where(
+        and(
+          eq(pages.id, input.pageId),
+          eq(pages.workspaceId, input.workspaceId),
+          isNull(pages.deletedAt)
+        )
+      );
+
+    if (!row) {
+      notFound('Page not found');
+    }
+
+    // Admin shortcut
+    if (hasMinRole(input.userRole, 'admin')) {
+      authorize('admin', input.action, 'Page', input.userRole);
+      return { ...row, effectiveLevel: 'admin' };
+    }
+
+    const [spaceRole, pageRole] = await Promise.all([
+      getSpaceRole(db, input.workspaceId, row.space.id, input.userId),
+      getPageAncestorPermission(
+        db,
+        input.workspaceId,
+        input.pageId,
+        input.userId
+      ),
+    ]);
+
+    const effectiveLevel = resolveEffectiveLevel({
+      workspaceRole: input.userRole,
+      spaceVisibility: asVisibility(row.space.visibility),
+      spaceRole,
+      pageRole,
+    });
+
+    authorize(effectiveLevel, input.action, 'Page', input.userRole);
+    return { ...row, effectiveLevel };
+  });
+}
+
+export async function requirePageAccessByPath(
+  input: PageAccessByPathInput
+): Promise<AuthorizedPage> {
+  return withWorkspace(input.workspaceId, async (db) => {
+    const [row] = await db
+      .select({ page: pages, space: spaces })
+      .from(pages)
+      .innerJoin(
+        spaces,
+        and(
+          eq(pages.spaceId, spaces.id),
+          eq(spaces.workspaceId, input.workspaceId)
+        )
+      )
+      .where(
+        and(
+          eq(pages.filePath, input.filePath),
+          eq(pages.workspaceId, input.workspaceId),
+          isNull(pages.deletedAt)
+        )
+      );
+
+    if (!row) {
+      notFound('Page not found');
+    }
+
+    // Admin shortcut
+    if (hasMinRole(input.userRole, 'admin')) {
+      authorize('admin', input.action, 'Page', input.userRole);
+      return { ...row, effectiveLevel: 'admin' };
+    }
+
+    const [spaceRole, pageRole] = await Promise.all([
+      getSpaceRole(db, input.workspaceId, row.space.id, input.userId),
+      getPageAncestorPermission(
+        db,
+        input.workspaceId,
+        row.page.id,
+        input.userId
+      ),
+    ]);
+
+    const effectiveLevel = resolveEffectiveLevel({
+      workspaceRole: input.userRole,
+      spaceVisibility: asVisibility(row.space.visibility),
+      spaceRole,
+      pageRole,
+    });
+
+    authorize(effectiveLevel, input.action, 'Page', input.userRole);
+    return { ...row, effectiveLevel };
+  });
+}
+
+export async function requirePageAccessByIds(input: {
+  workspaceId: string;
+  userId: string;
+  userRole: WorkspaceRole;
+  pageIds: string[];
+  action: PageAction;
+}): Promise<AuthorizedPage[]> {
+  const uniquePageIds = [...new Set(input.pageIds)];
+  if (uniquePageIds.length === 0) {
+    return [];
+  }
+
+  return withWorkspace(input.workspaceId, async (db) => {
+    const rows = await db
+      .select({ page: pages, space: spaces })
+      .from(pages)
+      .innerJoin(
+        spaces,
+        and(
+          eq(pages.spaceId, spaces.id),
+          eq(spaces.workspaceId, input.workspaceId)
+        )
+      )
+      .where(
+        and(
+          inArray(pages.id, uniquePageIds),
+          eq(pages.workspaceId, input.workspaceId),
+          isNull(pages.deletedAt)
+        )
+      );
+
+    const rowsById = new Map(rows.map((row) => [row.page.id, row]));
+    for (const pageId of uniquePageIds) {
+      if (!rowsById.has(pageId)) {
+        notFound('Page not found');
+      }
+    }
+
+    // Admin shortcut
+    if (hasMinRole(input.userRole, 'admin')) {
+      authorize('admin', input.action, 'Page', input.userRole);
+      return uniquePageIds.map((pageId) => ({
+        ...rowsById.get(pageId)!,
+        effectiveLevel: 'admin' as EffectiveLevel,
+      }));
+    }
+
+    // Preload space roles and page ancestor permissions in single batched queries
+    const spaceIds = [...new Set(rows.map((r) => r.space.id))];
+    const [spaceMemberRows, pageRolesById] = await Promise.all([
+      db
+        .select({ spaceId: spaceMembers.spaceId, role: spaceMembers.role })
+        .from(spaceMembers)
+        .where(
+          and(
+            eq(spaceMembers.workspaceId, input.workspaceId),
+            eq(spaceMembers.userId, input.userId),
+            inArray(spaceMembers.spaceId, spaceIds)
+          )
+        ),
+      getPageAncestorPermissionsBatch(
+        db,
+        input.workspaceId,
+        uniquePageIds,
+        input.userId
+      ),
+    ]);
+    const spaceRolesById = new Map<string, SpaceRole>(
+      spaceMemberRows.map((r) => [r.spaceId, r.role as SpaceRole])
+    );
+
+    const results: AuthorizedPage[] = [];
+    for (const pageId of uniquePageIds) {
+      const row = rowsById.get(pageId)!;
+      const spaceRole = spaceRolesById.get(row.space.id) ?? null;
+      const pageRole = pageRolesById.get(pageId) ?? null;
+
+      const effectiveLevel = resolveEffectiveLevel({
+        workspaceRole: input.userRole,
+        spaceVisibility: asVisibility(row.space.visibility),
+        spaceRole,
+        pageRole,
+      });
+
+      authorize(effectiveLevel, input.action, 'Page', input.userRole);
+      results.push({ ...row, effectiveLevel });
+    }
+
+    return results;
+  });
+}

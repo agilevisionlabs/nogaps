@@ -1,0 +1,16 @@
+node_modules
+.git
+.next
+dist
+*.md
+.env*
+docker/data
+data/
+apps/web/data/
+*.log
+*.tsbuildinfo
+.turbo
+.claude
+.playwright-mcp
+playwright-report
+test-results

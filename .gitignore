@@ -1,0 +1,43 @@
+node_modules/
+.next/
+dist/
+.turbo/
+*.tsbuildinfo
+
+# env
+.env*
+!.env.example
+!.env.*.example
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Docker volumes
+docker/data/
+
+# Git repo storage (runtime data)
+data/repos/
+
+# Logs
+*.log
+
+# Runtime data
+apps/web/data/
+
+# Tool state
+.claude/
+.playwright-mcp/
+
+# Ad-hoc screenshots at repo root
+/*.png
+
+# Playwright
+/playwright-report/
+/test-results/

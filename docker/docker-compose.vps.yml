@@ -1,0 +1,221 @@
+# Production Docker Compose stack for running NoGaps on a single VPS
+# exposed privately inside your Tailscale tailnet via a Tailscale sidecar.
+#
+# Quick start:
+#   bash scripts/vps-setup.sh
+#   docker compose -f docker/docker-compose.vps.yml --env-file docker/.env.vps up -d
+#
+# Optional S3-compatible storage (RustFS) if you use S3-backed workspaces:
+#   docker compose -f docker/docker-compose.vps.yml --env-file docker/.env.vps --profile s3 up -d
+#
+# To build images directly on the VPS instead of pulling from GHCR:
+#   docker compose -f docker/docker-compose.vps.yml --env-file docker/.env.vps up -d --build
+
+services:
+  tailscale:
+    image: tailscale/tailscale:stable
+    hostname: ${TS_HOSTNAME:-nogaps}
+    environment:
+      TS_AUTHKEY: ${TS_AUTHKEY:?Set TS_AUTHKEY in docker/.env.vps}
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_USERSPACE: 'true'
+      TS_SERVE_CONFIG: /config/serve.json
+      TS_EXTRA_ARGS: ${TS_EXTRA_ARGS:-}
+    volumes:
+      - tailscale-state:/var/lib/tailscale
+      - ./tailscale-serve.json:/config/serve.json:ro
+    networks:
+      - nogaps
+    restart: unless-stopped
+
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-nogaps}
+      POSTGRES_USER: ${POSTGRES_ADMIN_USER:-nogaps_admin}
+      POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:?Set POSTGRES_ADMIN_PASSWORD in docker/.env.vps}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - nogaps
+    restart: unless-stopped
+
+  valkey:
+    image: valkey/valkey:8-alpine
+    command:
+      [
+        'valkey-server',
+        '--appendonly',
+        'yes',
+        '--requirepass',
+        '${REDIS_PASSWORD:?Set REDIS_PASSWORD in docker/.env.vps}',
+      ]
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in docker/.env.vps}
+    volumes:
+      - valkey-data:/data
+    healthcheck:
+      test:
+        [
+          'CMD-SHELL',
+          'REDISCLI_AUTH="$$REDIS_PASSWORD" valkey-cli ping | grep -q PONG',
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - nogaps
+    restart: unless-stopped
+
+  # Optional S3-compatible object storage (only needed for S3-backed workspaces;
+  # default workspaces use Git on the shared workspace-data volume).
+  rustfs:
+    image: rustfs/rustfs:1.0.7
+    profiles: ['s3']
+    security_opt:
+      - 'no-new-privileges:true'
+    environment:
+      RUSTFS_ADDRESS: 0.0.0.0:9000
+      RUSTFS_CONSOLE_ADDRESS: 0.0.0.0:9001
+      RUSTFS_CONSOLE_ENABLE: 'false'
+      RUSTFS_ACCESS_KEY: ${S3_ACCESS_KEY:-nogaps}
+      RUSTFS_SECRET_KEY: ${S3_SECRET_KEY:-}
+    volumes:
+      - rustfs-data:/data
+      - rustfs-logs:/app/logs
+    healthcheck:
+      test: ['CMD', 'curl', '-sf', 'http://127.0.0.1:9000/health']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - nogaps
+    restart: unless-stopped
+
+  # One-shot schema & RLS role initializer that runs before web/collab boot.
+  migrate:
+    image: ${NOGAPS_WEB_IMAGE:-ghcr.io/agilevisionlabs/nogaps-web:latest}
+    build:
+      context: ..
+      dockerfile: Dockerfile.web
+    command: ['node', 'packages/db/dist/migrate.cjs']
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_ADMIN_URL: postgresql://${POSTGRES_ADMIN_USER:-nogaps_admin}:${POSTGRES_ADMIN_PASSWORD}@postgres:5432/${POSTGRES_DB:-nogaps}
+      DATABASE_URL: postgresql://${POSTGRES_APP_USER:-nogaps_app}:${POSTGRES_APP_PASSWORD:?Set POSTGRES_APP_PASSWORD in docker/.env.vps}@postgres:5432/${POSTGRES_DB:-nogaps}
+    networks:
+      - nogaps
+    restart: 'no'
+
+  web:
+    image: ${NOGAPS_WEB_IMAGE:-ghcr.io/agilevisionlabs/nogaps-web:latest}
+    build:
+      context: ..
+      dockerfile: Dockerfile.web
+    network_mode: service:tailscale
+    depends_on:
+      tailscale:
+        condition: service_started
+      migrate:
+        condition: service_completed_successfully
+      valkey:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      PORT: '3000'
+      HOSTNAME: 127.0.0.1
+      NEXT_TELEMETRY_DISABLED: '1'
+      DATABASE_URL: postgresql://${POSTGRES_APP_USER:-nogaps_app}:${POSTGRES_APP_PASSWORD}@postgres:5432/${POSTGRES_DB:-nogaps}
+      DATABASE_ADMIN_URL: postgresql://${POSTGRES_ADMIN_USER:-nogaps_admin}:${POSTGRES_ADMIN_PASSWORD}@postgres:5432/${POSTGRES_DB:-nogaps}
+      REDIS_URL: redis://:${REDIS_PASSWORD}@valkey:6379
+      AUTH_SECRET: ${AUTH_SECRET:?Set AUTH_SECRET in docker/.env.vps}
+      AUTH_URL: ${AUTH_URL:?Set AUTH_URL in docker/.env.vps}
+      AUTH_TRUST_HOST: 'true'
+      NEXT_PUBLIC_SITE_URL: ${AUTH_URL}
+      INTEGRATION_ENCRYPTION_KEY: ${INTEGRATION_ENCRYPTION_KEY:?Set INTEGRATION_ENCRYPTION_KEY in docker/.env.vps}
+      AUTH_EMAIL_FROM: ${AUTH_EMAIL_FROM:-NoGaps <login@nogaps.local>}
+      EMAIL_PROVIDER: ${EMAIL_PROVIDER:-console}
+      SMTP_URL: ${SMTP_URL:-}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_SECURE: ${SMTP_SECURE:-}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      AUTH_GOOGLE_ID: ${AUTH_GOOGLE_ID:-}
+      AUTH_GOOGLE_SECRET: ${AUTH_GOOGLE_SECRET:-}
+      S3_ENDPOINT: ${S3_ENDPOINT:-http://rustfs:9000}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:-nogaps}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:-}
+      S3_BUCKET: ${S3_BUCKET:-nogaps}
+      S3_REGION: ${S3_REGION:-us-east-1}
+      GIT_REPOS_PATH: /data/repos
+      COLLAB_PUBLIC_URL: ${COLLAB_PUBLIC_URL:-/collab}
+      COLLAB_INTERNAL_URL: http://127.0.0.1:3001
+      TRUSTED_PROXY_HOPS: '1'
+    volumes:
+      - workspace-data:/data
+    healthcheck:
+      test:
+        [
+          'CMD-SHELL',
+          'node -e "fetch(''http://127.0.0.1:3000/login'').then(r=>process.exit(r.status<400?0:1)).catch(()=>process.exit(1))"',
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    restart: unless-stopped
+
+  collab:
+    image: ${NOGAPS_COLLAB_IMAGE:-ghcr.io/agilevisionlabs/nogaps-collab:latest}
+    build:
+      context: ..
+      dockerfile: Dockerfile.collab
+    network_mode: service:tailscale
+    depends_on:
+      tailscale:
+        condition: service_started
+      migrate:
+        condition: service_completed_successfully
+      valkey:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      COLLAB_PORT: '3001'
+      DATABASE_URL: postgresql://${POSTGRES_APP_USER:-nogaps_app}:${POSTGRES_APP_PASSWORD}@postgres:5432/${POSTGRES_DB:-nogaps}
+      REDIS_URL: redis://:${REDIS_PASSWORD}@valkey:6379
+      AUTH_SECRET: ${AUTH_SECRET:?Set AUTH_SECRET in docker/.env.vps}
+      GIT_REPOS_PATH: /data/repos
+    volumes:
+      - workspace-data:/data
+    healthcheck:
+      test:
+        [
+          'CMD-SHELL',
+          'node -e "fetch(''http://127.0.0.1:3001'').then(r=>process.exit(r.status<500?0:1)).catch(()=>process.exit(1))"',
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    restart: unless-stopped
+
+networks:
+  nogaps:
+    driver: bridge
+
+volumes:
+  tailscale-state:
+  postgres-data:
+  valkey-data:
+  workspace-data:
+  rustfs-data:
+  rustfs-logs:

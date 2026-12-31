@@ -1,0 +1,60 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    ports:
+      - '127.0.0.1:5433:5432'
+    environment:
+      POSTGRES_DB: nogaps
+      POSTGRES_USER: nogaps_admin
+      POSTGRES_PASSWORD: nogaps
+    volumes:
+      - ./data/postgres:/var/lib/postgresql/data
+      - ./init-db.sql:/docker-entrypoint-initdb.d/init-db.sql
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U nogaps_admin -d nogaps']
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # Redis / Valkey: opt-in via `--profile redis` when no host Redis is
+  # already listening on 127.0.0.1:6379 (scripts/dev-local.sh handles this automatically).
+  redis:
+    image: valkey/valkey:8-alpine
+    profiles: ['redis']
+    ports:
+      - '127.0.0.1:6379:6379'
+    volumes:
+      - ./data/redis:/data
+    healthcheck:
+      test: ['CMD', 'valkey-cli', 'ping']
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # S3-compatible object storage (RustFS)
+  rustfs:
+    image: rustfs/rustfs:1.0.7
+    security_opt:
+      - 'no-new-privileges:true'
+    ports:
+      - '127.0.0.1:9000:9000'
+      - '127.0.0.1:9001:9001'
+    environment:
+      RUSTFS_ADDRESS: 0.0.0.0:9000
+      RUSTFS_CONSOLE_ADDRESS: 0.0.0.0:9001
+      RUSTFS_CONSOLE_ENABLE: 'true'
+      RUSTFS_ACCESS_KEY: nogaps
+      RUSTFS_SECRET_KEY: nogapsdev
+    volumes:
+      - rustfs-data:/data
+      - rustfs-logs:/app/logs
+    healthcheck:
+      test: ['CMD', 'curl', '-sf', 'http://127.0.0.1:9000/health']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+volumes:
+  rustfs-data:
+  rustfs-logs:

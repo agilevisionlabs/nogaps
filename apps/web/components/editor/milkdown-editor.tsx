@@ -1,0 +1,1860 @@
+'use client';
+
+import React, {
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import { createPortal } from 'react-dom';
+import {
+  Milkdown,
+  MilkdownProvider,
+  useEditor,
+  useInstance,
+} from '@milkdown/react';
+import {
+  Editor,
+  EditorStatus,
+  commandsCtx,
+  defaultValueCtx,
+  editorViewCtx,
+  editorViewOptionsCtx,
+  nodeViewCtx,
+  rootCtx,
+  serializerCtx,
+} from '@milkdown/core';
+import {
+  commonmark,
+  createCodeBlockCommand,
+  imageAttr,
+  insertHrCommand,
+  linkAttr,
+  linkSchema,
+  wrapInBlockquoteCommand,
+  wrapInBulletListCommand,
+  wrapInHeadingCommand,
+  wrapInOrderedListCommand,
+} from '@milkdown/preset-commonmark';
+import { gfm, insertTableCommand } from '@milkdown/preset-gfm';
+import { collab, collabServiceCtx } from '@milkdown/plugin-collab';
+import { history } from '@milkdown/plugin-history';
+import { clipboard } from '@milkdown/plugin-clipboard';
+import { listener, listenerCtx } from '@milkdown/plugin-listener';
+import { SlashProvider, slashFactory } from '@milkdown/plugin-slash';
+import { upload, uploadConfig } from '@milkdown/plugin-upload';
+import { $prose } from '@milkdown/utils';
+import { lift } from '@milkdown/prose/commands';
+import { keymap } from '@milkdown/prose/keymap';
+import {
+  NodeSelection,
+  Plugin,
+  PluginKey,
+  TextSelection,
+} from '@milkdown/prose/state';
+import * as Y from 'yjs';
+
+import {
+  buildMarkdownImageTitle,
+  DEFAULT_MARKDOWN_IMAGE_PRESENTATION,
+  type MarkdownImageAlignment,
+  getMarkdownImageClassNames,
+  type MarkdownImagePresentation,
+  type MarkdownImageSize,
+  parseMarkdownImageTitle,
+} from '@nogaps/markdown/src/image-presentation';
+
+import { useParams, useRouter } from 'next/navigation';
+import { trpc } from '@/lib/trpc';
+import { useCollabUrl } from '@/components/runtime-config';
+import {
+  resolveFromPage,
+  rewriteAttachmentMarkdownInbound,
+  rewriteAttachmentMarkdownOutbound,
+  stripPageLinkQuery,
+} from '@/lib/portable-paths';
+import { PageLinkPicker } from './page-link-picker';
+import { createCodeBlockNodeView } from './code-block-node-view';
+import { TableHoverControls } from './table-hover-controls';
+import {
+  inlineLinkInputRule,
+  redundantListMarkerInputRule,
+  sanitizeLinkHref,
+} from './markdown-input-rules';
+import {
+  HocuspocusWsProvider,
+  REMOTE_ORIGIN,
+  type CollabConnectionStatus,
+  type CollabPeer,
+} from './collab-provider';
+
+import './editor-styles.css';
+
+const nogapsSlash = slashFactory('nogaps');
+const pageLinkTriggerKey = new PluginKey('nogaps-page-link-trigger');
+const docOriginTrackerKey = new PluginKey('nogaps-doc-origin-tracker');
+const imageClickPluginKey = new PluginKey('nogaps-image-click');
+
+const blockquoteExitKeymap = $prose(() =>
+  keymap({
+    Enter: (state, dispatch) => {
+      const { selection } = state;
+      if (!selection.empty) return false;
+      const { $from } = selection;
+      if (
+        $from.parent.type.name === 'paragraph' &&
+        $from.parent.content.size === 0 &&
+        $from.depth >= 2 &&
+        $from.node($from.depth - 1).type.name === 'blockquote'
+      ) {
+        return lift(state, dispatch);
+      }
+      return false;
+    },
+  })
+);
+const IMAGE_MIME_PREFIX = 'image/';
+const SLASH_QUERY_RE = /(?:^|\s)\/([a-z0-9-]*)$/i;
+
+type SlashCommandId =
+  | 'bullet-list'
+  | 'code-block'
+  | 'divider'
+  | 'h2'
+  | 'h3'
+  | 'image'
+  | 'mermaid'
+  | 'numbered-list'
+  | 'page'
+  | 'quote'
+  | 'table';
+
+interface SlashCommandDefinition {
+  aliases: string[];
+  description: string;
+  id: SlashCommandId;
+  title: string;
+}
+
+interface UploadedImage {
+  alt: string;
+  src: string;
+  title: string;
+}
+
+interface SelectedImageState {
+  align: MarkdownImageAlignment | null;
+  pos: number;
+  size: MarkdownImageSize | null;
+  top: number;
+  left: number;
+}
+
+function getImageToolbarPosition(element: HTMLElement): {
+  left: number;
+  top: number;
+} {
+  const rect = element.getBoundingClientRect();
+  return {
+    left: rect.left + rect.width / 2,
+    top: Math.max(12, rect.top - 12),
+  };
+}
+
+function getResolvedImagePresentation(title: string): {
+  presentation: MarkdownImagePresentation;
+  title: string;
+} {
+  const parsed = parseMarkdownImageTitle(title);
+  return {
+    presentation: parsed.presentation ?? DEFAULT_MARKDOWN_IMAGE_PRESENTATION,
+    title: parsed.title,
+  };
+}
+
+function getSelectedImageElement(
+  view: any,
+  pos: number
+): HTMLImageElement | null {
+  const domNode = view.nodeDOM(pos);
+  if (domNode instanceof HTMLImageElement) {
+    return domNode;
+  }
+
+  if (domNode instanceof HTMLElement) {
+    const nestedImage = domNode.querySelector('img');
+    return nestedImage instanceof HTMLImageElement ? nestedImage : null;
+  }
+
+  return null;
+}
+
+function getSelectedImagePosition(
+  view: any,
+  pos: number,
+  element: HTMLImageElement | null
+) {
+  if (element) {
+    return getImageToolbarPosition(element);
+  }
+
+  const coords = view.coordsAtPos(pos);
+  return {
+    left: (coords.left + coords.right) / 2,
+    top: Math.max(12, coords.top - 12),
+  };
+}
+
+const SLASH_COMMANDS: SlashCommandDefinition[] = [
+  {
+    id: 'image',
+    title: 'Image',
+    description: 'Upload from your device',
+    aliases: ['photo', 'picture', 'upload'],
+  },
+  {
+    id: 'page',
+    title: 'Link to Page',
+    description: 'Insert a link to another page',
+    aliases: ['link', 'mention', 'ref', 'reference'],
+  },
+  {
+    id: 'h2',
+    title: 'Heading 2',
+    description: 'Large section heading',
+    aliases: ['heading', 'title'],
+  },
+  {
+    id: 'h3',
+    title: 'Heading 3',
+    description: 'Medium section heading',
+    aliases: ['subheading'],
+  },
+  {
+    id: 'bullet-list',
+    title: 'Bullet List',
+    description: 'Create a bulleted list',
+    aliases: ['list', 'bullets', 'unordered'],
+  },
+  {
+    id: 'numbered-list',
+    title: 'Numbered List',
+    description: 'Create an ordered list',
+    aliases: ['ordered', 'numbers'],
+  },
+  {
+    id: 'quote',
+    title: 'Quote',
+    description: 'Highlight quoted text',
+    aliases: ['blockquote', 'callout'],
+  },
+  {
+    id: 'code-block',
+    title: 'Code Block',
+    description: 'Insert a fenced code block',
+    aliases: ['code', 'snippet'],
+  },
+  {
+    id: 'divider',
+    title: 'Divider',
+    description: 'Separate sections with a rule',
+    aliases: ['hr', 'rule', 'line'],
+  },
+  {
+    id: 'table',
+    title: 'Table',
+    description: 'Insert a 3x3 table',
+    aliases: ['grid', 'rows', 'columns'],
+  },
+  {
+    id: 'mermaid',
+    title: 'Mermaid Diagram',
+    description: 'Insert a mermaid diagram (toggle source/rendered)',
+    aliases: ['diagram', 'chart', 'flow', 'graph'],
+  },
+];
+
+const IMAGE_SIZE_OPTIONS: Array<{ label: string; value: MarkdownImageSize }> = [
+  { label: 'Small', value: 'small' },
+  { label: 'Medium', value: 'medium' },
+  { label: 'Large', value: 'large' },
+];
+
+const IMAGE_ALIGNMENT_OPTIONS: Array<{
+  label: string;
+  value: MarkdownImageAlignment;
+}> = [
+  { label: 'Left', value: 'left' },
+  { label: 'Center', value: 'center' },
+  { label: 'Right', value: 'right' },
+];
+
+function getSlashMatch(text: string | undefined): { query: string } | null {
+  if (!text) return null;
+
+  const match = SLASH_QUERY_RE.exec(text);
+  if (!match) return null;
+
+  return {
+    query: (match[1] ?? '').toLowerCase(),
+  };
+}
+
+function filterSlashCommands(
+  query: string,
+  allowPageContext: boolean
+): SlashCommandDefinition[] {
+  const normalized = query.trim().toLowerCase();
+
+  return SLASH_COMMANDS.filter((command) => {
+    if (
+      !allowPageContext &&
+      (command.id === 'image' || command.id === 'page')
+    ) {
+      return false;
+    }
+
+    if (!normalized) {
+      return true;
+    }
+
+    const haystack = [command.title, command.description, ...command.aliases]
+      .join(' ')
+      .toLowerCase();
+
+    return haystack.includes(normalized);
+  });
+}
+
+function getPlainTextBeforeCursor(view: any): string | undefined {
+  const { selection } = view.state;
+  if (!selection.empty) {
+    return undefined;
+  }
+
+  return selection.$from.parent.textBetween(
+    Math.max(0, selection.$from.parentOffset - 500),
+    selection.$from.parentOffset,
+    undefined,
+    '\uFFFC'
+  );
+}
+
+async function getUploadError(response: Response): Promise<string> {
+  try {
+    const body = (await response.json()) as { error?: string };
+    if (body?.error) {
+      return body.error;
+    }
+  } catch {
+    // Fall through to the generic message below.
+  }
+
+  return `Upload failed with status ${response.status}`;
+}
+
+export interface MilkdownEditorPageContext {
+  workspaceId: string;
+  pageId: string;
+  /** Workspace-relative .md path of the page being edited. */
+  filePath: string;
+}
+
+export interface MilkdownEditorProps {
+  content: string;
+  onChange?: (markdown: string, meta?: { isRemote?: boolean }) => void;
+  editable?: boolean;
+  className?: string;
+  onEditorReady?: (getInstance: () => any) => void;
+  onCollabStatusChange?: (status: CollabConnectionStatus) => void;
+  onCollabPeersChange?: (peers: CollabPeer[]) => void;
+  onDocReset?: () => void;
+  /**
+   * Page identity used for uploads + rewriting workspace-relative
+   * attachment refs into browser-fetchable URLs at render time.
+   */
+  pageContext?: MilkdownEditorPageContext;
+}
+
+function buildAttachmentSrcFromFilePath(
+  attachmentFilePath: string,
+  workspaceId: string
+): string {
+  const params = new URLSearchParams({
+    workspaceId,
+    path: attachmentFilePath,
+  });
+  return `/api/attachments/by-path?${params.toString()}`;
+}
+
+function MilkdownEditorInner({
+  content,
+  onChange,
+  editable = true,
+  onEditorReady,
+  onCollabStatusChange,
+  onCollabPeersChange,
+  onDocReset,
+  pageContext,
+}: MilkdownEditorProps) {
+  const onChangeRef = useRef(onChange);
+  const pageContextRef = useRef(pageContext);
+  const onCollabStatusChangeRef = useRef(onCollabStatusChange);
+  const onCollabPeersChangeRef = useRef(onCollabPeersChange);
+  const onDocResetRef = useRef(onDocReset);
+  const pendingInsertPosRef = useRef<number | null>(null);
+  const selectedSlashIndexRef = useRef(0);
+  const filteredSlashCommandsRef = useRef<SlashCommandDefinition[]>([]);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const imageSelectionRafRef = useRef<number | null>(null);
+  const remoteApplyDepthRef = useRef(0);
+  const lastListenerChangeWasRemoteRef = useRef(false);
+  const hasLocalEditRef = useRef(false);
+  const hasConnectedCollabOnceRef = useRef(false);
+  const latestInboundContentRef = useRef<string>(
+    pageContext
+      ? rewriteAttachmentMarkdownInbound(content, {
+          workspaceId: pageContext.workspaceId,
+          pageFilePath: pageContext.filePath,
+        })
+      : content
+  );
+
+  const [selectedImage, setSelectedImage] = useState<SelectedImageState | null>(
+    null
+  );
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const [slashQuery, setSlashQuery] = useState('');
+  const [selectedSlashIndex, setSelectedSlashIndex] = useState(0);
+  const [pageLinkPicker, setPageLinkPicker] = useState<{
+    insertPos: number;
+    left: number;
+    top: number;
+  } | null>(null);
+
+  useEffect(() => {
+    onChangeRef.current = onChange;
+  }, [onChange]);
+
+  useEffect(() => {
+    pageContextRef.current = pageContext;
+  }, [pageContext]);
+
+  useEffect(() => {
+    onCollabStatusChangeRef.current = onCollabStatusChange;
+  }, [onCollabStatusChange]);
+
+  useEffect(() => {
+    onCollabPeersChangeRef.current = onCollabPeersChange;
+  }, [onCollabPeersChange]);
+
+  useEffect(() => {
+    onDocResetRef.current = onDocReset;
+  }, [onDocReset]);
+
+  useEffect(() => {
+    selectedSlashIndexRef.current = selectedSlashIndex;
+  }, [selectedSlashIndex]);
+
+  const latestCreatedEditorRef = useRef<Editor | null>(null);
+  const activeEditorRef = useRef<Editor | null>(null);
+  const [activeEditor, setActiveEditor] = useState<Editor | null>(null);
+  const [, getInstance] = useInstance();
+  const getLiveEditor = useCallback(
+    () => activeEditorRef.current ?? getInstance(),
+    [getInstance]
+  );
+
+  useEffect(() => {
+    if (activeEditor && onEditorReady) {
+      onEditorReady(() => activeEditorRef.current ?? getInstance());
+    }
+  }, [activeEditor, getInstance, onEditorReady]);
+
+  const slashMenuElement = useMemo(() => {
+    if (typeof document === 'undefined') return null;
+
+    const element = document.createElement('div');
+    element.className = 'milkdown-slash-menu';
+    element.dataset.show = 'false';
+    return element;
+  }, []);
+
+  const imageToolbarElement = useMemo(() => {
+    if (typeof document === 'undefined') return null;
+
+    const element = document.createElement('div');
+    element.className = 'milkdown-image-toolbar';
+    element.dataset.show = 'false';
+    return element;
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (imageSelectionRafRef.current !== null) {
+        window.cancelAnimationFrame(imageSelectionRafRef.current);
+        imageSelectionRafRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!editable || !imageToolbarElement) {
+      imageToolbarElement?.remove();
+      return;
+    }
+
+    document.body.appendChild(imageToolbarElement);
+
+    return () => {
+      imageToolbarElement.remove();
+    };
+  }, [editable, imageToolbarElement]);
+
+  const collabUrl = useCollabUrl();
+  const collabWorkspaceId = pageContext?.workspaceId;
+  const collabFilePath = pageContext?.filePath;
+  const collabEnabled =
+    editable &&
+    Boolean(collabWorkspaceId && collabFilePath) &&
+    Boolean(collabUrl);
+
+  useEffect(() => {
+    latestInboundContentRef.current =
+      collabWorkspaceId && collabFilePath
+        ? rewriteAttachmentMarkdownInbound(content, {
+            workspaceId: collabWorkspaceId,
+            pageFilePath: collabFilePath,
+          })
+        : content;
+  }, [content, collabWorkspaceId, collabFilePath]);
+
+  const hasImageUpload =
+    editable &&
+    Boolean(
+      pageContext?.workspaceId && pageContext?.pageId && pageContext?.filePath
+    );
+  const filteredSlashCommands = useMemo(
+    () => filterSlashCommands(slashQuery, hasImageUpload),
+    [hasImageUpload, slashQuery]
+  );
+
+  useEffect(() => {
+    filteredSlashCommandsRef.current = filteredSlashCommands;
+  }, [filteredSlashCommands]);
+
+  useEffect(() => {
+    setSelectedSlashIndex(0);
+  }, [slashQuery]);
+
+  useEffect(() => {
+    if (selectedSlashIndex >= filteredSlashCommands.length) {
+      setSelectedSlashIndex(0);
+    }
+  }, [filteredSlashCommands.length, selectedSlashIndex]);
+
+  const uploadImages = useCallback(
+    async (files: readonly File[]): Promise<UploadedImage[]> => {
+      const uploadContext = pageContextRef.current;
+      if (!uploadContext) return [];
+
+      const imageFiles = files.filter((file) =>
+        file.type.startsWith(IMAGE_MIME_PREFIX)
+      );
+      if (imageFiles.length === 0) return [];
+
+      setUploadError(null);
+
+      try {
+        return await Promise.all(
+          imageFiles.map(async (file) => {
+            const formData = new FormData();
+            formData.set('file', file);
+            formData.set('workspaceId', uploadContext.workspaceId);
+            formData.set('pageId', uploadContext.pageId);
+
+            const response = await fetch('/api/attachments/upload', {
+              method: 'POST',
+              body: formData,
+            });
+
+            if (!response.ok) {
+              throw new Error(await getUploadError(response));
+            }
+
+            const body = (await response.json()) as {
+              url: string;
+              filePath?: string;
+            };
+            // Insert the absolute by-path URL so the editor view fetches
+            // correctly. The markdown listener converts it back to the
+            // workspace-relative form before persisting, so storage stays
+            // portable. Falls back to the legacy uuid URL if the upload
+            // endpoint omits filePath.
+            const src = body.filePath
+              ? buildAttachmentSrcFromFilePath(
+                  body.filePath,
+                  uploadContext.workspaceId
+                )
+              : body.url;
+            return {
+              alt: file.name,
+              src,
+              title: buildMarkdownImageTitle(
+                '',
+                DEFAULT_MARKDOWN_IMAGE_PRESENTATION
+              ),
+            };
+          })
+        );
+      } catch (error) {
+        const message =
+          error instanceof Error ? error.message : 'Unable to upload image';
+        setUploadError(message);
+        return [];
+      }
+    },
+    []
+  );
+
+  const insertUploadedImages = useCallback(
+    async (
+      files: readonly File[],
+      insertPos: number | null = pendingInsertPosRef.current
+    ) => {
+      const uploadedImages = await uploadImages(files);
+      pendingInsertPosRef.current = null;
+
+      if (uploadedImages.length === 0) {
+        return;
+      }
+
+      const editor = getLiveEditor();
+      if (!editor) {
+        return;
+      }
+
+      editor.action((ctx: any) => {
+        const view = ctx.get(editorViewCtx);
+        view.focus();
+
+        const imageNode = view.state.schema.nodes.image;
+        if (!imageNode) {
+          setUploadError('Image nodes are not available in the editor schema.');
+          return;
+        }
+
+        let tr = view.state.tr;
+        let cursor =
+          typeof insertPos === 'number'
+            ? Math.max(0, Math.min(insertPos, view.state.doc.content.size))
+            : tr.selection.from;
+
+        if (typeof insertPos !== 'number' && !tr.selection.empty) {
+          tr = tr.deleteSelection();
+          cursor = tr.selection.from;
+        }
+
+        uploadedImages.forEach((image) => {
+          const node = imageNode.create(image);
+          tr = tr.insert(cursor, node);
+          cursor += node.nodeSize;
+        });
+
+        view.dispatch(tr.scrollIntoView());
+      });
+    },
+    [getLiveEditor, uploadImages]
+  );
+
+  const openImagePicker = useCallback((insertPos?: number) => {
+    pendingInsertPosRef.current =
+      typeof insertPos === 'number' ? insertPos : null;
+
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+      fileInputRef.current.click();
+    }
+  }, []);
+
+  const syncSelectedImageStateFromCtx = useCallback((ctx: any) => {
+    try {
+      const view = ctx.get(editorViewCtx);
+      const imageNode = view.state.schema.nodes.image;
+      const selection = view.state.selection as {
+        from: number;
+        node?: { attrs: { title: string }; type: unknown };
+      };
+
+      if (!imageNode || !selection.node || selection.node.type !== imageNode) {
+        setSelectedImage(null);
+        return;
+      }
+
+      const pos = selection.from;
+      const selectedImageElement = getSelectedImageElement(view, pos);
+      const parsed = parseMarkdownImageTitle(selection.node.attrs.title);
+      const position = getSelectedImagePosition(
+        view,
+        pos,
+        selectedImageElement
+      );
+
+      setSelectedImage({
+        pos,
+        size: parsed.presentation?.size ?? null,
+        align: parsed.presentation?.align ?? null,
+        top: position.top,
+        left: position.left,
+      });
+    } catch {
+      // Editor may have unmounted before animation frame fired
+    }
+  }, []);
+
+  const syncSelectedImageState = useCallback(() => {
+    const editor = getLiveEditor();
+    if (!editor) {
+      setSelectedImage(null);
+      return;
+    }
+
+    editor.action((ctx: any) => {
+      syncSelectedImageStateFromCtx(ctx);
+    });
+  }, [getLiveEditor, syncSelectedImageStateFromCtx]);
+
+  const scheduleImageToolbarSync = useCallback(
+    (ctx: any, selectionOverride?: unknown) => {
+      if (imageSelectionRafRef.current !== null) {
+        window.cancelAnimationFrame(imageSelectionRafRef.current);
+        imageSelectionRafRef.current = null;
+      }
+
+      if (selectionOverride !== undefined) {
+        const selNode = (
+          selectionOverride as { node?: { type?: { name?: string } } } | null
+        )?.node;
+        const isImg =
+          selectionOverride instanceof NodeSelection
+            ? selectionOverride.node.type.name === 'image'
+            : selNode?.type?.name === 'image';
+        if (!isImg) {
+          setSelectedImage(null);
+          return;
+        }
+      }
+
+      imageSelectionRafRef.current = window.requestAnimationFrame(() => {
+        imageSelectionRafRef.current = null;
+        syncSelectedImageStateFromCtx(ctx);
+      });
+    },
+    [syncSelectedImageStateFromCtx]
+  );
+
+  const applySelectedImagePresentation = useCallback(
+    (updates: Partial<MarkdownImagePresentation>) => {
+      const editor = getLiveEditor();
+      if (!editor || !selectedImage) return;
+
+      editor.action((ctx: any) => {
+        const view = ctx.get(editorViewCtx);
+        const node = view.state.doc.nodeAt(selectedImage.pos);
+        if (!node || node.type.name !== 'image') {
+          return;
+        }
+
+        const current = getResolvedImagePresentation(node.attrs.title);
+        const nextTitle = buildMarkdownImageTitle(current.title, {
+          size: updates.size ?? current.presentation.size,
+          align: updates.align ?? current.presentation.align,
+        });
+
+        view.focus();
+        const tr = view.state.tr.setNodeMarkup(selectedImage.pos, undefined, {
+          ...node.attrs,
+          title: nextTitle,
+        });
+        tr.setSelection(NodeSelection.create(tr.doc, selectedImage.pos));
+        view.dispatch(tr.scrollIntoView());
+        syncSelectedImageStateFromCtx(ctx);
+      });
+
+      window.requestAnimationFrame(syncSelectedImageState);
+    },
+    [
+      getLiveEditor,
+      selectedImage,
+      syncSelectedImageState,
+      syncSelectedImageStateFromCtx,
+    ]
+  );
+
+  useEffect(() => {
+    if (!imageToolbarElement) return;
+
+    if (!editable || !selectedImage) {
+      imageToolbarElement.dataset.show = 'false';
+      return;
+    }
+
+    imageToolbarElement.dataset.show = 'true';
+    imageToolbarElement.style.left = `${selectedImage.left}px`;
+    imageToolbarElement.style.top = `${selectedImage.top}px`;
+  }, [editable, imageToolbarElement, selectedImage]);
+
+  useEffect(() => {
+    if (!editable || !selectedImage) {
+      return;
+    }
+
+    const updateToolbarPosition = () => {
+      window.requestAnimationFrame(syncSelectedImageState);
+    };
+
+    window.addEventListener('resize', updateToolbarPosition);
+    window.addEventListener('scroll', updateToolbarPosition, true);
+
+    return () => {
+      window.removeEventListener('resize', updateToolbarPosition);
+      window.removeEventListener('scroll', updateToolbarPosition, true);
+    };
+  }, [editable, selectedImage, syncSelectedImageState]);
+
+  const removeSlashQuery = useCallback((view: any): number => {
+    const slashMatch = getSlashMatch(getPlainTextBeforeCursor(view));
+    if (!slashMatch) {
+      return view.state.selection.from;
+    }
+
+    const from = view.state.selection.from - (slashMatch.query.length + 1);
+    view.dispatch(view.state.tr.delete(from, view.state.selection.from));
+    return from;
+  }, []);
+
+  const openPageLinkPicker = useCallback((view: any, insertPos: number) => {
+    const coords = view.coordsAtPos(insertPos);
+    setPageLinkPicker({
+      insertPos,
+      left: coords.left,
+      top: coords.bottom + 4,
+    });
+  }, []);
+
+  const insertPageLink = useCallback(
+    (link: { href: string; title: string }) => {
+      if (!pageLinkPicker) return;
+      const editor = getLiveEditor();
+      if (!editor) return;
+
+      editor.action((ctx: any) => {
+        const view = ctx.get(editorViewCtx);
+        const linkMarkType = view.state.schema.marks.link;
+        if (!linkMarkType) {
+          return;
+        }
+        const insertPos = Math.min(
+          pageLinkPicker.insertPos,
+          view.state.doc.content.size
+        );
+        const linkMark = linkMarkType.create({
+          href: link.href,
+          title: null,
+        });
+        const textNode = view.state.schema.text(link.title || link.href, [
+          linkMark,
+        ]);
+        const tr = view.state.tr.insert(insertPos, textNode);
+        view.focus();
+        view.dispatch(tr.scrollIntoView());
+      });
+      setPageLinkPicker(null);
+    },
+    [getLiveEditor, pageLinkPicker]
+  );
+
+  const runSlashCommand = useCallback(
+    (commandId: SlashCommandId) => {
+      const editor = getLiveEditor();
+      if (!editor) return;
+
+      editor.action((ctx: any) => {
+        const view = ctx.get(editorViewCtx);
+        const commands = ctx.get(commandsCtx);
+        const insertPos = removeSlashQuery(view);
+
+        switch (commandId) {
+          case 'image':
+            window.requestAnimationFrame(() => openImagePicker(insertPos));
+            return;
+          case 'page':
+            window.requestAnimationFrame(() =>
+              openPageLinkPicker(view, insertPos)
+            );
+            return;
+          case 'h2':
+            commands.call(wrapInHeadingCommand.key, 2);
+            return;
+          case 'h3':
+            commands.call(wrapInHeadingCommand.key, 3);
+            return;
+          case 'bullet-list':
+            commands.call(wrapInBulletListCommand.key);
+            return;
+          case 'numbered-list':
+            commands.call(wrapInOrderedListCommand.key);
+            return;
+          case 'quote':
+            commands.call(wrapInBlockquoteCommand.key);
+            return;
+          case 'code-block':
+            commands.call(createCodeBlockCommand.key, '');
+            return;
+          case 'divider':
+            commands.call(insertHrCommand.key);
+            return;
+          case 'table':
+            commands.call(insertTableCommand.key, { row: 3, col: 3 });
+            return;
+          case 'mermaid': {
+            const state = view.state;
+            const $from = state.selection.$from;
+            const codeBlockType = state.schema.nodes.code_block;
+            const paragraphType = state.schema.nodes.paragraph;
+            const defaultMermaid = 'graph TD\n  A[Start] --> B[End]';
+
+            if (!codeBlockType) return;
+
+            const mermaidNode = codeBlockType.create(
+              { language: 'mermaid' },
+              state.schema.text(defaultMermaid)
+            );
+
+            const hasExistingText = $from.parent.textContent.trim().length > 0;
+            let tr = state.tr;
+
+            if (hasExistingText) {
+              // Insert a fresh Mermaid block after the non-empty block so
+              // existing paragraph text is never concatenated into Mermaid syntax.
+              const afterBlock = $from.after($from.depth);
+              tr = tr.insert(afterBlock, mermaidNode);
+              if (paragraphType && afterBlock >= state.doc.content.size) {
+                tr = tr.insert(
+                  afterBlock + mermaidNode.nodeSize,
+                  paragraphType.create()
+                );
+              }
+            } else {
+              const blockStart = $from.before($from.depth);
+              const blockEnd = $from.after($from.depth);
+              tr = tr.replaceWith(blockStart, blockEnd, mermaidNode);
+              if (paragraphType && blockEnd >= state.doc.content.size) {
+                tr = tr.insert(
+                  blockStart + mermaidNode.nodeSize,
+                  paragraphType.create()
+                );
+              }
+            }
+
+            view.dispatch(tr.scrollIntoView());
+            return;
+          }
+        }
+      });
+    },
+    [getLiveEditor, openImagePicker, openPageLinkPicker, removeSlashQuery]
+  );
+
+  useEditor(
+    (root) => {
+      const docOriginTrackerPlugin = $prose(
+        () =>
+          new Plugin({
+            key: docOriginTrackerKey,
+            state: {
+              init: () => null,
+              apply: (tr) => {
+                if (tr.docChanged && tr.getMeta('addToHistory') !== false) {
+                  const ySyncMeta = tr.getMeta('y-sync$') as
+                    | {
+                        isChangeOrigin?: boolean;
+                        isUndoRedoOperation?: boolean;
+                      }
+                    | undefined;
+                  const isRemoteYjs =
+                    remoteApplyDepthRef.current > 0 ||
+                    (Boolean(ySyncMeta?.isChangeOrigin) &&
+                      !ySyncMeta?.isUndoRedoOperation);
+                  lastListenerChangeWasRemoteRef.current = isRemoteYjs;
+                  if (!isRemoteYjs) {
+                    hasLocalEditRef.current = true;
+                  }
+                }
+                return null;
+              },
+            },
+          })
+      );
+
+      const pageLinkTriggerPlugin = $prose(
+        () =>
+          new Plugin({
+            key: pageLinkTriggerKey,
+            props: {
+              handleTextInput(view, from, _to, text) {
+                if (!pageContextRef.current || text !== '[' || from < 1) {
+                  return false;
+                }
+                const $from = view.state.doc.resolve(from);
+                if ($from.parent.type.name === 'code_block') {
+                  return false;
+                }
+                if ($from.marks().some((m) => m.type.name === 'code')) {
+                  return false;
+                }
+                if ($from.parentOffset < 1) {
+                  return false;
+                }
+                const prevChar = $from.parent.textBetween(
+                  $from.parentOffset - 1,
+                  $from.parentOffset
+                );
+                if (prevChar !== '[') {
+                  return false;
+                }
+                view.dispatch(view.state.tr.delete(from - 1, from));
+                window.requestAnimationFrame(() =>
+                  openPageLinkPicker(view, from - 1)
+                );
+                return true;
+              },
+            },
+          })
+      );
+
+      const imageClickPlugin = $prose(
+        () =>
+          new Plugin({
+            key: imageClickPluginKey,
+            props: {
+              handleClickOn(view, _pos, node, nodePos) {
+                if (node.type.name !== 'image') return false;
+                const sel = view.state.selection;
+                const alreadySelected =
+                  sel instanceof NodeSelection && sel.from === nodePos;
+                if (!alreadySelected) {
+                  view.dispatch(
+                    view.state.tr.setSelection(
+                      NodeSelection.create(view.state.doc, nodePos)
+                    )
+                  );
+                }
+                window.requestAnimationFrame(() => {
+                  const liveEditor = getLiveEditor();
+                  if (liveEditor) {
+                    try {
+                      liveEditor.action((ctx: any) => {
+                        syncSelectedImageStateFromCtx(ctx);
+                      });
+                    } catch {
+                      // Ignore if editor unmounted
+                    }
+                  }
+                });
+                return false;
+              },
+            },
+          })
+      );
+
+      const slashProvider =
+        editable && slashMenuElement
+          ? new SlashProvider({
+              content: slashMenuElement,
+              debounce: 0,
+              offset: 8,
+              shouldShow: (view) => {
+                const slashMatch = getSlashMatch(
+                  getPlainTextBeforeCursor(view)
+                );
+                const nextQuery = slashMatch?.query ?? '';
+
+                setSlashQuery((currentQuery) =>
+                  currentQuery === nextQuery ? currentQuery : nextQuery
+                );
+
+                if (!slashMatch) {
+                  return false;
+                }
+
+                return (
+                  filterSlashCommands(
+                    slashMatch.query,
+                    Boolean(pageContextRef.current)
+                  ).length > 0
+                );
+              },
+            })
+          : null;
+
+      const initialContent = pageContextRef.current
+        ? rewriteAttachmentMarkdownInbound(content, {
+            workspaceId: pageContextRef.current.workspaceId,
+            pageFilePath: pageContextRef.current.filePath,
+          })
+        : content;
+      latestInboundContentRef.current = initialContent;
+
+      const editor = Editor.make()
+        .config((ctx) => {
+          ctx.set(rootCtx, root);
+          ctx.set(defaultValueCtx, initialContent);
+          ctx.set(editorViewOptionsCtx, { editable: () => editable });
+          ctx.update(nodeViewCtx, (existing) => [
+            ...existing,
+            ['code_block', createCodeBlockNodeView] as [string, any],
+          ]);
+          ctx.set(imageAttr.key, (node) => {
+            const parsed = parseMarkdownImageTitle(node.attrs.title);
+            const className = getMarkdownImageClassNames(
+              parsed.presentation
+            ).join(' ');
+            return {
+              class: className || undefined,
+            };
+          });
+          ctx.update(linkSchema.key, (prev) => (c) => {
+            const spec = prev(c);
+            return {
+              ...spec,
+              parseDOM: [
+                {
+                  tag: 'a[href]',
+                  getAttrs: (dom) => {
+                    if (!(dom instanceof HTMLElement)) return false;
+                    const rawHref = dom.getAttribute('href') ?? '';
+                    const safeHref = sanitizeLinkHref(rawHref);
+                    if (!safeHref) return false;
+                    return {
+                      href: safeHref,
+                      title: dom.getAttribute('title'),
+                    };
+                  },
+                },
+              ],
+              toDOM: (mark) => {
+                const rawHref =
+                  typeof mark.attrs.href === 'string' ? mark.attrs.href : '';
+                const safeHref = sanitizeLinkHref(rawHref);
+                const baseAttrs = c.get(linkAttr.key)(mark);
+                const domAttrs: Record<string, unknown> = {
+                  ...baseAttrs,
+                  ...mark.attrs,
+                };
+                if (safeHref) {
+                  domAttrs.href = safeHref;
+                } else {
+                  delete domAttrs.href;
+                }
+                return ['a', domAttrs];
+              },
+            };
+          });
+
+          ctx
+            .get(listenerCtx)
+            .markdownUpdated((_ctx, markdown, prevMarkdown) => {
+              if (markdown === prevMarkdown) return;
+              const isRemote = lastListenerChangeWasRemoteRef.current;
+              lastListenerChangeWasRemoteRef.current = false;
+              if (!isRemote) {
+                hasLocalEditRef.current = true;
+              }
+              latestInboundContentRef.current = markdown;
+              const portable = pageContextRef.current
+                ? rewriteAttachmentMarkdownOutbound(markdown, {
+                    workspaceId: pageContextRef.current.workspaceId,
+                    pageFilePath: pageContextRef.current.filePath,
+                  })
+                : markdown;
+              onChangeRef.current?.(portable, { isRemote });
+            })
+            .mounted((ctx) => {
+              if (editable) {
+                scheduleImageToolbarSync(ctx);
+              }
+            })
+            .updated((ctx) => {
+              if (editable) {
+                scheduleImageToolbarSync(ctx);
+              }
+            })
+            .selectionUpdated((ctx, currentSelection) => {
+              if (editable) {
+                scheduleImageToolbarSync(ctx, currentSelection);
+              }
+            })
+            .focus((ctx) => {
+              if (editable) {
+                scheduleImageToolbarSync(ctx);
+              }
+            })
+            .blur(() => {
+              const activeEl =
+                typeof document !== 'undefined' ? document.activeElement : null;
+              if (
+                activeEl &&
+                imageToolbarElement &&
+                imageToolbarElement.contains(activeEl)
+              ) {
+                return;
+              }
+              if (imageSelectionRafRef.current !== null) {
+                window.cancelAnimationFrame(imageSelectionRafRef.current);
+                imageSelectionRafRef.current = null;
+              }
+              setSelectedImage(null);
+            });
+
+          if (hasImageUpload) {
+            ctx.set(uploadConfig.key, {
+              ...ctx.get(uploadConfig.key),
+              enableHtmlFileUploader: true,
+              uploader: async (files, schema) => {
+                const uploadedImages = await uploadImages(Array.from(files));
+                const imageNode = schema.nodes.image;
+                if (!imageNode || uploadedImages.length === 0) {
+                  return [];
+                }
+
+                return uploadedImages.map((image) => imageNode.create(image));
+              },
+            });
+          }
+
+          if (slashProvider) {
+            ctx.set(nogapsSlash.key, {
+              props: {
+                handleKeyDown: (_view, event) => {
+                  const commands = filteredSlashCommandsRef.current;
+                  const isVisible =
+                    slashProvider.element.dataset.show === 'true' &&
+                    commands.length > 0;
+
+                  if (!isVisible) {
+                    return false;
+                  }
+
+                  if (event.key === 'ArrowDown') {
+                    event.preventDefault();
+                    setSelectedSlashIndex(
+                      (currentIndex) => (currentIndex + 1) % commands.length
+                    );
+                    return true;
+                  }
+
+                  if (event.key === 'ArrowUp') {
+                    event.preventDefault();
+                    setSelectedSlashIndex(
+                      (currentIndex) =>
+                        (currentIndex - 1 + commands.length) % commands.length
+                    );
+                    return true;
+                  }
+
+                  if (event.key === 'Enter' || event.key === 'Tab') {
+                    event.preventDefault();
+                    const selectedCommand =
+                      commands[selectedSlashIndexRef.current] ?? commands[0];
+                    if (selectedCommand) {
+                      runSlashCommand(selectedCommand.id);
+                    }
+                    return true;
+                  }
+
+                  if (event.key === 'Escape') {
+                    event.preventDefault();
+                    slashProvider.hide();
+                    setSlashQuery('');
+                    return true;
+                  }
+
+                  return false;
+                },
+              },
+              view: (view) => {
+                const slashContainer = view.dom.parentElement;
+                const syncSlashState = (nextView: any, prevState?: any) => {
+                  const targetContainer = nextView.dom.parentElement;
+                  if (
+                    slashMenuElement &&
+                    !slashMenuElement.isConnected &&
+                    targetContainer
+                  ) {
+                    targetContainer.appendChild(slashMenuElement);
+                  }
+                  slashProvider.update(nextView, prevState);
+                };
+
+                syncSlashState(view);
+
+                return {
+                  update: syncSlashState,
+                  destroy: () => {
+                    slashProvider.hide();
+                    slashProvider.destroy();
+                    if (
+                      slashMenuElement &&
+                      slashContainer &&
+                      slashMenuElement.parentElement === slashContainer
+                    ) {
+                      slashMenuElement.remove();
+                    }
+                  },
+                };
+              },
+            });
+          }
+        })
+        .use(commonmark)
+        .use(gfm)
+        .use(collabEnabled ? collab : history)
+        .use(clipboard)
+        .use(docOriginTrackerPlugin)
+        .use(listener)
+        .use(inlineLinkInputRule)
+        .use(redundantListMarkerInputRule)
+        .use(blockquoteExitKeymap);
+
+      if (editable) {
+        editor.use(pageLinkTriggerPlugin);
+        editor.use(imageClickPlugin);
+      }
+
+      if (hasImageUpload) {
+        editor.use(upload);
+      }
+
+      if (slashProvider) {
+        editor.use(nogapsSlash);
+      }
+
+      latestCreatedEditorRef.current = editor;
+      editor.onStatusChange((status) => {
+        if (status === EditorStatus.Created) {
+          if (latestCreatedEditorRef.current === editor) {
+            activeEditorRef.current = editor;
+            setActiveEditor(editor);
+          }
+        } else if (
+          status === EditorStatus.OnDestroy ||
+          status === EditorStatus.Destroyed
+        ) {
+          if (activeEditorRef.current === editor) {
+            activeEditorRef.current = null;
+            setActiveEditor(null);
+          }
+        }
+      });
+
+      return editor;
+    },
+    [
+      collabEnabled,
+      editable,
+      getLiveEditor,
+      hasImageUpload,
+      imageToolbarElement,
+      openPageLinkPicker,
+      slashMenuElement,
+      scheduleImageToolbarSync,
+      syncSelectedImageStateFromCtx,
+      uploadImages,
+      runSlashCommand,
+    ]
+  );
+
+  // Realtime collaboration connection (strictly gated on editable + pageContext + collabUrl)
+  useEffect(() => {
+    if (
+      !activeEditor ||
+      !collabEnabled ||
+      !collabWorkspaceId ||
+      !collabFilePath ||
+      !collabUrl
+    ) {
+      return;
+    }
+
+    let cancelled = false;
+    let syncTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const emitSerializedMarkdown = (isRemote: boolean) => {
+      if (cancelled || activeEditor.status !== EditorStatus.Created) return;
+      try {
+        activeEditor.action((ctx: any) => {
+          const view = ctx.get(editorViewCtx);
+          const serialize = ctx.get(serializerCtx);
+          const markdown = serialize(view.state.doc);
+          latestInboundContentRef.current = markdown;
+          const portable = pageContextRef.current
+            ? rewriteAttachmentMarkdownOutbound(markdown, {
+                workspaceId: pageContextRef.current.workspaceId,
+                pageFilePath: pageContextRef.current.filePath,
+              })
+            : markdown;
+          onChangeRef.current?.(portable, { isRemote });
+        });
+      } catch {
+        // Editor may be tearing down
+      }
+    };
+
+    const provider = new HocuspocusWsProvider({
+      url: collabUrl,
+      workspaceId: collabWorkspaceId,
+      pagePath: collabFilePath,
+      onStatusChange: (status) => {
+        if (!cancelled) {
+          onCollabStatusChangeRef.current?.(status);
+        }
+      },
+      onPeersChange: (peers) => {
+        if (!cancelled) {
+          onCollabPeersChangeRef.current?.(peers);
+        }
+      },
+      onDocReset: () => {
+        if (!cancelled) {
+          onDocResetRef.current?.();
+        }
+      },
+      onSynced: () => {
+        if (cancelled || activeEditor.status !== EditorStatus.Created) return;
+
+        try {
+          activeEditor.action((ctx: any) => {
+            if (cancelled || activeEditor.status !== EditorStatus.Created)
+              return;
+            const collabService = ctx.get(collabServiceCtx);
+            let templateMarkdown = latestInboundContentRef.current;
+            let wasFocused = false;
+            let prevAnchor = 1;
+            let prevHead = 1;
+            try {
+              const view = ctx.get(editorViewCtx);
+              wasFocused =
+                Boolean(view) &&
+                (view.hasFocus() ||
+                  (typeof document !== 'undefined' &&
+                    document.activeElement === view.dom));
+              prevAnchor = view?.state?.selection?.anchor ?? 1;
+              prevHead = view?.state?.selection?.head ?? 1;
+              if (
+                hasConnectedCollabOnceRef.current ||
+                hasLocalEditRef.current
+              ) {
+                const serialize = ctx.get(serializerCtx);
+                templateMarkdown = serialize(view.state.doc);
+                latestInboundContentRef.current = templateMarkdown;
+              }
+            } catch {
+              // Fall back to latestInboundContentRef.current
+            }
+            hasConnectedCollabOnceRef.current = true;
+            remoteApplyDepthRef.current += 1;
+            try {
+              collabService
+                .bindDoc(provider.doc)
+                .setAwareness(provider.awareness)
+                .applyTemplate(templateMarkdown, () => {
+                  const fragment = provider.doc.getXmlFragment('prosemirror');
+                  return fragment.length === 0;
+                })
+                .connect();
+              try {
+                const updatedView = ctx.get(editorViewCtx);
+                const docSize = updatedView.state.doc.content.size;
+                if (docSize > 0) {
+                  const clampedAnchor = Math.min(
+                    Math.max(1, prevAnchor),
+                    docSize
+                  );
+                  const clampedHead = Math.min(Math.max(1, prevHead), docSize);
+                  const $anchor = updatedView.state.doc.resolve(clampedAnchor);
+                  const $head = updatedView.state.doc.resolve(clampedHead);
+                  updatedView.dispatch(
+                    updatedView.state.tr.setSelection(
+                      TextSelection.between($anchor, $head)
+                    )
+                  );
+                }
+                if (wasFocused) {
+                  updatedView.focus();
+                }
+              } catch {
+                // Ignore if view unavailable
+              }
+            } finally {
+              remoteApplyDepthRef.current = Math.max(
+                0,
+                remoteApplyDepthRef.current - 1
+              );
+            }
+          });
+          if (!cancelled) {
+            emitSerializedMarkdown(true);
+          }
+        } catch {
+          // Editor may have unmounted
+        }
+      },
+    });
+
+    const handleBeforeYTransaction = (tr: Y.Transaction) => {
+      if (tr.origin === REMOTE_ORIGIN) {
+        remoteApplyDepthRef.current += 1;
+      }
+    };
+
+    const handleAfterYTransaction = (tr: Y.Transaction) => {
+      if (tr.origin === REMOTE_ORIGIN) {
+        remoteApplyDepthRef.current = Math.max(
+          0,
+          remoteApplyDepthRef.current - 1
+        );
+      }
+    };
+
+    const handleYDocUpdate = (_update: Uint8Array, origin: unknown) => {
+      if (cancelled) return;
+      const isRemote = origin === REMOTE_ORIGIN;
+      const isUndoRedo = origin instanceof Y.UndoManager;
+      if (!isRemote && !isUndoRedo) return;
+
+      if (syncTimer !== null) {
+        clearTimeout(syncTimer);
+      }
+      syncTimer = setTimeout(() => {
+        syncTimer = null;
+        emitSerializedMarkdown(isRemote);
+      }, 200);
+    };
+
+    provider.doc.on('beforeTransaction', handleBeforeYTransaction);
+    provider.doc.on('afterTransaction', handleAfterYTransaction);
+    provider.doc.on('update', handleYDocUpdate);
+    provider.connect();
+
+    return () => {
+      cancelled = true;
+      if (syncTimer !== null) {
+        clearTimeout(syncTimer);
+        syncTimer = null;
+      }
+      provider.doc.off('beforeTransaction', handleBeforeYTransaction);
+      provider.doc.off('afterTransaction', handleAfterYTransaction);
+      provider.doc.off('update', handleYDocUpdate);
+      if (activeEditor.status === EditorStatus.Created) {
+        try {
+          activeEditor.action((ctx: any) => {
+            let wasFocused = false;
+            let prevAnchor = 1;
+            let prevHead = 1;
+            try {
+              const view = ctx.get(editorViewCtx);
+              wasFocused =
+                Boolean(view) &&
+                (view.hasFocus() ||
+                  (typeof document !== 'undefined' &&
+                    document.activeElement === view.dom));
+              prevAnchor = view?.state?.selection?.anchor ?? 1;
+              prevHead = view?.state?.selection?.head ?? 1;
+              const serialize = ctx.get(serializerCtx);
+              latestInboundContentRef.current = serialize(view.state.doc);
+            } catch {
+              // Ignore if view unavailable
+            }
+            ctx.get(collabServiceCtx).disconnect();
+            try {
+              const updatedView = ctx.get(editorViewCtx);
+              const docSize = updatedView.state.doc.content.size;
+              if (docSize > 0) {
+                const clampedAnchor = Math.min(
+                  Math.max(1, prevAnchor),
+                  docSize
+                );
+                const clampedHead = Math.min(Math.max(1, prevHead), docSize);
+                const $anchor = updatedView.state.doc.resolve(clampedAnchor);
+                const $head = updatedView.state.doc.resolve(clampedHead);
+                updatedView.dispatch(
+                  updatedView.state.tr.setSelection(
+                    TextSelection.between($anchor, $head)
+                  )
+                );
+              }
+              if (wasFocused) {
+                updatedView.focus();
+              }
+            } catch {
+              // Ignore if view unavailable
+            }
+          });
+        } catch {
+          // Ignore if editor already destroyed
+        }
+      }
+      provider.destroy();
+    };
+  }, [
+    activeEditor,
+    collabEnabled,
+    collabUrl,
+    collabWorkspaceId,
+    collabFilePath,
+  ]);
+
+  return (
+    <>
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="image/*"
+        multiple
+        hidden
+        onChange={(event) => {
+          const files = Array.from(event.target.files ?? []);
+          void insertUploadedImages(files);
+        }}
+      />
+
+      {slashMenuElement
+        ? createPortal(
+            <div
+              className="milkdown-slash-menu-panel"
+              role="listbox"
+              aria-label="Editor commands"
+            >
+              {filteredSlashCommands.map((command, index) => (
+                <button
+                  key={command.id}
+                  type="button"
+                  role="option"
+                  aria-selected={selectedSlashIndex === index}
+                  className="milkdown-slash-menu-item"
+                  data-active={selectedSlashIndex === index ? 'true' : 'false'}
+                  onMouseDown={(event) => {
+                    event.preventDefault();
+                    setSelectedSlashIndex(index);
+                    runSlashCommand(command.id);
+                  }}
+                  onMouseEnter={() => setSelectedSlashIndex(index)}
+                >
+                  <span className="milkdown-slash-menu-title">
+                    {command.title}
+                  </span>
+                  <span className="milkdown-slash-menu-description">
+                    {command.description}
+                  </span>
+                </button>
+              ))}
+            </div>,
+            slashMenuElement
+          )
+        : null}
+
+      {editable && imageToolbarElement && selectedImage
+        ? createPortal(
+            <div
+              className="milkdown-image-toolbar-panel"
+              role="toolbar"
+              aria-label="Image controls"
+              onMouseDown={(event) => event.preventDefault()}
+            >
+              <div
+                className="milkdown-image-toolbar-group"
+                aria-label="Image size"
+              >
+                {IMAGE_SIZE_OPTIONS.map((option) => (
+                  <button
+                    key={option.value}
+                    type="button"
+                    className="milkdown-image-toolbar-button"
+                    data-active={
+                      selectedImage.size === option.value ? 'true' : 'false'
+                    }
+                    onMouseDown={(event) => {
+                      event.preventDefault();
+                      applySelectedImagePresentation({ size: option.value });
+                    }}
+                  >
+                    {option.label}
+                  </button>
+                ))}
+              </div>
+
+              <div
+                className="milkdown-image-toolbar-separator"
+                aria-hidden="true"
+              />
+
+              <div
+                className="milkdown-image-toolbar-group"
+                aria-label="Image alignment"
+              >
+                {IMAGE_ALIGNMENT_OPTIONS.map((option) => (
+                  <button
+                    key={option.value}
+                    type="button"
+                    className="milkdown-image-toolbar-button"
+                    data-active={
+                      selectedImage.align === option.value ? 'true' : 'false'
+                    }
+                    onMouseDown={(event) => {
+                      event.preventDefault();
+                      applySelectedImagePresentation({ align: option.value });
+                    }}
+                  >
+                    {option.label}
+                  </button>
+                ))}
+              </div>
+            </div>,
+            imageToolbarElement
+          )
+        : null}
+
+      {uploadError ? (
+        <div className="milkdown-upload-error" role="alert">
+          {uploadError}
+        </div>
+      ) : null}
+
+      {pageLinkPicker && pageContext ? (
+        <PageLinkPicker
+          workspaceId={pageContext.workspaceId}
+          fromFilePath={pageContext.filePath}
+          excludePageId={pageContext.pageId}
+          position={{ left: pageLinkPicker.left, top: pageLinkPicker.top }}
+          onSelect={insertPageLink}
+          onClose={() => {
+            setPageLinkPicker(null);
+            const editor = getLiveEditor();
+            if (editor) {
+              try {
+                editor.action((ctx: any) => {
+                  ctx.get(editorViewCtx).focus();
+                });
+              } catch {
+                // Ignore if editor unmounted
+              }
+            }
+          }}
+        />
+      ) : null}
+
+      <Milkdown />
+
+      <TableHoverControls editable={editable} />
+    </>
+  );
+}
+
+export const MilkdownEditor = memo(function MilkdownEditor({
+  content,
+  onChange,
+  editable = true,
+  className,
+  onEditorReady,
+  onCollabStatusChange,
+  onCollabPeersChange,
+  onDocReset,
+  pageContext,
+}: MilkdownEditorProps) {
+  const router = useRouter();
+  const params = useParams();
+  const workspaceSlug =
+    typeof params?.workspaceSlug === 'string' ? params.workspaceSlug : null;
+  const utils = trpc.useUtils();
+
+  const handleClick = useCallback(
+    async (event: React.MouseEvent<HTMLDivElement>) => {
+      const anchor = (event.target as HTMLElement | null)?.closest('a');
+      if (!(anchor instanceof HTMLAnchorElement)) return;
+
+      const rawHref = anchor.getAttribute('href');
+      if (!rawHref) return;
+
+      const safeHref = sanitizeLinkHref(rawHref);
+      if (!safeHref) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
+
+      // Only intercept relative .md links (workspace-internal page links).
+      if (
+        safeHref.startsWith('http://') ||
+        safeHref.startsWith('https://') ||
+        safeHref.startsWith('mailto:') ||
+        safeHref.startsWith('#') ||
+        safeHref.startsWith('/api/')
+      ) {
+        return;
+      }
+
+      const { path, id } = stripPageLinkQuery(safeHref);
+      if (!path.endsWith('.md')) return;
+      if (!pageContext || !workspaceSlug) return;
+
+      event.preventDefault();
+      event.stopPropagation();
+
+      // Prefer id-based resolution (stable across renames). Fall back to
+      // resolving the relative path against the current page.
+      let targetFilePath: string | null = null;
+      if (id) {
+        try {
+          const row = await utils.page.getFilePathById.fetch({
+            workspaceId: pageContext.workspaceId,
+            pageId: id,
+          });
+          targetFilePath = row?.filePath ?? null;
+        } catch {
+          targetFilePath = null;
+        }
+      }
+      if (!targetFilePath) {
+        targetFilePath = resolveFromPage(pageContext.filePath, path);
+      }
+      if (!targetFilePath) return;
+
+      const inAppPath = targetFilePath.replace(/\.md$/, '');
+      router.push(`/${workspaceSlug}/${inAppPath}`);
+    },
+    [pageContext, router, utils, workspaceSlug]
+  );
+
+  return (
+    <MilkdownProvider>
+      <div
+        className={`milkdown-editor-wrapper ${className ?? ''}`}
+        onClickCapture={handleClick}
+      >
+        <MilkdownEditorInner
+          content={content}
+          onChange={onChange}
+          editable={editable}
+          onEditorReady={onEditorReady}
+          onCollabStatusChange={onCollabStatusChange}
+          onCollabPeersChange={onCollabPeersChange}
+          onDocReset={onDocReset}
+          pageContext={pageContext}
+        />
+      </div>
+    </MilkdownProvider>
+  );
+});

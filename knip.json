@@ -1,0 +1,58 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "workspaces": {
+    ".": {
+      "entry": ["scripts/*.ts"],
+      "project": ["scripts/**/*.ts"],
+      "ignoreDependencies": ["drizzle-orm", "pg"]
+    },
+    "apps/web": {
+      "entry": [
+        "app/**/{page,layout,loading,error,not-found,route,robots,sitemap,manifest,opengraph-image,twitter-image,icon,apple-icon,default}.{ts,tsx}"
+      ],
+      "project": ["**/*.{ts,tsx}", "!.next/**", "!node_modules/**"],
+      "ignoreDependencies": [
+        "tailwindcss",
+        "server-only",
+        "@aws-sdk/client-ses",
+        "@dnd-kit/sortable",
+        "@dnd-kit/utilities",
+        "@milkdown/ctx",
+        "@milkdown/plugin-block",
+        "@milkdown/plugin-cursor",
+        "@milkdown/plugin-tooltip",
+        "@milkdown/theme-nord",
+        "@prosemirror-adapter/react",
+        "@radix-ui/react-avatar",
+        "@radix-ui/react-popover",
+        "@radix-ui/react-scroll-area",
+        "@radix-ui/react-separator",
+        "@radix-ui/react-tooltip",
+        "zustand"
+      ]
+    },
+    "apps/collab": {
+      "ignoreDependencies": [
+        "@hocuspocus/extension-database",
+        "@hocuspocus/extension-redis",
+        "@nogaps/storage",
+        "@nogaps/markdown"
+      ]
+    },
+    "packages/db": {
+      "ignore": ["drizzle.config.ts"],
+      "ignoreDependencies": ["zod"],
+      "drizzle": false
+    },
+    "packages/markdown": {
+      "ignoreDependencies": ["remark-stringify"]
+    },
+    "packages/permissions": {
+      "ignoreDependencies": ["@nogaps/db"]
+    },
+    "packages/storage": {
+      "ignoreDependencies": ["zod"]
+    }
+  },
+  "ignore": ["tests/security/**"]
+}

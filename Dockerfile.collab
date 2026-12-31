@@ -1,0 +1,108 @@
+# syntax=docker/dockerfile:1
+
+# ── Base ────────────────────────────────────────────────────────────
+FROM node:22-slim AS base
+RUN corepack enable pnpm
+WORKDIR /app
+
+# ── Prune ── turbo prune creates a minimal workspace for @nogaps/collab
+FROM base AS pruner
+RUN npm i -g turbo@^2
+COPY . .
+RUN turbo prune @nogaps/collab --docker
+
+# ── Install ─────────────────────────────────────────────────────────
+FROM base AS installer
+COPY --from=pruner /app/out/json/ .
+RUN pnpm install --frozen-lockfile
+
+# ── Build ───────────────────────────────────────────────────────────
+FROM base AS builder
+COPY --from=installer /app/ .
+COPY --from=pruner /app/out/full/ .
+COPY --from=pruner /app/tsconfig.base.json .
+RUN pnpm turbo build --filter=@nogaps/collab
+
+# ── Production dependencies & minimal runtime bundle ────────────────
+FROM base AS prod-deps
+COPY --from=pruner /app/out/json/ .
+RUN pnpm install --prod --frozen-lockfile --ignore-scripts
+
+FROM prod-deps AS packager
+COPY --from=builder /app/apps/collab/dist /tmp/built-collab/dist
+COPY --from=builder /app/packages /tmp/built-packages
+RUN mkdir -p /runtime/apps/collab /runtime/packages && \
+    cp /app/package.json /app/pnpm-workspace.yaml /runtime/ && \
+    cp -a /app/node_modules /runtime/node_modules && \
+    cp /app/apps/collab/package.json /runtime/apps/collab/ && \
+    cp -a /app/apps/collab/node_modules /runtime/apps/collab/node_modules && \
+    cp -a /tmp/built-collab/dist /runtime/apps/collab/dist && \
+    for pkg in /app/packages/*; do \
+      name="$(basename "$pkg")"; \
+      mkdir -p "/runtime/packages/$name"; \
+      cp "$pkg/package.json" "/runtime/packages/$name/"; \
+      if [ -d "$pkg/node_modules" ]; then cp -a "$pkg/node_modules" "/runtime/packages/$name/node_modules"; fi; \
+      if [ -d "/tmp/built-packages/$name/dist" ]; then cp -a "/tmp/built-packages/$name/dist" "/runtime/packages/$name/dist"; fi; \
+    done && \
+    node -e ' \
+      const fs = require("fs"); \
+      const path = require("path"); \
+      for (const name of fs.readdirSync("/runtime/packages")) { \
+        const dir = path.join("/runtime/packages", name); \
+        const pkgPath = path.join(dir, "package.json"); \
+        if (fs.existsSync(pkgPath) && fs.existsSync(path.join(dir, "dist", "index.js"))) { \
+          const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8")); \
+          if (pkg.main === "src/index.ts") { \
+            pkg.main = "dist/index.js"; \
+            fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + "\n"); \
+          } \
+        } \
+      } \
+    '
+
+# ── Runner ──────────────────────────────────────────────────────────
+FROM node:22-slim AS runner
+WORKDIR /app
+
+ENV NODE_ENV=production
+
+RUN addgroup --system --gid 1001 nodejs && \
+    adduser --system --uid 1001 hocuspocus
+
+COPY --from=packager --chown=root:root /runtime/ ./
+
+# AWS RDS CA bundle — downloaded over HTTPS and verified for SHA-256 + X.509 validity
+ARG RDS_CA_BUNDLE_SHA256=""
+RUN mkdir -p /app/certs && \
+    RDS_CA_BUNDLE_SHA256="${RDS_CA_BUNDLE_SHA256}" node -e ' \
+      const fs = require("fs"); \
+      const crypto = require("crypto"); \
+      (async () => { \
+        const url = "https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem"; \
+        const res = await fetch(url); \
+        if (!res.ok) throw new Error(`Failed to fetch RDS CA bundle: HTTP ${res.status}`); \
+        const buf = Buffer.from(await res.arrayBuffer()); \
+        const sha256 = crypto.createHash("sha256").update(buf).digest("hex"); \
+        const expected = (process.env.RDS_CA_BUNDLE_SHA256 || "").trim().toLowerCase(); \
+        if (expected) { \
+          if (!/^[a-f0-9]{64}$/.test(expected)) throw new Error("Invalid RDS_CA_BUNDLE_SHA256 format"); \
+          if (sha256 !== expected) throw new Error(`RDS CA bundle SHA-256 mismatch: expected ${expected}, got ${sha256}`); \
+        } \
+        const pemText = buf.toString("utf8"); \
+        const certs = pemText.match(/-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/g) || []; \
+        if (certs.length === 0) throw new Error("RDS CA bundle contains no PEM certificates"); \
+        for (const pem of certs) new crypto.X509Certificate(pem); \
+        fs.writeFileSync("/app/certs/rds-global-bundle.pem", buf, { mode: 0o444 }); \
+        console.log(`Verified RDS CA bundle (${certs.length} certs, sha256=${sha256})`); \
+      })().catch((err) => { console.error(err); process.exit(1); }); \
+    ' && \
+    chmod -R go-w /app && \
+    mkdir -p /data/repos && \
+    chown -R hocuspocus:nodejs /data
+
+ENV NODE_EXTRA_CA_CERTS=/app/certs/rds-global-bundle.pem
+
+USER hocuspocus
+EXPOSE 3001
+
+CMD ["node", "apps/collab/dist/server.js"]

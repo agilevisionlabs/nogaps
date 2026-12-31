@@ -1,0 +1,532 @@
+'use client';
+
+import { useState } from 'react';
+import { trpc } from '@/lib/trpc';
+import { cn } from '@/lib/cn';
+import {
+  Trash2,
+  CheckCircle2,
+  RotateCcw,
+  ThumbsUp,
+  Reply,
+  Pencil,
+  Loader2,
+} from 'lucide-react';
+
+export interface CommentReaction {
+  emoji: string;
+  count: number;
+  reactedByMe: boolean;
+}
+
+export interface CommentItem {
+  id: string;
+  pageId: string;
+  parentId: string | null;
+  authorId: string;
+  authorName: string | null;
+  authorAvatar: string | null;
+  blockId: string | null;
+  body: string;
+  resolvedAt: Date | null;
+  resolvedBy: string | null;
+  deletedAt?: Date | null;
+  createdAt: Date | null;
+  reactions?: CommentReaction[];
+}
+
+interface CommentThreadProps {
+  comment: CommentItem;
+  workspaceId: string;
+  allComments: CommentItem[];
+  currentUserId: string;
+}
+
+const THUMBS_UP_EMOJI = '\uD83D\uDC4D';
+
+function formatTimestamp(date: Date | null): string {
+  if (!date) return '';
+  const d = new Date(date);
+  const now = new Date();
+  const diffMs = now.getTime() - d.getTime();
+  const diffMin = Math.floor(diffMs / 60000);
+  const diffHr = Math.floor(diffMin / 60);
+  const diffDay = Math.floor(diffHr / 24);
+
+  if (diffMin < 1) return 'just now';
+  if (diffMin < 60) return `${diffMin}m ago`;
+  if (diffHr < 24) return `${diffHr}h ago`;
+  if (diffDay < 7) return `${diffDay}d ago`;
+  return d.toLocaleDateString();
+}
+
+function AuthorAvatar({
+  name,
+  avatarUrl,
+}: {
+  name: string | null;
+  avatarUrl: string | null;
+}) {
+  if (avatarUrl) {
+    return (
+      <img
+        src={avatarUrl}
+        alt={name ?? 'User'}
+        className="h-7 w-7 rounded-full object-cover"
+      />
+    );
+  }
+
+  return (
+    <div
+      className="flex h-7 w-7 items-center justify-center rounded-full text-xs font-medium"
+      style={{
+        backgroundColor: 'var(--bg-secondary)',
+        color: 'var(--text-secondary)',
+      }}
+    >
+      {(name ?? 'U')[0]?.toUpperCase()}
+    </div>
+  );
+}
+
+export function CommentThread({
+  comment,
+  workspaceId,
+  allComments,
+  currentUserId,
+}: CommentThreadProps) {
+  const [showReplyForm, setShowReplyForm] = useState(false);
+  const [replyBody, setReplyBody] = useState('');
+  const [isEditing, setIsEditing] = useState(false);
+  const [editBody, setEditBody] = useState(comment.body);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+
+  const utils = trpc.useUtils();
+  const isDeleted = Boolean(comment.deletedAt);
+  const isResolved = !isDeleted && Boolean(comment.resolvedAt);
+  const isOwn = comment.authorId === currentUserId;
+  const isRoot = !comment.parentId;
+  const children = allComments.filter((c) => c.parentId === comment.id);
+
+  const invalidateCommentsAndPage = () => {
+    utils.comment.list.invalidate();
+    utils.page.getByPath.invalidate();
+  };
+
+  const createComment = trpc.comment.create.useMutation({
+    onSuccess: () => {
+      invalidateCommentsAndPage();
+      setReplyBody('');
+      setShowReplyForm(false);
+    },
+  });
+
+  const updateComment = trpc.comment.update.useMutation({
+    onSuccess: () => {
+      utils.comment.list.invalidate();
+      setIsEditing(false);
+    },
+  });
+
+  const resolveComment = trpc.comment.resolve.useMutation({
+    onSuccess: () => {
+      utils.comment.list.invalidate();
+    },
+  });
+
+  const reopenComment = trpc.comment.reopen.useMutation({
+    onSuccess: () => {
+      utils.comment.list.invalidate();
+    },
+  });
+
+  const deleteComment = trpc.comment.delete.useMutation({
+    onSuccess: () => {
+      setConfirmingDelete(false);
+      invalidateCommentsAndPage();
+    },
+  });
+
+  const addReaction = trpc.comment.addReaction.useMutation({
+    onSuccess: () => {
+      utils.comment.list.invalidate();
+    },
+  });
+
+  const removeReaction = trpc.comment.removeReaction.useMutation({
+    onSuccess: () => {
+      utils.comment.list.invalidate();
+    },
+  });
+
+  function handleReply(e: React.FormEvent) {
+    e.preventDefault();
+    if (!replyBody.trim() || isDeleted) return;
+    createComment.mutate({
+      workspaceId,
+      pageId: comment.pageId,
+      parentId: comment.id,
+      body: replyBody.trim(),
+    });
+  }
+
+  function handleEditSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editBody.trim() || isDeleted) return;
+    updateComment.mutate({
+      workspaceId,
+      commentId: comment.id,
+      body: editBody.trim(),
+    });
+  }
+
+  function handleToggleReaction(emoji: string, reactedByMe: boolean) {
+    if (isDeleted) return;
+    if (reactedByMe) {
+      removeReaction.mutate({ workspaceId, commentId: comment.id, emoji });
+    } else {
+      addReaction.mutate({ workspaceId, commentId: comment.id, emoji });
+    }
+  }
+
+  const reactions = comment.reactions ?? [];
+  const thumbsReaction = reactions.find((r) => r.emoji === THUMBS_UP_EMOJI);
+  const otherReactions = reactions.filter((r) => r.emoji !== THUMBS_UP_EMOJI);
+  const reactionPending = addReaction.isPending || removeReaction.isPending;
+
+  return (
+    <div className={cn('group', isResolved && 'opacity-70')}>
+      {/* Comment body */}
+      <div className="flex gap-2.5">
+        <AuthorAvatar
+          name={isDeleted ? '?' : comment.authorName}
+          avatarUrl={isDeleted ? null : comment.authorAvatar}
+        />
+
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <span
+              className="text-sm font-medium"
+              style={{
+                color: isDeleted
+                  ? 'var(--text-tertiary)'
+                  : 'var(--text-primary)',
+              }}
+            >
+              {isDeleted
+                ? 'Deleted user'
+                : (comment.authorName ?? 'Unknown user')}
+            </span>
+            <span className="text-xs" style={{ color: 'var(--text-tertiary)' }}>
+              {formatTimestamp(comment.createdAt)}
+            </span>
+            {isResolved && (
+              <span
+                className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium"
+                style={{
+                  backgroundColor: 'var(--teal-bg)',
+                  color: 'var(--teal-text)',
+                }}
+              >
+                <CheckCircle2 className="h-3 w-3" />
+                Resolved
+              </span>
+            )}
+          </div>
+
+          {isDeleted ? (
+            <p
+              className="mt-0.5 text-sm italic"
+              style={{ color: 'var(--text-tertiary)' }}
+            >
+              [Deleted comment]
+            </p>
+          ) : isEditing ? (
+            <form onSubmit={handleEditSubmit} className="mt-1.5">
+              <textarea
+                value={editBody}
+                onChange={(e) => setEditBody(e.target.value)}
+                rows={2}
+                autoFocus
+                aria-label="Edit comment"
+                className="block w-full rounded-md border px-3 py-2 text-sm shadow-sm focus:outline-none focus:ring-1"
+                style={{
+                  borderColor: 'var(--border-mid)',
+                  backgroundColor: 'var(--bg-primary)',
+                  color: 'var(--text-primary)',
+                }}
+              />
+              <div className="mt-2 flex items-center gap-2">
+                <button
+                  type="submit"
+                  disabled={updateComment.isPending || !editBody.trim()}
+                  className="rounded-md px-3 py-1 text-xs font-medium text-white disabled:opacity-50"
+                  style={{ backgroundColor: 'var(--accent)' }}
+                >
+                  {updateComment.isPending ? 'Saving...' : 'Save'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsEditing(false);
+                    setEditBody(comment.body);
+                  }}
+                  className="rounded-md px-3 py-1 text-xs"
+                  style={{ color: 'var(--text-tertiary)' }}
+                >
+                  Cancel
+                </button>
+              </div>
+              {updateComment.error && (
+                <p className="mt-1 text-xs text-red-600">
+                  {updateComment.error.message}
+                </p>
+              )}
+            </form>
+          ) : (
+            <p
+              className={cn(
+                'mt-0.5 whitespace-pre-wrap text-sm',
+                isResolved && 'line-through'
+              )}
+              style={{ color: 'var(--text-secondary)' }}
+            >
+              {comment.body}
+            </p>
+          )}
+
+          {/* Action buttons (hidden for tombstoned comments) */}
+          {!isDeleted && (
+            <div className="mt-1.5 flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                onClick={() =>
+                  handleToggleReaction(
+                    THUMBS_UP_EMOJI,
+                    Boolean(thumbsReaction?.reactedByMe)
+                  )
+                }
+                disabled={reactionPending}
+                aria-label={
+                  thumbsReaction?.reactedByMe
+                    ? 'Remove like reaction'
+                    : 'Like comment'
+                }
+                aria-pressed={Boolean(thumbsReaction?.reactedByMe)}
+                className="inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-xs transition-colors"
+                style={{
+                  backgroundColor: thumbsReaction?.reactedByMe
+                    ? 'var(--accent-light)'
+                    : 'transparent',
+                  color: thumbsReaction?.reactedByMe
+                    ? 'var(--accent)'
+                    : 'var(--text-tertiary)',
+                }}
+              >
+                <ThumbsUp className="h-3 w-3" />
+                {(thumbsReaction?.count ?? 0) > 0 && (
+                  <span>{thumbsReaction?.count}</span>
+                )}
+              </button>
+
+              {otherReactions.map((r) => (
+                <button
+                  key={r.emoji}
+                  type="button"
+                  onClick={() => handleToggleReaction(r.emoji, r.reactedByMe)}
+                  disabled={reactionPending}
+                  aria-label={`Reaction ${r.emoji} (${r.count})`}
+                  aria-pressed={r.reactedByMe}
+                  className="inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-xs"
+                  style={{
+                    backgroundColor: r.reactedByMe
+                      ? 'var(--accent-light)'
+                      : 'var(--bg-secondary)',
+                    color: r.reactedByMe
+                      ? 'var(--accent)'
+                      : 'var(--text-secondary)',
+                  }}
+                >
+                  <span>{r.emoji}</span>
+                  <span>{r.count}</span>
+                </button>
+              ))}
+
+              <button
+                type="button"
+                onClick={() => setShowReplyForm(!showReplyForm)}
+                aria-label="Reply to comment"
+                className="flex items-center gap-1 text-xs hover:text-[var(--text-secondary)]"
+                style={{ color: 'var(--text-tertiary)' }}
+              >
+                <Reply className="h-3 w-3" />
+                <span>Reply</span>
+              </button>
+
+              {isOwn && !isEditing && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditBody(comment.body);
+                    setIsEditing(true);
+                  }}
+                  aria-label="Edit comment"
+                  className="flex items-center gap-1 text-xs hover:text-[var(--text-secondary)]"
+                  style={{ color: 'var(--text-tertiary)' }}
+                >
+                  <Pencil className="h-3 w-3" />
+                  <span>Edit</span>
+                </button>
+              )}
+
+              {isRoot && !isResolved && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    resolveComment.mutate({
+                      workspaceId,
+                      commentId: comment.id,
+                    })
+                  }
+                  disabled={resolveComment.isPending}
+                  aria-label="Resolve comment thread"
+                  className="flex items-center gap-1 text-xs hover:text-[var(--teal-text)]"
+                  style={{ color: 'var(--text-tertiary)' }}
+                >
+                  <CheckCircle2 className="h-3 w-3" />
+                  <span>Resolve</span>
+                </button>
+              )}
+
+              {isRoot && isResolved && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    reopenComment.mutate({ workspaceId, commentId: comment.id })
+                  }
+                  disabled={reopenComment.isPending}
+                  aria-label="Reopen comment thread"
+                  className="flex items-center gap-1 text-xs hover:text-[var(--text-primary)]"
+                  style={{ color: 'var(--text-tertiary)' }}
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  <span>Reopen</span>
+                </button>
+              )}
+
+              {isOwn &&
+                (confirmingDelete ? (
+                  <span className="inline-flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        deleteComment.mutate({
+                          workspaceId,
+                          commentId: comment.id,
+                        })
+                      }
+                      disabled={deleteComment.isPending}
+                      className="rounded px-1.5 py-0.5 text-xs font-medium text-red-600 hover:bg-red-50 disabled:opacity-50"
+                    >
+                      {deleteComment.isPending
+                        ? 'Deleting...'
+                        : 'Confirm delete'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmingDelete(false)}
+                      disabled={deleteComment.isPending}
+                      className="text-xs"
+                      style={{ color: 'var(--text-tertiary)' }}
+                    >
+                      Cancel
+                    </button>
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmingDelete(true)}
+                    disabled={deleteComment.isPending}
+                    aria-label="Delete comment"
+                    className="flex items-center gap-1 text-xs hover:text-red-600"
+                    style={{ color: 'var(--text-tertiary)' }}
+                  >
+                    <Trash2 className="h-3 w-3" />
+                    <span>Delete</span>
+                  </button>
+                ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Reply form */}
+      {showReplyForm && !isDeleted && (
+        <form onSubmit={handleReply} className="ml-9 mt-3">
+          <textarea
+            value={replyBody}
+            onChange={(e) => setReplyBody(e.target.value)}
+            placeholder="Write a reply..."
+            rows={2}
+            autoFocus
+            className="block w-full rounded-md border px-3 py-2 text-sm shadow-sm focus:outline-none focus:ring-1"
+            style={{
+              borderColor: 'var(--border-mid)',
+              backgroundColor: 'var(--bg-primary)',
+              color: 'var(--text-primary)',
+            }}
+          />
+          <div className="mt-2 flex items-center gap-2">
+            <button
+              type="submit"
+              disabled={createComment.isPending || !replyBody.trim()}
+              className="rounded-md px-3 py-1 text-xs font-medium text-white disabled:opacity-50"
+              style={{ backgroundColor: 'var(--accent)' }}
+            >
+              {createComment.isPending ? (
+                <Loader2 className="h-3 w-3 animate-spin" />
+              ) : (
+                'Reply'
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setShowReplyForm(false);
+                setReplyBody('');
+              }}
+              className="rounded-md px-3 py-1 text-xs"
+              style={{ color: 'var(--text-tertiary)' }}
+            >
+              Cancel
+            </button>
+          </div>
+          {createComment.error && (
+            <p className="mt-1 text-xs text-red-600">
+              {createComment.error.message}
+            </p>
+          )}
+        </form>
+      )}
+
+      {/* Child comments (replies) */}
+      {children.length > 0 && (
+        <div
+          className="ml-9 mt-3 space-y-3 border-l-2 pl-4"
+          style={{ borderColor: 'var(--border-weak)' }}
+        >
+          {children.map((child) => (
+            <CommentThread
+              key={child.id}
+              comment={child}
+              workspaceId={workspaceId}
+              allComments={allComments}
+              currentUserId={currentUserId}
+            />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}

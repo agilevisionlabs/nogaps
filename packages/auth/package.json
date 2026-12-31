@@ -1,0 +1,26 @@
+{
+  "name": "@nogaps/auth",
+  "version": "0.1.0",
+  "license": "AGPL-3.0-only",
+  "private": true,
+  "type": "module",
+  "main": "src/index.ts",
+  "scripts": {
+    "build": "tsup src/index.ts --format esm",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@auth/drizzle-adapter": "^1.7.0",
+    "@aws-sdk/client-ses": "^3.700.0",
+    "@nogaps/db": "workspace:*",
+    "@nogaps/shared": "workspace:*",
+    "next-auth": "5.0.0-beta.30",
+    "nodemailer": "^7.0.7"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/nodemailer": "^8.0.2",
+    "tsup": "^8.3.0",
+    "typescript": "^5.7.0"
+  }
+}
