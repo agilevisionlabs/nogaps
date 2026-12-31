@@ -454,18 +454,18 @@ export async function getUserAccessScope(
     };
   }
 
-  const [memberSpaceRows, openSpaceRows, grantedPages] = await Promise.all([
-    db
-      .select({ spaceId: spaceMembers.spaceId })
-      .from(spaceMembers)
-      .where(
-        and(
-          eq(spaceMembers.workspaceId, input.workspaceId),
-          eq(spaceMembers.userId, input.userId)
-        )
-      ),
+  const memberSpaceRows = await db
+    .select({ spaceId: spaceMembers.spaceId })
+    .from(spaceMembers)
+    .where(
+      and(
+        eq(spaceMembers.workspaceId, input.workspaceId),
+        eq(spaceMembers.userId, input.userId)
+      )
+    );
+  const openSpaceRows =
     input.userRole === 'member'
-      ? db
+      ? await db
           .select({ id: spaces.id })
           .from(spaces)
           .where(
@@ -474,9 +474,12 @@ export async function getUserAccessScope(
               eq(spaces.visibility, 'open')
             )
           )
-      : Promise.resolve([]),
-    getGrantedPagesAndDescendants(db, input.workspaceId, input.userId),
-  ]);
+      : [];
+  const grantedPages = await getGrantedPagesAndDescendants(
+    db,
+    input.workspaceId,
+    input.userId
+  );
 
   const fullSpaceIds = new Set<string>();
   for (const row of openSpaceRows) {
@@ -747,15 +750,19 @@ export async function requirePageAccessById(
       return { ...row, effectiveLevel: 'admin' };
     }
 
-    const [spaceRole, pageRole] = await Promise.all([
-      getSpaceRole(db, input.workspaceId, row.space.id, input.userId),
-      getPageAncestorPermission(
-        db,
-        input.workspaceId,
-        input.pageId,
-        input.userId
-      ),
-    ]);
+    // Sequential awaits avoid uncoordinated concurrent queries on a shared pg.Client
+    const spaceRole = await getSpaceRole(
+      db,
+      input.workspaceId,
+      row.space.id,
+      input.userId
+    );
+    const pageRole = await getPageAncestorPermission(
+      db,
+      input.workspaceId,
+      input.pageId,
+      input.userId
+    );
 
     const effectiveLevel = resolveEffectiveLevel({
       workspaceRole: input.userRole,
@@ -801,15 +808,19 @@ export async function requirePageAccessByPath(
       return { ...row, effectiveLevel: 'admin' };
     }
 
-    const [spaceRole, pageRole] = await Promise.all([
-      getSpaceRole(db, input.workspaceId, row.space.id, input.userId),
-      getPageAncestorPermission(
-        db,
-        input.workspaceId,
-        row.page.id,
-        input.userId
-      ),
-    ]);
+    // Sequential awaits avoid uncoordinated concurrent queries on a shared pg.Client
+    const spaceRole = await getSpaceRole(
+      db,
+      input.workspaceId,
+      row.space.id,
+      input.userId
+    );
+    const pageRole = await getPageAncestorPermission(
+      db,
+      input.workspaceId,
+      row.page.id,
+      input.userId
+    );
 
     const effectiveLevel = resolveEffectiveLevel({
       workspaceRole: input.userRole,
@@ -870,26 +881,24 @@ export async function requirePageAccessByIds(input: {
       }));
     }
 
-    // Preload space roles and page ancestor permissions in single batched queries
+    // Preload space roles and page ancestor permissions sequentially on the shared pg.Client
     const spaceIds = [...new Set(rows.map((r) => r.space.id))];
-    const [spaceMemberRows, pageRolesById] = await Promise.all([
-      db
-        .select({ spaceId: spaceMembers.spaceId, role: spaceMembers.role })
-        .from(spaceMembers)
-        .where(
-          and(
-            eq(spaceMembers.workspaceId, input.workspaceId),
-            eq(spaceMembers.userId, input.userId),
-            inArray(spaceMembers.spaceId, spaceIds)
-          )
-        ),
-      getPageAncestorPermissionsBatch(
-        db,
-        input.workspaceId,
-        uniquePageIds,
-        input.userId
-      ),
-    ]);
+    const spaceMemberRows = await db
+      .select({ spaceId: spaceMembers.spaceId, role: spaceMembers.role })
+      .from(spaceMembers)
+      .where(
+        and(
+          eq(spaceMembers.workspaceId, input.workspaceId),
+          eq(spaceMembers.userId, input.userId),
+          inArray(spaceMembers.spaceId, spaceIds)
+        )
+      );
+    const pageRolesById = await getPageAncestorPermissionsBatch(
+      db,
+      input.workspaceId,
+      uniquePageIds,
+      input.userId
+    );
     const spaceRolesById = new Map<string, SpaceRole>(
       spaceMemberRows.map((r) => [r.spaceId, r.role as SpaceRole])
     );

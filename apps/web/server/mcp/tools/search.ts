@@ -13,30 +13,38 @@ import {
   errorText,
   jsonText,
   runWithWorkspace,
-  type ToolRunCtx,
+  runWithWorkspaceSession,
+  type ToolSessionCtx,
 } from '../runtime';
 
 async function loadPageContent(
-  ctx: ToolRunCtx,
+  ctx: ToolSessionCtx,
   pageId: string
 ): Promise<{ title: string; content: string } | null> {
-  let page;
-  try {
-    ({ page } = await requirePageAccessById({
-      workspaceId: ctx.workspaceId,
-      userId: ctx.userId,
-      userRole: ctx.userRole,
-      pageId,
-      action: 'view_page',
-    }));
-  } catch {
-    return null;
-  }
+  const lookup = await ctx.withDb(async (db) => {
+    const workspace = await ctx.getWorkspace(db);
+    try {
+      const { page } = await requirePageAccessById({
+        workspaceId: ctx.workspaceId,
+        userId: ctx.userId,
+        userRole: ctx.userRole,
+        pageId,
+        action: 'view_page',
+      });
+      return { page, workspace };
+    } catch {
+      return null;
+    }
+  });
+
+  if (!lookup) return null;
 
   const { parsePage } = await import('@nogaps/markdown');
-  const raw = await ctx.storage().readFile(page.filePath);
+  const raw = await ctx
+    .storage(lookup.workspace)
+    .readFile(lookup.page.filePath);
   const parsed = parsePage(raw.toString('utf-8'));
-  return { title: page.title, content: parsed.content };
+  return { title: lookup.page.title, content: parsed.content };
 }
 
 function escapeRegex(s: string): string {
@@ -117,7 +125,7 @@ export function registerSearchTools(server: McpServer) {
       annotations: { readOnlyHint: true },
     },
     async ({ id, lines }, { authInfo }) =>
-      runWithWorkspace(authInfo, async (ctx) => {
+      runWithWorkspaceSession(authInfo, async (ctx) => {
         const page = await loadPageContent(ctx, id);
         if (!page) return errorText('Page not found');
         const split = page.content.split('\n');
@@ -142,7 +150,7 @@ export function registerSearchTools(server: McpServer) {
       annotations: { readOnlyHint: true },
     },
     async ({ id, lines }, { authInfo }) =>
-      runWithWorkspace(authInfo, async (ctx) => {
+      runWithWorkspaceSession(authInfo, async (ctx) => {
         const page = await loadPageContent(ctx, id);
         if (!page) return errorText('Page not found');
         const split = page.content.split('\n');
@@ -169,7 +177,7 @@ export function registerSearchTools(server: McpServer) {
       annotations: { readOnlyHint: true },
     },
     async ({ id, startLine, endLine }, { authInfo }) =>
-      runWithWorkspace(authInfo, async (ctx) => {
+      runWithWorkspaceSession(authInfo, async (ctx) => {
         if (endLine < startLine)
           return errorText('endLine must be >= startLine');
         if (endLine - startLine + 1 > 2000) {
@@ -202,7 +210,7 @@ export function registerSearchTools(server: McpServer) {
       annotations: { readOnlyHint: true },
     },
     async ({ id }, { authInfo }) =>
-      runWithWorkspace(authInfo, async (ctx) => {
+      runWithWorkspaceSession(authInfo, async (ctx) => {
         const page = await loadPageContent(ctx, id);
         if (!page) return errorText('Page not found');
         const totalLines = page.content.split('\n').length;
@@ -247,7 +255,7 @@ export function registerSearchTools(server: McpServer) {
       { id, pattern, regex, ignoreCase, contextLines, maxMatches },
       { authInfo }
     ) =>
-      runWithWorkspace(authInfo, async (ctx) => {
+      runWithWorkspaceSession(authInfo, async (ctx) => {
         const page = await loadPageContent(ctx, id);
         if (!page) return errorText('Page not found');
 
@@ -325,7 +333,7 @@ export function registerSearchTools(server: McpServer) {
       annotations: { readOnlyHint: true },
     },
     async ({ id, query, ignoreCase, maxMatches }, { authInfo }) =>
-      runWithWorkspace(authInfo, async (ctx) => {
+      runWithWorkspaceSession(authInfo, async (ctx) => {
         const page = await loadPageContent(ctx, id);
         if (!page) return errorText('Page not found');
 
