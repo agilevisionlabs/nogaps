@@ -1,6 +1,4 @@
-import { Readable } from 'node:stream';
 import { NextRequest, NextResponse } from 'next/server';
-import JSZip from 'jszip';
 import { auth } from '@nogaps/auth';
 import { adminDb, withWorkspace } from '@nogaps/db';
 import {
@@ -15,10 +13,14 @@ import { z } from 'zod';
 import type { WorkspaceRole } from '@nogaps/shared';
 
 import {
+  MAX_EXPORT_BYTES,
+  MAX_EXPORT_FILES,
   buildHierarchicalExportPlan,
-  isExcludedPath,
-  formatExportDate,
   createBackend,
+  createExportZipResponse,
+  formatExportDate,
+  isExcludedPath,
+  sumAttachmentBytes,
 } from '@/server/export-utils';
 import {
   requireSpaceAccess,
@@ -28,11 +30,9 @@ import { toNextErrorResponse } from '@/server/http-error';
 import { enforceRateLimit } from '@/server/rate-limit';
 
 const uuidSchema = z.string().uuid();
-const MAX_EXPORT_FILES = 2000;
-const MAX_EXPORT_BYTES = 100 * 1024 * 1024;
 
 export async function GET(
-  _request: NextRequest,
+  request: NextRequest,
   { params }: { params: Promise<{ spaceId: string }> }
 ) {
   const { spaceId } = await params;
@@ -128,50 +128,60 @@ export async function GET(
 
   // Export only active, authorized pages and their attachments (never
   // soft-deleted pages or pages outside the user's permission scope).
-  const exportEntries = await withWorkspace(space.workspaceId, async (db) => {
-    const pageConditions = [
-      eq(pages.workspaceId, space.workspaceId),
-      eq(pages.spaceId, space.id),
-      isNull(pages.deletedAt),
-    ];
+  const { entries: exportEntries, estimatedAttachmentBytes } =
+    await withWorkspace(space.workspaceId, async (db) => {
+      const pageConditions = [
+        eq(pages.workspaceId, space.workspaceId),
+        eq(pages.spaceId, space.id),
+        isNull(pages.deletedAt),
+      ];
 
-    const authorizedPages = await db
-      .select({
-        id: pages.id,
-        spaceId: pages.spaceId,
-        parentPageId: pages.parentPageId,
-        filePath: pages.filePath,
-      })
-      .from(pages)
-      .where(and(...pageConditions));
+      const authorizedPages = await db
+        .select({
+          id: pages.id,
+          spaceId: pages.spaceId,
+          parentPageId: pages.parentPageId,
+          filePath: pages.filePath,
+        })
+        .from(pages)
+        .where(and(...pageConditions));
 
-    const pageIds = authorizedPages
-      .filter((p) => !isExcludedPath(p.filePath))
-      .map((p) => p.id);
+      const pageIds = authorizedPages
+        .filter((p) => !isExcludedPath(p.filePath))
+        .map((p) => p.id);
 
-    const authorizedAttachments =
-      pageIds.length > 0
-        ? await db
-            .select({
-              pageId: attachments.pageId,
-              filePath: attachments.filePath,
-            })
-            .from(attachments)
-            .where(
-              and(
-                eq(attachments.workspaceId, space.workspaceId),
-                inArray(attachments.pageId, pageIds)
+      const authorizedAttachments =
+        pageIds.length > 0
+          ? await db
+              .select({
+                pageId: attachments.pageId,
+                filePath: attachments.filePath,
+                sizeBytes: attachments.sizeBytes,
+              })
+              .from(attachments)
+              .where(
+                and(
+                  eq(attachments.workspaceId, space.workspaceId),
+                  inArray(attachments.pageId, pageIds)
+                )
               )
-            )
-        : [];
+          : [];
 
-    return buildHierarchicalExportPlan({
-      pages: authorizedPages,
-      spaces: [{ id: space.id, gitPath: space.gitPath }],
-      attachments: authorizedAttachments,
-      includeSpacePrefix: false,
+      const entries = buildHierarchicalExportPlan({
+        pages: authorizedPages,
+        spaces: [{ id: space.id, gitPath: space.gitPath }],
+        attachments: authorizedAttachments,
+        includeSpacePrefix: false,
+      });
+
+      const includedPaths = new Set(entries.map((e) => e.storagePath));
+      const estimatedAttachmentBytes = sumAttachmentBytes(
+        authorizedAttachments,
+        includedPaths
+      );
+
+      return { entries, estimatedAttachmentBytes };
     });
-  });
 
   if (exportEntries.length > MAX_EXPORT_FILES) {
     return NextResponse.json(
@@ -180,39 +190,20 @@ export async function GET(
     );
   }
 
-  const backend = createBackend(workspace);
-  const zip = new JSZip();
-  let totalBytes = 0;
-
-  for (const entry of exportEntries) {
-    try {
-      const content = await backend.readFile(entry.storagePath);
-      if (totalBytes + content.length > MAX_EXPORT_BYTES) {
-        return NextResponse.json(
-          { error: 'Export exceeds maximum byte size' },
-          { status: 413 }
-        );
-      }
-      totalBytes += content.length;
-      zip.file(entry.zipPath, content);
-    } catch (err) {
-      console.warn(`[export] Failed to read file ${entry.storagePath}:`, err);
-    }
+  if (estimatedAttachmentBytes > BigInt(MAX_EXPORT_BYTES)) {
+    return NextResponse.json(
+      { error: 'Export exceeds maximum byte size' },
+      { status: 413 }
+    );
   }
 
-  const nodeStream = zip.generateNodeStream({
-    type: 'nodebuffer',
-    streamFiles: true,
-  });
-  const webStream = Readable.toWeb(
-    nodeStream as unknown as Readable
-  ) as unknown as ReadableStream<Uint8Array>;
+  const backend = createBackend(workspace);
   const filename = `${workspace.slug}_${space.slug}_${formatExportDate()}.zip`;
 
-  return new NextResponse(webStream, {
-    headers: {
-      'Content-Type': 'application/zip',
-      'Content-Disposition': `attachment; filename="${filename}"`,
-    },
+  return createExportZipResponse({
+    entries: exportEntries,
+    backend,
+    filename,
+    signal: request.signal,
   });
 }
