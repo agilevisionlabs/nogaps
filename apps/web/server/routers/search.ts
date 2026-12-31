@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { and, eq, sql, isNull, desc } from 'drizzle-orm';
+import { and, asc, eq, sql, isNull, desc } from 'drizzle-orm';
 
 import { router, workspaceProcedure } from '../trpc';
 import { withWorkspace } from '@nogaps/db';
@@ -17,6 +17,8 @@ export const searchRouter = router({
     .query(async ({ ctx, input }) => {
       const userRole = ctx.membership.role as WorkspaceRole;
 
+      const limit = input.limit ?? 50;
+      const offset = input.offset ?? 0;
       const results = await withWorkspace(ctx.workspace.id, async (db) => {
         const accessFilter = await buildAccessiblePagesFilter(db, {
           workspaceId: ctx.workspace.id,
@@ -56,8 +58,12 @@ export const searchRouter = router({
           .from(pages)
           .innerJoin(spaces, eq(pages.spaceId, spaces.id))
           .where(and(...conditions))
-          .orderBy(desc(sql`ts_rank(${pages.contentTsv}, ${tsQuery})`))
-          .limit(50);
+          .orderBy(
+            desc(sql`ts_rank(${pages.contentTsv}, ${tsQuery})`),
+            asc(pages.id)
+          )
+          .limit(limit)
+          .offset(offset);
       });
 
       return results.map((row) => ({

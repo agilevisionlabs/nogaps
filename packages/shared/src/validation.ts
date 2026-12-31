@@ -67,4 +67,6 @@ export const inviteMemberSchema = z.object({
 export const searchSchema = z.object({
   query: z.string().min(1).max(200),
   spaceId: z.string().uuid().optional(),
+  limit: z.number().int().min(1).max(100).optional(),
+  offset: z.number().int().min(0).max(10_000).optional(),
 });
