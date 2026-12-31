@@ -6,6 +6,7 @@ import { trpc } from '@/lib/trpc';
 import { formatTrpcError } from '@/lib/format-error';
 import { Loader2, Plus } from 'lucide-react';
 import { FormField } from '@/components/ui/form-field';
+import { QueryErrorState } from '@/components/ui/query-error-state';
 
 /**
  * Workspace home — redirects to the first page of the first space.
@@ -15,18 +16,35 @@ export default function WorkspaceHomePage() {
   const router = useRouter();
   const { workspaceSlug } = useParams<{ workspaceSlug: string }>();
 
-  const { data: workspace } = trpc.workspace.getBySlug.useQuery({
+  const {
+    data: workspace,
+    isLoading: wsLoading,
+    error: wsError,
+    refetch: refetchWorkspace,
+    isFetching: wsFetching,
+  } = trpc.workspace.getBySlug.useQuery({
     slug: workspaceSlug,
   });
 
-  const { data: spaces, isLoading: spacesLoading } = trpc.space.list.useQuery(
+  const {
+    data: spaces,
+    isLoading: spacesLoading,
+    error: spacesError,
+    refetch: refetchSpaces,
+    isFetching: spacesFetching,
+  } = trpc.space.list.useQuery(
     { workspaceId: workspace?.id ?? '' },
     { enabled: !!workspace?.id }
   );
 
   const firstSpace = spaces?.[0];
 
-  const { data: pages } = trpc.page.list.useQuery(
+  const {
+    data: pages,
+    error: pagesError,
+    refetch: refetchPages,
+    isFetching: pagesFetching,
+  } = trpc.page.list.useQuery(
     { workspaceId: workspace?.id ?? '', spaceId: firstSpace?.id ?? '' },
     { enabled: !!workspace?.id && !!firstSpace?.id }
   );
@@ -54,6 +72,58 @@ export default function WorkspaceHomePage() {
       router.replace(`/${workspaceSlug}/${firstSpace.slug}/${pagePath}`);
     }
   }, [spaces, firstSpace, pages, workspaceSlug, router]);
+
+  if (wsError) {
+    return (
+      <QueryErrorState
+        error={wsError}
+        resource="workspace"
+        onRetry={refetchWorkspace}
+        isRetrying={wsFetching}
+        actionHref="/dashboard"
+        actionLabel="Go to dashboard"
+      />
+    );
+  }
+
+  if (!wsLoading && !workspace) {
+    return (
+      <QueryErrorState
+        error={{ data: { code: 'NOT_FOUND' } }}
+        resource="workspace"
+        actionHref="/dashboard"
+        actionLabel="Go to dashboard"
+      />
+    );
+  }
+
+  if (spacesError) {
+    return (
+      <QueryErrorState
+        error={spacesError}
+        resource="spaces"
+        onRetry={refetchSpaces}
+        isRetrying={spacesFetching}
+        actionHref="/dashboard"
+        actionLabel="Go to dashboard"
+      />
+    );
+  }
+
+  if (pagesError) {
+    return (
+      <QueryErrorState
+        error={pagesError}
+        resource="page"
+        onRetry={refetchPages}
+        isRetrying={pagesFetching}
+        actionHref={
+          firstSpace ? `/${workspaceSlug}/${firstSpace.slug}` : '/dashboard'
+        }
+        actionLabel={firstSpace ? 'Open space' : 'Go to dashboard'}
+      />
+    );
+  }
 
   // No accessible spaces
   if (!spacesLoading && spaces && spaces.length === 0 && workspace) {

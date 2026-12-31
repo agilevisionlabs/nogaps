@@ -7,6 +7,7 @@ import { trpc } from '@/lib/trpc';
 import { formatTrpcError } from '@/lib/format-error';
 import { Plus, Briefcase, ArrowRight, Loader2, Mail } from 'lucide-react';
 import { FormField } from '@/components/ui/form-field';
+import { QueryErrorState } from '@/components/ui/query-error-state';
 
 const SLUG_PATTERN = /^[a-z0-9-]+$/;
 
@@ -36,9 +37,20 @@ function CreateParamSync({ onOpenCreate }: { onOpenCreate: () => void }) {
 export default function DashboardPage() {
   const router = useRouter();
   const utils = trpc.useUtils();
-  const { data: workspaces, isLoading } = trpc.workspace.list.useQuery();
-  const { data: myInvitations, isLoading: invitesLoading } =
-    trpc.workspace.myInvitations.useQuery();
+  const {
+    data: workspaces,
+    isLoading,
+    error: workspacesError,
+    refetch: refetchWorkspaces,
+    isFetching: workspacesFetching,
+  } = trpc.workspace.list.useQuery();
+  const {
+    data: myInvitations,
+    isLoading: invitesLoading,
+    error: invitesError,
+    refetch: refetchInvites,
+    isFetching: invitesFetching,
+  } = trpc.workspace.myInvitations.useQuery();
   const [showCreate, setShowCreate] = useState(false);
 
   const openCreate = useCallback(() => {
@@ -53,7 +65,10 @@ export default function DashboardPage() {
     },
   });
 
-  if (isLoading || invitesLoading) {
+  if (
+    (isLoading && !workspacesError) ||
+    (invitesLoading && !invitesError && !workspacesError)
+  ) {
     return (
       <div className="flex min-h-screen items-center justify-center">
         <Loader2
@@ -72,6 +87,18 @@ export default function DashboardPage() {
       <Suspense fallback={null}>
         <CreateParamSync onOpenCreate={openCreate} />
       </Suspense>
+
+      {invitesError && !workspacesError && (
+        <QueryErrorState
+          variant="inline"
+          error={invitesError}
+          title="Unable to load pending invitations"
+          message="A temporary connection issue prevented your pending invitations from loading. Please try again."
+          onRetry={refetchInvites}
+          isRetrying={invitesFetching}
+          className="mb-8"
+        />
+      )}
 
       {hasInvitations && (
         <section
@@ -148,83 +175,102 @@ export default function DashboardPage() {
         Select a workspace to get started, or create a new one.
       </p>
 
-      {hasWorkspaces && (
-        <ul className="mt-8 space-y-2">
-          {workspaces.map((ws) => (
-            <li key={ws.id}>
-              <Link
-                href={`/${ws.slug}`}
-                className="flex items-center justify-between rounded-lg px-4 py-3 transition-colors"
-                style={{
-                  border: '1px solid var(--border-weak)',
-                  backgroundColor: 'var(--bg-primary)',
-                }}
-                onMouseEnter={(e) => {
-                  e.currentTarget.style.borderColor = 'var(--border-mid)';
-                  e.currentTarget.style.backgroundColor = 'var(--bg-secondary)';
-                }}
-                onMouseLeave={(e) => {
-                  e.currentTarget.style.borderColor = 'var(--border-weak)';
-                  e.currentTarget.style.backgroundColor = 'var(--bg-primary)';
-                }}
-              >
-                <div className="flex min-w-0 items-center gap-3">
-                  <div
-                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md"
+      {workspacesError ? (
+        <QueryErrorState
+          error={workspacesError}
+          resource="workspaces"
+          onRetry={() => {
+            void refetchWorkspaces();
+            if (invitesError) {
+              void refetchInvites();
+            }
+          }}
+          isRetrying={workspacesFetching}
+          className="mt-6 min-h-[260px]"
+        />
+      ) : (
+        <>
+          {hasWorkspaces && (
+            <ul className="mt-8 space-y-2">
+              {workspaces.map((ws) => (
+                <li key={ws.id}>
+                  <Link
+                    href={`/${ws.slug}`}
+                    className="flex items-center justify-between rounded-lg px-4 py-3 transition-colors"
                     style={{
-                      backgroundColor: 'var(--bg-secondary)',
-                      color: 'var(--text-secondary)',
+                      border: '1px solid var(--border-weak)',
+                      backgroundColor: 'var(--bg-primary)',
+                    }}
+                    onMouseEnter={(e) => {
+                      e.currentTarget.style.borderColor = 'var(--border-mid)';
+                      e.currentTarget.style.backgroundColor =
+                        'var(--bg-secondary)';
+                    }}
+                    onMouseLeave={(e) => {
+                      e.currentTarget.style.borderColor = 'var(--border-weak)';
+                      e.currentTarget.style.backgroundColor =
+                        'var(--bg-primary)';
                     }}
                   >
-                    <Briefcase className="h-4 w-4" />
-                  </div>
-                  <div className="min-w-0">
-                    <p
-                      className="truncate text-sm font-medium"
-                      style={{ color: 'var(--text-primary)' }}
-                    >
-                      {ws.name}
-                    </p>
-                    <p
-                      className="truncate text-xs"
-                      style={{ color: 'var(--text-secondary)' }}
-                    >
-                      /{ws.slug}
-                    </p>
-                  </div>
-                </div>
-                <ArrowRight
-                  className="h-4 w-4 shrink-0"
-                  style={{ color: 'var(--text-tertiary)' }}
-                />
-              </Link>
-            </li>
-          ))}
-        </ul>
-      )}
+                    <div className="flex min-w-0 items-center gap-3">
+                      <div
+                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md"
+                        style={{
+                          backgroundColor: 'var(--bg-secondary)',
+                          color: 'var(--text-secondary)',
+                        }}
+                      >
+                        <Briefcase className="h-4 w-4" />
+                      </div>
+                      <div className="min-w-0">
+                        <p
+                          className="truncate text-sm font-medium"
+                          style={{ color: 'var(--text-primary)' }}
+                        >
+                          {ws.name}
+                        </p>
+                        <p
+                          className="truncate text-xs"
+                          style={{ color: 'var(--text-secondary)' }}
+                        >
+                          /{ws.slug}
+                        </p>
+                      </div>
+                    </div>
+                    <ArrowRight
+                      className="h-4 w-4 shrink-0"
+                      style={{ color: 'var(--text-tertiary)' }}
+                    />
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
 
-      {!hasWorkspaces && <CreateWorkspaceForm />}
+          {!hasWorkspaces && <CreateWorkspaceForm />}
 
-      {hasWorkspaces && !showCreate && (
-        <button
-          type="button"
-          onClick={() => setShowCreate(true)}
-          className="mt-6 inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-colors"
-          style={{
-            border: '1px solid var(--border-weak)',
-            backgroundColor: 'var(--bg-primary)',
-            color: 'var(--text-secondary)',
-          }}
-          onMouseEnter={(e) => {
-            e.currentTarget.style.backgroundColor = 'var(--bg-secondary)';
-          }}
-          onMouseLeave={(e) => {
-            e.currentTarget.style.backgroundColor = 'var(--bg-primary)';
-          }}
-        >
-          <Plus className="h-4 w-4" />
-          New workspace
-        </button>
+          {hasWorkspaces && !showCreate && (
+            <button
+              type="button"
+              onClick={() => setShowCreate(true)}
+              className="mt-6 inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-colors"
+              style={{
+                border: '1px solid var(--border-weak)',
+                backgroundColor: 'var(--bg-primary)',
+                color: 'var(--text-secondary)',
+              }}
+              onMouseEnter={(e) => {
+                e.currentTarget.style.backgroundColor = 'var(--bg-secondary)';
+              }}
+              onMouseLeave={(e) => {
+                e.currentTarget.style.backgroundColor = 'var(--bg-primary)';
+              }}
+            >
+              <Plus className="h-4 w-4" />
+              New workspace
+            </button>
+          )}
+        </>
       )}
 
       {hasWorkspaces && showCreate && (
