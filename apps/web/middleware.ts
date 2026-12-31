@@ -41,7 +41,7 @@ function applyHeaders(
     res.headers.set('Content-Security-Policy', CONTENT_SECURITY_POLICY);
   }
 
-  if (pathname.startsWith('/pub/')) {
+  if (pathname.startsWith('/pub/') || pathname.startsWith('/pub-unlocked/')) {
     res.headers.set('Referrer-Policy', 'no-referrer');
   }
 
@@ -52,7 +52,10 @@ function applyHeaders(
         ? 'private, no-store'
         : PUBLISHED_CACHE_CONTROL
     );
-  } else if (pathname.startsWith('/pub/link/')) {
+  } else if (
+    pathname.startsWith('/pub/link/') ||
+    pathname.startsWith('/pub-unlocked/')
+  ) {
     res.headers.set('Cache-Control', 'private, no-store');
   } else if (pathname === '/api/trpc' || pathname.startsWith('/api/trpc/')) {
     res.headers.set('Cache-Control', 'no-store');
@@ -68,6 +71,45 @@ export default function middleware(req: NextRequest) {
   // Strip/overwrite any incoming x-callback-url header on every request
   const requestHeaders = new Headers(req.headers);
   requestHeaders.set('x-callback-url', callbackUrl);
+
+  // Internal dynamic render target for cookie-unlocked /pub/* requests.
+  // Block direct unauthenticated requests to /pub-unlocked/* while allowing
+  // rewritten requests carrying the unlock cookie to reach the dynamic route.
+  if (pathname === '/pub-unlocked' || pathname.startsWith('/pub-unlocked/')) {
+    if (
+      !pathname.startsWith('/pub-unlocked/') ||
+      !req.cookies.has(SHARE_UNLOCK_COOKIE_NAME)
+    ) {
+      return new NextResponse('Not Found', {
+        status: 404,
+        headers: { 'Cache-Control': 'no-store' },
+      });
+    }
+    return applyHeaders(
+      NextResponse.next({ request: { headers: requestHeaders } }),
+      pathname,
+      req
+    );
+  }
+
+  // Route published-slug requests carrying an unlock cookie to a dedicated
+  // force-dynamic route so password-protected HTML/metadata never enters the
+  // shared Next.js origin ISR cache for /pub/[workspaceSlug]/[...pagePath].
+  if (
+    pathname.startsWith('/pub/') &&
+    !pathname.startsWith('/pub/link/') &&
+    req.cookies.has(SHARE_UNLOCK_COOKIE_NAME)
+  ) {
+    const rewriteUrl = req.nextUrl.clone();
+    rewriteUrl.pathname = `/pub-unlocked${pathname.slice('/pub'.length)}`;
+    return applyHeaders(
+      NextResponse.rewrite(rewriteUrl, {
+        request: { headers: requestHeaders },
+      }),
+      pathname,
+      req
+    );
+  }
 
   // Public routes and API endpoints that perform their own auth / shareToken checks
   if (
