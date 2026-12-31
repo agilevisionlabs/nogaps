@@ -8,7 +8,7 @@ import {
   workspaceMembers,
 } from '@nogaps/db';
 import { auth } from '@nogaps/auth';
-import { serializePage } from '@nogaps/markdown';
+import { serializePage, stripMarkdownForExcerpt } from '@nogaps/markdown';
 import { createWorkspaceStorageBackend } from '@/server/storage-backend';
 
 function isE2EEnabled() {
@@ -115,6 +115,7 @@ export async function POST(request: NextRequest) {
       lastModifiedAt: new Date(),
       lastModifiedBy: userId,
       contentTsv: sql`to_tsvector('english', ${title} || ' ' || ${content})`,
+      contentPlain: stripMarkdownForExcerpt(content),
     })
     .returning();
 

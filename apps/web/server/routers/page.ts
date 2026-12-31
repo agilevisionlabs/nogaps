@@ -14,7 +14,11 @@ import {
   users,
 } from '@nogaps/db';
 import type { StorageBackend, TreeNode } from '@nogaps/storage';
-import { parsePage, serializePage } from '@nogaps/markdown';
+import {
+  parsePage,
+  serializePage,
+  stripMarkdownForExcerpt,
+} from '@nogaps/markdown';
 import { createPageSchema, updatePageSchema } from '@nogaps/shared';
 import type { WorkspaceRole } from '@nogaps/shared';
 import {
@@ -648,6 +652,7 @@ export const pageRouter = router({
             lastModifiedAt: new Date(),
             lastModifiedBy: actor.id,
             contentTsv: sql`to_tsvector('english', ${input.title} || ' ' || ${input.content})`,
+            contentPlain: stripMarkdownForExcerpt(input.content),
           })
           .returning();
         if (!Array.isArray(createdRows)) {
@@ -804,6 +809,7 @@ export const pageRouter = router({
             lastModifiedAt: new Date(),
             lastModifiedBy: actor.id,
             contentTsv: sql`to_tsvector('english', ${newTitle} || ' ' || ${input.content})`,
+            contentPlain: stripMarkdownForExcerpt(input.content),
           })
           .where(
             and(
@@ -1327,6 +1333,7 @@ export const pageRouter = router({
             lastModifiedAt: new Date(),
             lastModifiedBy: actor.id,
             contentTsv: sql`to_tsvector('english', ${parsed.frontmatter.title} || ' ' || ${parsed.content})`,
+            contentPlain: stripMarkdownForExcerpt(parsed.content),
           })
           .where(
             and(

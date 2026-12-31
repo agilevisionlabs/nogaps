@@ -27,6 +27,7 @@
     "dev": "turbo dev",
     "dev:local": "bash scripts/dev-local.sh",
     "db:seed": "tsx --tsconfig apps/web/tsconfig.json scripts/seed-local.ts",
+    "db:backfill-search-plain": "tsx --tsconfig apps/web/tsconfig.json scripts/backfill-content-plain.ts",
     "build": "turbo build",
     "lint": "eslint .",
     "db:generate": "turbo db:generate --filter=@nogaps/db",
@@ -37,7 +38,7 @@
     "format:check": "prettier --check .",
     "typecheck": "turbo typecheck",
     "test:security": "tsx --tsconfig apps/web/tsconfig.json --test --test-force-exit tests/security/*.test.ts",
-    "test:security:unit": "tsx --tsconfig apps/web/tsconfig.json --test --test-force-exit tests/security/crypto-markdown-storage.test.ts tests/security/mcp-tools.test.ts tests/security/vps-hosting.test.ts",
+    "test:security:unit": "tsx --tsconfig apps/web/tsconfig.json --test --test-force-exit tests/security/crypto-markdown-storage.test.ts tests/security/mcp-tools.test.ts tests/security/search-plain-text.test.ts tests/security/vps-hosting.test.ts",
     "e2e": "playwright test",
     "e2e:ui": "playwright test --ui",
     "prepare": "husky"

@@ -10,6 +10,7 @@ import {
 } from '@/server/access';
 import { toNextErrorResponse } from '@/server/http-error';
 import { pages, workspaces } from '@nogaps/db';
+import { stripMarkdownForExcerpt } from '@nogaps/markdown';
 
 const uuidSchema = z.string().uuid();
 
@@ -165,6 +166,7 @@ export async function POST(request: NextRequest) {
         lastModifiedAt: new Date(),
         lastModifiedBy: ctx.userId,
         contentTsv: sql`to_tsvector('english', ${title} || ' ' || ${content})`,
+        contentPlain: stripMarkdownForExcerpt(content),
       })
       .returning();
 

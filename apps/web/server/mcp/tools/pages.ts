@@ -3,6 +3,7 @@ import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { pages } from '@nogaps/db';
+import { stripMarkdownForExcerpt } from '@nogaps/markdown';
 
 import {
   buildAccessiblePagesFilter,
@@ -242,6 +243,7 @@ export function registerPageTools(server: McpServer) {
               lastModifiedAt: new Date(),
               lastModifiedBy: userId,
               contentTsv: sql`to_tsvector('english', ${title} || ' ' || ${content})`,
+              contentPlain: stripMarkdownForExcerpt(content),
             })
             .returning();
 
@@ -338,6 +340,7 @@ export function registerPageTools(server: McpServer) {
               lastModifiedAt: new Date(),
               lastModifiedBy: userId,
               contentTsv: sql`to_tsvector('english', ${newTitle} || ' ' || ${newContent})`,
+              contentPlain: stripMarkdownForExcerpt(newContent),
             })
             .where(and(eq(pages.id, id), eq(pages.workspaceId, workspaceId)))
             .returning();
@@ -462,6 +465,7 @@ export function registerPageTools(server: McpServer) {
               lastModifiedAt: new Date(),
               lastModifiedBy: userId,
               contentTsv: sql`to_tsvector('english', ${newTitle} || ' ' || ${patched.content})`,
+              contentPlain: stripMarkdownForExcerpt(patched.content),
             })
             .where(and(eq(pages.id, id), eq(pages.workspaceId, workspaceId)))
             .returning();

@@ -373,6 +373,11 @@ export async function listAccessibleSpaces(
 /**
  * Builds a Drizzle SQL predicate that restricts `pages` queries to rows the
  * user is allowed to view (respecting private spaces and restricted guests).
+ *
+ * When `spaceId` and `requireSpaceAccess` are both provided, validates space
+ * navigation access in the same transaction (throwing `NOT_FOUND` if the space
+ * does not exist or the user lacks access) and avoids a redundant workspace-wide
+ * scope lookup.
  */
 export async function buildAccessiblePagesFilter(
   db: Database,
@@ -381,8 +386,30 @@ export async function buildAccessiblePagesFilter(
     userId: string;
     userRole: WorkspaceRole;
     spaceId?: string;
+    requireSpaceAccess?: boolean;
   }
 ): Promise<{ allowed: false } | { allowed: true; condition: SQL | null }> {
+  if (input.spaceId && input.requireSpaceAccess) {
+    const nav = await requireSpaceNavigationAccessInTx(db, {
+      workspaceId: input.workspaceId,
+      userId: input.userId,
+      userRole: input.userRole,
+      spaceId: input.spaceId,
+    });
+
+    if (nav.hasFullSpaceAccess) {
+      return { allowed: true, condition: eq(pages.spaceId, input.spaceId) };
+    }
+
+    return {
+      allowed: true,
+      condition: and(
+        eq(pages.spaceId, input.spaceId),
+        inArray(pages.id, nav.grantedPageIds)
+      )!,
+    };
+  }
+
   const scope = await getUserAccessScope(db, input);
 
   if (input.spaceId) {
@@ -423,6 +450,69 @@ export async function buildAccessiblePagesFilter(
   return { allowed: true, condition: or(parts[0], parts[1])! };
 }
 
+async function requireSpaceNavigationAccessInTx(
+  db: Database,
+  input: {
+    workspaceId: string;
+    userId: string;
+    userRole: WorkspaceRole;
+    spaceId: string;
+  }
+): Promise<{
+  space: typeof spaces.$inferSelect;
+  hasFullSpaceAccess: boolean;
+  grantedPageIds: string[];
+}> {
+  const [space] = await db
+    .select()
+    .from(spaces)
+    .where(
+      and(
+        eq(spaces.id, input.spaceId),
+        eq(spaces.workspaceId, input.workspaceId)
+      )
+    );
+
+  if (!space) {
+    notFound('Space not found');
+  }
+
+  if (hasMinRole(input.userRole, 'admin')) {
+    return { space, hasFullSpaceAccess: true, grantedPageIds: [] };
+  }
+
+  const spaceRole = await getSpaceRole(
+    db,
+    input.workspaceId,
+    space.id,
+    input.userId
+  );
+  const spaceLevel = resolveEffectiveLevel({
+    workspaceRole: input.userRole,
+    spaceVisibility: asVisibility(space.visibility),
+    spaceRole,
+  });
+
+  if (canPerformAction(spaceLevel, 'view_page')) {
+    return { space, hasFullSpaceAccess: true, grantedPageIds: [] };
+  }
+
+  const grantedPages = await getGrantedPagesAndDescendants(
+    db,
+    input.workspaceId,
+    input.userId
+  );
+  const grantedPageIds = grantedPages
+    .filter((row) => row.spaceId === space.id)
+    .map((row) => row.id);
+
+  if (grantedPageIds.length === 0) {
+    notFound('Space not found');
+  }
+
+  return { space, hasFullSpaceAccess: false, grantedPageIds };
+}
+
 /**
  * Allows navigating to a space if the user has space-level view access OR
  * at least one explicitly shared page inside that space.
@@ -437,56 +527,9 @@ export async function requireSpaceNavigationAccess(input: {
   hasFullSpaceAccess: boolean;
   grantedPageIds: string[];
 }> {
-  return withWorkspace(input.workspaceId, async (db) => {
-    const [space] = await db
-      .select()
-      .from(spaces)
-      .where(
-        and(
-          eq(spaces.id, input.spaceId),
-          eq(spaces.workspaceId, input.workspaceId)
-        )
-      );
-
-    if (!space) {
-      notFound('Space not found');
-    }
-
-    if (hasMinRole(input.userRole, 'admin')) {
-      return { space, hasFullSpaceAccess: true, grantedPageIds: [] };
-    }
-
-    const spaceRole = await getSpaceRole(
-      db,
-      input.workspaceId,
-      space.id,
-      input.userId
-    );
-    const spaceLevel = resolveEffectiveLevel({
-      workspaceRole: input.userRole,
-      spaceVisibility: asVisibility(space.visibility),
-      spaceRole,
-    });
-
-    if (canPerformAction(spaceLevel, 'view_page')) {
-      return { space, hasFullSpaceAccess: true, grantedPageIds: [] };
-    }
-
-    const grantedPages = await getGrantedPagesAndDescendants(
-      db,
-      input.workspaceId,
-      input.userId
-    );
-    const grantedPageIds = grantedPages
-      .filter((row) => row.spaceId === space.id)
-      .map((row) => row.id);
-
-    if (grantedPageIds.length === 0) {
-      notFound('Space not found');
-    }
-
-    return { space, hasFullSpaceAccess: false, grantedPageIds };
-  });
+  return withWorkspace(input.workspaceId, (db) =>
+    requireSpaceNavigationAccessInTx(db, input)
+  );
 }
 
 // ─── Public Action Authorization API ───────────────────────────────────────
