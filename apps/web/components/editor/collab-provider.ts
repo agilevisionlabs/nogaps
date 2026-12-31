@@ -42,7 +42,12 @@ const COLLAB_COLORS = [
   '#DB2777',
 ] as const;
 
-export type CollabConnectionStatus = 'connecting' | 'live' | 'offline';
+export type CollabConnectionStatus =
+  | 'connecting'
+  | 'live'
+  | 'reconnecting'
+  | 'auth_error'
+  | 'offline';
 
 export interface CollabPeer {
   clientId: number;
@@ -95,6 +100,7 @@ export class HocuspocusWsProvider {
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private tokenRefreshTimer: ReturnType<typeof setInterval> | null = null;
   private connectInFlight = false;
+  private connectGeneration = 0;
   private localUser: { id: string; name: string; color: string } | null = null;
 
   constructor(options: HocuspocusWsProviderOptions) {
@@ -137,6 +143,20 @@ export class HocuspocusWsProvider {
       return;
     }
     this.clearReconnectTimer();
+    void this.openConnection();
+  }
+
+  public reconnect(): void {
+    if (this.destroyed) {
+      return;
+    }
+    this.permissionDenied = false;
+    this.reconnectAttempts = 0;
+    this.clearReconnectTimer();
+    this.clearTokenRefreshTimer();
+    this.detachSocket(1000, 'Manual reconnect');
+    this.connectGeneration += 1;
+    this.connectInFlight = false;
     void this.openConnection();
   }
 
@@ -255,13 +275,18 @@ export class HocuspocusWsProvider {
       return;
     }
 
+    const generation = ++this.connectGeneration;
     this.connectInFlight = true;
     this.hasSynced = false;
-    this.setStatus('connecting');
+    this.setStatus(this.reconnectAttempts > 0 ? 'reconnecting' : 'connecting');
 
     try {
       const { token, user } = await this.fetchAuthToken();
-      if (this.destroyed || this.permissionDenied) {
+      if (
+        this.destroyed ||
+        this.permissionDenied ||
+        generation !== this.connectGeneration
+      ) {
         return;
       }
 
@@ -315,25 +340,27 @@ export class HocuspocusWsProvider {
         }
 
         if (this.permissionDenied) {
-          this.setStatus('offline');
+          this.setStatus('auth_error');
           return;
         }
 
-        this.setStatus('offline');
+        this.setStatus('reconnecting');
         this.scheduleReconnect();
       };
     } catch (error) {
-      if (this.destroyed) return;
+      if (this.destroyed || generation !== this.connectGeneration) return;
       if (error instanceof NonRetriableAuthError) {
         this.permissionDenied = true;
-        this.setStatus('offline');
+        this.setStatus('auth_error');
         this.options.onAuthError?.(error.message);
         return;
       }
-      this.setStatus('offline');
+      this.setStatus('reconnecting');
       this.scheduleReconnect();
     } finally {
-      this.connectInFlight = false;
+      if (generation === this.connectGeneration) {
+        this.connectInFlight = false;
+      }
     }
   }
 
@@ -369,7 +396,7 @@ export class HocuspocusWsProvider {
     } catch (error) {
       if (error instanceof NonRetriableAuthError) {
         this.permissionDenied = true;
-        this.setStatus('offline');
+        this.setStatus('auth_error');
         this.options.onAuthError?.(error.message);
         this.detachSocket(1000, 'Unauthorized');
       }
@@ -467,7 +494,7 @@ export class HocuspocusWsProvider {
             : 'Permission denied';
           this.authenticated = false;
           this.permissionDenied = true;
-          this.setStatus('offline');
+          this.setStatus('auth_error');
           this.options.onAuthError?.(reason);
           this.detachSocket(1000, 'Permission denied');
         }
