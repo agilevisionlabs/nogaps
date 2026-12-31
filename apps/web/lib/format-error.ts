@@ -1,8 +1,5 @@
 export type QueryErrorKind =
-  | 'not_found'
-  | 'forbidden'
-  | 'unauthorized'
-  | 'transient';
+  'not_found' | 'forbidden' | 'unauthorized' | 'transient';
 
 export type QueryErrorResource =
   | 'workspace'

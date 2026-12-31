@@ -43,11 +43,7 @@ const COLLAB_COLORS = [
 ] as const;
 
 export type CollabConnectionStatus =
-  | 'connecting'
-  | 'live'
-  | 'reconnecting'
-  | 'auth_error'
-  | 'offline';
+  'connecting' | 'live' | 'reconnecting' | 'auth_error' | 'offline';
 
 export interface CollabPeer {
   clientId: number;
@@ -121,8 +117,7 @@ export class HocuspocusWsProvider {
     const peers: CollabPeer[] = [];
     this.awareness.getStates().forEach((state, clientId) => {
       const user = state?.user as
-        | { id?: unknown; name?: unknown; color?: unknown }
-        | undefined;
+        { id?: unknown; name?: unknown; color?: unknown } | undefined;
       if (!user || typeof user.name !== 'string') return;
       peers.push({
         clientId,
