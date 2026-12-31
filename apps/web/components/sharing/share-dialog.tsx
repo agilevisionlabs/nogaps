@@ -585,7 +585,7 @@ function InvitePeopleSection({
           </div>
 
           {inviteToPage.error && !pendingConflict && (
-            <p className="text-xs text-red-600" role="alert">
+            <p className="text-xs text-[var(--text-danger)]" role="alert">
               {formatTrpcError(inviteToPage.error)}
             </p>
           )}
@@ -870,7 +870,7 @@ function InvitePeopleSection({
                         })
                       }
                       disabled={revokeInvitation.isPending}
-                      className="rounded px-2 py-1 text-xs font-medium text-red-600 hover:bg-red-50 disabled:opacity-50"
+                      className="rounded px-2 py-1 text-xs font-medium text-[var(--text-danger)] hover:bg-red-50 disabled:opacity-50 dark:hover:bg-red-950/30"
                     >
                       {revokeInvitation.isPending ? 'Revoking...' : 'Confirm'}
                     </button>
@@ -889,7 +889,7 @@ function InvitePeopleSection({
                     type="button"
                     onClick={() => setConfirmingRevokeId(inv.id)}
                     disabled={revokeInvitation.isPending}
-                    className="rounded-md p-1 transition-colors hover:bg-red-50 hover:text-red-600 disabled:opacity-50"
+                    className="rounded-md p-1 transition-colors hover:bg-red-50 hover:text-[var(--text-danger)] disabled:opacity-50 dark:hover:bg-red-950/30"
                     style={{ color: 'var(--text-tertiary)' }}
                     title="Revoke invite"
                     aria-label={`Revoke invite for ${inv.email}`}
@@ -904,7 +904,7 @@ function InvitePeopleSection({
       )}
 
       {revokeInvitation.error && (
-        <p className="mt-1.5 text-xs text-red-600" role="alert">
+        <p className="mt-1.5 text-xs text-[var(--text-danger)]" role="alert">
           {formatTrpcError(revokeInvitation.error)}
         </p>
       )}
