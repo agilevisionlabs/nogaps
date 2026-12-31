@@ -1,7 +1,7 @@
 import { type NextRequest } from 'next/server';
 import { eq, and, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { withApiWorkspace, withApiWorkspaceAndEvents } from '@/server/api-auth';
+import { withApiAuthAndEvents, withApiWorkspace } from '@/server/api-auth';
 import { jsonOk, jsonError } from '@/server/api-response';
 import {
   buildAccessiblePagesFilter,
@@ -9,7 +9,7 @@ import {
   requireSpaceAccess,
 } from '@/server/access';
 import { toNextErrorResponse } from '@/server/http-error';
-import { pages, workspaces } from '@nogaps/db';
+import { pages, withWorkspace, workspaces } from '@nogaps/db';
 
 const uuidSchema = z.string().uuid();
 
@@ -68,7 +68,7 @@ const createSchema = z.object({
 });
 
 export async function POST(request: NextRequest) {
-  return withApiWorkspaceAndEvents(request, async (db, ctx, emit) => {
+  return withApiAuthAndEvents(request, async (ctx, emit) => {
     const body = await request.json().catch(() => null);
     const parsed = createSchema.safeParse(body);
     if (!parsed.success) {
@@ -76,33 +76,6 @@ export async function POST(request: NextRequest) {
     }
 
     const { title, spaceId, parentPageId, content } = parsed.data;
-
-    let space;
-    try {
-      if (parentPageId) {
-        const parent = await requirePageAccessById({
-          workspaceId: ctx.workspaceId,
-          userId: ctx.userId,
-          userRole: ctx.userRole,
-          pageId: parentPageId,
-          action: 'edit_page',
-        });
-        if (parent.space.id !== spaceId) {
-          return jsonError('Parent page must belong to the same space', 400);
-        }
-        space = parent.space;
-      } else {
-        ({ space } = await requireSpaceAccess({
-          workspaceId: ctx.workspaceId,
-          userId: ctx.userId,
-          userRole: ctx.userRole,
-          spaceId,
-          action: 'edit_page',
-        }));
-      }
-    } catch (error) {
-      return toNextErrorResponse(error, 'Unable to authorize page creation');
-    }
 
     const slugify = (text: string) =>
       text
@@ -113,30 +86,79 @@ export async function POST(request: NextRequest) {
         .replace(/-+/g, '-')
         .replace(/^-+|-+$/g, '');
 
-    const baseSlug = slugify(title) || 'untitled';
-    let filePath = `${space.gitPath}/${baseSlug}.md`;
-    const existingRows = await db
-      .select({ filePath: pages.filePath })
-      .from(pages)
-      .where(eq(pages.workspaceId, ctx.workspaceId));
-    const existingPaths = new Set(existingRows.map((r) => r.filePath));
-    if (existingPaths.has(filePath)) {
-      let counter = 2;
-      while (existingPaths.has(`${space.gitPath}/${baseSlug}-${counter}.md`)) {
-        counter++;
+    const prep = await withWorkspace(ctx.workspaceId, async (db) => {
+      let space;
+      try {
+        if (parentPageId) {
+          const parent = await requirePageAccessById({
+            workspaceId: ctx.workspaceId,
+            userId: ctx.userId,
+            userRole: ctx.userRole,
+            pageId: parentPageId,
+            action: 'edit_page',
+          });
+          if (parent.space.id !== spaceId) {
+            return {
+              ok: false as const,
+              response: jsonError(
+                'Parent page must belong to the same space',
+                400
+              ),
+            };
+          }
+          space = parent.space;
+        } else {
+          ({ space } = await requireSpaceAccess({
+            workspaceId: ctx.workspaceId,
+            userId: ctx.userId,
+            userRole: ctx.userRole,
+            spaceId,
+            action: 'edit_page',
+          }));
+        }
+      } catch (error) {
+        return {
+          ok: false as const,
+          response: toNextErrorResponse(
+            error,
+            'Unable to authorize page creation'
+          ),
+        };
       }
-      filePath = `${space.gitPath}/${baseSlug}-${counter}.md`;
-    }
+
+      const baseSlug = slugify(title) || 'untitled';
+      let filePath = `${space.gitPath}/${baseSlug}.md`;
+      const existingRows = await db
+        .select({ filePath: pages.filePath })
+        .from(pages)
+        .where(eq(pages.workspaceId, ctx.workspaceId));
+      const existingPaths = new Set(existingRows.map((r) => r.filePath));
+      if (existingPaths.has(filePath)) {
+        let counter = 2;
+        while (
+          existingPaths.has(`${space.gitPath}/${baseSlug}-${counter}.md`)
+        ) {
+          counter++;
+        }
+        filePath = `${space.gitPath}/${baseSlug}-${counter}.md`;
+      }
+
+      const [workspace] = await db
+        .select()
+        .from(workspaces)
+        .where(eq(workspaces.id, ctx.workspaceId))
+        .limit(1);
+
+      return { ok: true as const, filePath, workspace };
+    });
+
+    if (!prep.ok) return prep.response;
+
+    const { filePath, workspace } = prep;
 
     const { serializePage } = await import('@nogaps/markdown');
     const { createWorkspaceStorageBackend } =
       await import('@/server/storage-backend');
-
-    const [workspace] = await db
-      .select()
-      .from(workspaces)
-      .where(eq(workspaces.id, ctx.workspaceId))
-      .limit(1);
 
     const authorName = ctx.userName || 'API';
     const backend = createWorkspaceStorageBackend(workspace);
@@ -153,20 +175,23 @@ export async function POST(request: NextRequest) {
       }
     );
 
-    const [page] = await db
-      .insert(pages)
-      .values({
-        workspaceId: ctx.workspaceId,
-        spaceId,
-        parentPageId: parentPageId ?? null,
-        filePath,
-        title,
-        lastRevisionId: revision.id,
-        lastModifiedAt: new Date(),
-        lastModifiedBy: ctx.userId,
-        contentTsv: sql`to_tsvector('english', ${title} || ' ' || ${content})`,
-      })
-      .returning();
+    const page = await withWorkspace(ctx.workspaceId, async (db) => {
+      const [row] = await db
+        .insert(pages)
+        .values({
+          workspaceId: ctx.workspaceId,
+          spaceId,
+          parentPageId: parentPageId ?? null,
+          filePath,
+          title,
+          lastRevisionId: revision.id,
+          lastModifiedAt: new Date(),
+          lastModifiedBy: ctx.userId,
+          contentTsv: sql`to_tsvector('english', ${title} || ' ' || ${content})`,
+        })
+        .returning();
+      return row;
+    });
 
     emit({
       type: 'page.created',
