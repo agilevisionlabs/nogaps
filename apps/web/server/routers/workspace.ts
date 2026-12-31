@@ -23,13 +23,13 @@ import {
 } from '@nogaps/db';
 import { createWorkspaceSchema, inviteMemberSchema } from '@nogaps/shared';
 import { hasMinRole } from '@nogaps/permissions';
-import { createStorageBackend } from '@nogaps/storage';
 import type { WorkspaceRole, WorkspaceInvitationRole } from '@nogaps/shared';
 import { getEnv } from '@/lib/env';
+import { buildWorkspaceGitRepoPath } from '../storage-backend';
 import {
-  buildWorkspaceGitRepoPath,
-  createWorkspaceStorageBackend,
-} from '../storage-backend';
+  cleanupFailedWorkspaceProvisioning,
+  provisionStarterWorkspace,
+} from '../workspace-provisioning';
 
 const INVITE_TOKEN_HKDF_INFO = 'nogaps:invite-token:v1';
 const INVITE_TOKEN_VERSION_PREFIX = 'v1:';
@@ -220,37 +220,46 @@ export const workspaceRouter = router({
       const s3Prefix =
         storageBackend === 's3' ? `workspaces/${input.slug}` : null;
 
-      // Create workspace
-      const [workspace] = await adminDb
-        .insert(workspaces)
-        .values({
-          name: input.name,
-          slug: input.slug,
-          storageBackend,
-          gitRepoPath,
-          s3Prefix,
-        })
-        .returning();
+      // Create workspace and owner membership atomically
+      const workspace = await adminDb.transaction(async (tx) => {
+        const [created] = await tx
+          .insert(workspaces)
+          .values({
+            name: input.name,
+            slug: input.slug,
+            storageBackend,
+            gitRepoPath,
+            s3Prefix,
+          })
+          .returning();
 
-      // Add creator as owner
-      await adminDb.insert(workspaceMembers).values({
-        workspaceId: workspace.id,
-        userId,
-        role: 'owner',
+        await tx.insert(workspaceMembers).values({
+          workspaceId: created.id,
+          userId,
+          role: 'owner',
+        });
+
+        return created;
       });
 
-      // Initialize storage backend
-      if (storageBackend === 's3') {
-        await createWorkspaceStorageBackend(workspace).initialize();
-      } else {
-        const backend = createStorageBackend({
-          type: 'git',
-          repoPath: gitRepoPath!,
-        });
-        await backend.initialize();
-      }
+      const actor = {
+        id: userId,
+        name: ctx.user?.name ?? null,
+        email: ctx.user?.email ?? null,
+      };
 
-      return workspace;
+      // Initialize storage and provision the starter General space + Welcome page.
+      // Roll back the workspace and clean up partial storage if provisioning fails.
+      try {
+        const starter = await provisionStarterWorkspace(workspace, actor);
+        return {
+          ...workspace,
+          ...starter,
+        };
+      } catch (error) {
+        await cleanupFailedWorkspaceProvisioning(workspace, actor);
+        throw error;
+      }
     }),
 
   // ─── Update workspace settings ─────────────────────────────────────────

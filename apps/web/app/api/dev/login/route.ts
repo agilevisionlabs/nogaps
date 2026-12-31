@@ -17,7 +17,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'Not enabled' }, { status: 404 });
   }
 
-  let body: { email?: string };
+  let body: { email?: string; name?: string; createIfMissing?: boolean };
   try {
     body = await request.json();
   } catch {
@@ -29,14 +29,25 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'email required' }, { status: 400 });
   }
 
-  const [user] = await adminDb
+  let [user] = await adminDb
     .select({ id: users.id })
     .from(users)
     .where(eq(users.email, email))
     .limit(1);
 
   if (!user) {
-    return NextResponse.json({ error: 'user not found' }, { status: 404 });
+    if (!body.createIfMissing) {
+      return NextResponse.json({ error: 'user not found' }, { status: 404 });
+    }
+    const [created] = await adminDb
+      .insert(users)
+      .values({
+        email,
+        name: body.name?.trim() || email.split('@')[0] || 'Test User',
+        emailVerified: new Date(),
+      })
+      .returning({ id: users.id });
+    user = created;
   }
 
   const token = randomBytes(32).toString('hex');
