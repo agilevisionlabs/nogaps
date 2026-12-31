@@ -4,6 +4,7 @@ import { and, eq, inArray, isNull, or, sql, type SQL } from 'drizzle-orm';
 import {
   withWorkspace,
   pages,
+  pagePermissions,
   spaces,
   spaceMembers,
   type Database,
@@ -37,6 +38,14 @@ export interface AuthorizedPage {
   page: typeof pages.$inferSelect;
   space: typeof spaces.$inferSelect;
   effectiveLevel: EffectiveLevel;
+}
+
+export interface PageAncestor {
+  id: string;
+  title: string;
+  filePath: string;
+  parentPageId: string | null;
+  depth: number;
 }
 
 export interface UserAccessScope {
@@ -219,6 +228,179 @@ async function getGrantedPagesAndDescendants(
   `);
   const rows = result.rows as Array<{ id: string; space_id: string }>;
   return rows.map((row) => ({ id: row.id, spaceId: row.space_id }));
+}
+
+/**
+ * Fetch the ordered ancestor chain (root-most first, immediate parent last)
+ * for a page in a single recursive CTE query. Preserves the depth limit of 50,
+ * `deleted_at IS NULL` filter, and cycle guard (`NOT (p.id = ANY(a.path))`).
+ */
+export async function getPageAncestors(
+  db: Database,
+  workspaceId: string,
+  pageId: string,
+  parentPageId?: string | null
+): Promise<PageAncestor[]> {
+  if (parentPageId === null || parentPageId === pageId) {
+    return [];
+  }
+
+  const result =
+    parentPageId !== undefined
+      ? await db.execute(sql`
+          WITH RECURSIVE ancestors AS (
+            SELECT id, title, file_path, parent_page_id, ARRAY[${pageId}::uuid, id] AS path, 1 AS depth
+            FROM pages
+            WHERE id = ${parentPageId}
+              AND workspace_id = ${workspaceId}
+              AND deleted_at IS NULL
+            UNION ALL
+            SELECT p.id, p.title, p.file_path, p.parent_page_id, a.path || p.id, a.depth + 1
+            FROM pages p
+            JOIN ancestors a ON a.parent_page_id = p.id
+            WHERE p.workspace_id = ${workspaceId}
+              AND p.deleted_at IS NULL
+              AND NOT (p.id = ANY(a.path))
+              AND a.depth < 50
+          )
+          SELECT id, title, file_path, parent_page_id, depth
+          FROM ancestors
+          ORDER BY depth DESC
+        `)
+      : await db.execute(sql`
+          WITH RECURSIVE ancestors AS (
+            SELECT id, title, file_path, parent_page_id, ARRAY[id] AS path, 0 AS depth
+            FROM pages
+            WHERE id = ${pageId}
+              AND workspace_id = ${workspaceId}
+              AND deleted_at IS NULL
+            UNION ALL
+            SELECT p.id, p.title, p.file_path, p.parent_page_id, a.path || p.id, a.depth + 1
+            FROM pages p
+            JOIN ancestors a ON a.parent_page_id = p.id
+            WHERE p.workspace_id = ${workspaceId}
+              AND p.deleted_at IS NULL
+              AND NOT (p.id = ANY(a.path))
+              AND a.depth < 50
+          )
+          SELECT id, title, file_path, parent_page_id, depth
+          FROM ancestors
+          WHERE depth > 0
+          ORDER BY depth DESC
+        `);
+
+  const rows = result.rows as Array<{
+    id: string;
+    title: string;
+    file_path: string;
+    parent_page_id: string | null;
+    depth: number;
+  }>;
+
+  return rows.map((row) => ({
+    id: row.id,
+    title: row.title,
+    filePath: row.file_path,
+    parentPageId: row.parent_page_id,
+    depth: Number(row.depth),
+  }));
+}
+
+/**
+ * Authorize access to a page and filter its pre-fetched root-to-parent
+ * ancestors within an existing database transaction.
+ *
+ * Avoids workspace-wide `getUserAccessScope` / `getGrantedPagesAndDescendants`
+ * scans by reusing the already-fetched space membership role and querying
+ * `page_permissions` only for `[pageId, ...ancestorIds]` when needed.
+ * Preserves downward permission inheritance along the ancestor chain.
+ */
+export async function authorizePageWithAncestors(
+  db: Database,
+  input: {
+    workspaceId: string;
+    userId: string;
+    userRole: WorkspaceRole;
+    pageId: string;
+    spaceVisibility: string | null | undefined;
+    spaceRole: SpaceRole | null;
+    ancestors: PageAncestor[];
+    action: PageAction;
+  }
+): Promise<{
+  effectiveLevel: EffectiveLevel;
+  visibleAncestors: PageAncestor[];
+}> {
+  if (hasMinRole(input.userRole, 'admin')) {
+    authorize('admin', input.action, 'Page', input.userRole);
+    return { effectiveLevel: 'admin', visibleAncestors: input.ancestors };
+  }
+
+  const spaceVisibility = asVisibility(input.spaceVisibility);
+  const spaceLevel = resolveEffectiveLevel({
+    workspaceRole: input.userRole,
+    spaceVisibility,
+    spaceRole: input.spaceRole,
+  });
+  const hasFullSpaceAccess = canPerformAction(spaceLevel, 'view_page');
+
+  // If space-level access is already 'editor', page_permissions (max 'editor')
+  // cannot elevate effectiveLevel and all breadcrumbs in the space are visible.
+  if (spaceLevel === 'editor') {
+    authorize(spaceLevel, input.action, 'Page', input.userRole);
+    return { effectiveLevel: spaceLevel, visibleAncestors: input.ancestors };
+  }
+
+  const candidatePageIds = [
+    input.pageId,
+    ...input.ancestors.map((anc) => anc.id),
+  ];
+
+  const permRows = await db
+    .select({
+      pageId: pagePermissions.pageId,
+      level: pagePermissions.level,
+    })
+    .from(pagePermissions)
+    .where(
+      and(
+        eq(pagePermissions.workspaceId, input.workspaceId),
+        eq(pagePermissions.principalId, input.userId),
+        eq(pagePermissions.principalType, 'user'),
+        inArray(pagePermissions.pageId, candidatePageIds)
+      )
+    );
+
+  let pageRole: PermissionLevel | null = null;
+  const directGrantedIds = new Set<string>();
+  for (const row of permRows) {
+    directGrantedIds.add(row.pageId);
+    if (row.level === 'editor') {
+      pageRole = 'editor';
+    } else if (row.level === 'viewer' && pageRole !== 'editor') {
+      pageRole = 'viewer';
+    }
+  }
+
+  const effectiveLevel = resolveEffectiveLevel({
+    workspaceRole: input.userRole,
+    spaceVisibility,
+    spaceRole: input.spaceRole,
+    pageRole,
+  });
+
+  authorize(effectiveLevel, input.action, 'Page', input.userRole);
+
+  let visibleAncestors = input.ancestors;
+  if (!hasFullSpaceAccess && input.ancestors.length > 0) {
+    const firstGrantedIdx = input.ancestors.findIndex((anc) =>
+      directGrantedIds.has(anc.id)
+    );
+    visibleAncestors =
+      firstGrantedIdx === -1 ? [] : input.ancestors.slice(firstGrantedIdx);
+  }
+
+  return { effectiveLevel, visibleAncestors };
 }
 
 // ─── Authorization ─────────────────────────────────────────────────────────
