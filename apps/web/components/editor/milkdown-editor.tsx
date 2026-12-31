@@ -27,12 +27,15 @@ import {
   serializerCtx,
 } from '@milkdown/core';
 import {
+  bulletListSchema,
   commonmark,
   createCodeBlockCommand,
   imageAttr,
   insertHrCommand,
   linkAttr,
   linkSchema,
+  listItemSchema,
+  orderedListSchema,
   wrapInBlockquoteCommand,
   wrapInBulletListCommand,
   wrapInHeadingCommand,
@@ -1321,6 +1324,59 @@ function MilkdownEditorInner({
         })
         .use(commonmark)
         .use(gfm)
+        // @milkdown/preset-commonmark@7.6 passes string "true"/"false" for `spread`
+        // while prosemirror-model@1.26 validates `spread` strictly as boolean.
+        .use(
+          bulletListSchema.extendSchema((prev) => (c) => {
+            const spec = prev(c);
+            return spec.attrs?.spread
+              ? {
+                  ...spec,
+                  attrs: {
+                    ...spec.attrs,
+                    spread: {
+                      ...spec.attrs.spread,
+                      validate: 'boolean|string',
+                    },
+                  },
+                }
+              : spec;
+          })
+        )
+        .use(
+          orderedListSchema.extendSchema((prev) => (c) => {
+            const spec = prev(c);
+            return spec.attrs?.spread
+              ? {
+                  ...spec,
+                  attrs: {
+                    ...spec.attrs,
+                    spread: {
+                      ...spec.attrs.spread,
+                      validate: 'boolean|string',
+                    },
+                  },
+                }
+              : spec;
+          })
+        )
+        .use(
+          listItemSchema.extendSchema((prev) => (c) => {
+            const spec = prev(c);
+            return spec.attrs?.spread
+              ? {
+                  ...spec,
+                  attrs: {
+                    ...spec.attrs,
+                    spread: {
+                      ...spec.attrs.spread,
+                      validate: 'boolean|string',
+                    },
+                  },
+                }
+              : spec;
+          })
+        )
         .use(collabEnabled ? collab : history)
         .use(clipboard)
         .use(docOriginTrackerPlugin)
