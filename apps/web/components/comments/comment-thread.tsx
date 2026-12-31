@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useRef, useState } from 'react';
 import { trpc } from '@/lib/trpc';
+import { formatTrpcError } from '@/lib/format-error';
 import { cn } from '@/lib/cn';
 import { FormField } from '@/components/ui/form-field';
 import {
@@ -263,7 +264,11 @@ export function CommentThread({
               <FormField
                 label="Edit comment"
                 layout="compact"
-                error={updateComment.error?.message}
+                error={
+                  updateComment.error
+                    ? formatTrpcError(updateComment.error)
+                    : undefined
+                }
               >
                 {(controlProps) => (
                   <textarea
@@ -488,7 +493,11 @@ export function CommentThread({
           <FormField
             label="Reply"
             layout="compact"
-            error={createComment.error?.message}
+            error={
+              createComment.error
+                ? formatTrpcError(createComment.error)
+                : undefined
+            }
           >
             {(controlProps) => (
               <textarea

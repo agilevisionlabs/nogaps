@@ -600,8 +600,10 @@ export const pageRouter = router({
             id: pages.id,
             title: pages.title,
             filePath: pages.filePath,
+            spaceName: spaces.name,
           })
           .from(pages)
+          .innerJoin(spaces, eq(pages.spaceId, spaces.id))
           .where(and(...conditions))
           .orderBy(pages.title)
           .limit(input.limit);

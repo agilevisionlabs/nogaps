@@ -41,6 +41,13 @@ function getBaseUrl(): string {
   return '';
 }
 
+function formatShortDate(value: Date | string): string {
+  return new Date(value).toLocaleDateString(undefined, {
+    month: 'short',
+    day: 'numeric',
+  });
+}
+
 async function copyTextToClipboard(text: string): Promise<boolean> {
   try {
     if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
@@ -1164,26 +1171,28 @@ function CopyLinkSection({
               >
                 <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
                   <span
-                    className="truncate font-mono text-[11px]"
-                    style={{ color: 'var(--text-secondary)' }}
+                    className="truncate text-xs font-medium"
+                    style={{ color: 'var(--text-primary)' }}
                   >
-                    /pub/link/{link.token.slice(0, 10)}…
+                    {link.createdAt
+                      ? `Share link · Created ${formatShortDate(link.createdAt)}`
+                      : 'Share link'}
                   </span>
                   {link.hasPassword && (
                     <span
-                      className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] font-medium"
+                      className="inline-flex shrink-0 items-center gap-0.5 rounded-full px-2 py-0.5 text-[11px] font-medium"
                       style={{
                         backgroundColor: 'var(--purple-bg)',
                         color: 'var(--purple-text)',
                       }}
                     >
-                      <Lock className="h-2.5 w-2.5" />
+                      <Lock className="h-2.5 w-2.5" aria-hidden="true" />
                       Password
                     </span>
                   )}
                   {link.expiresAt && (
                     <span
-                      className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px]"
+                      className="inline-flex shrink-0 items-center gap-0.5 rounded-full px-2 py-0.5 text-[11px]"
                       style={{
                         backgroundColor: 'var(--bg-primary)',
                         color: expired
@@ -1191,10 +1200,10 @@ function CopyLinkSection({
                           : 'var(--text-tertiary)',
                       }}
                     >
-                      <Clock className="h-2.5 w-2.5" />
+                      <Clock className="h-2.5 w-2.5" aria-hidden="true" />
                       {expired
                         ? 'Expired'
-                        : `Exp ${new Date(link.expiresAt).toLocaleDateString()}`}
+                        : `Expires ${formatShortDate(link.expiresAt)}`}
                     </span>
                   )}
                 </div>

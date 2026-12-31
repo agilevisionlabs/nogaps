@@ -133,8 +133,9 @@ function UnsupportedStorageNotice() {
         Not available for this workspace
       </h2>
       <p className="mt-2 text-sm text-[var(--warning-text)] opacity-90">
-        GitHub sync requires a git-backed workspace. This workspace uses S3
-        storage. Contact support to migrate.
+        GitHub sync isn&apos;t available with this workspace&apos;s current
+        configuration. Contact your workspace administrator for help enabling
+        it.
       </p>
     </div>
   );
