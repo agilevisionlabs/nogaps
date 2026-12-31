@@ -4,12 +4,14 @@ import { memo, useMemo, useState } from 'react';
 import { trpc } from '@/lib/trpc';
 import { formatTrpcError } from '@/lib/format-error';
 import { CommentThread, type CommentItem } from './comment-thread';
-import { MessageSquare, Loader2 } from 'lucide-react';
+import { MessageSquare, Loader2, X } from 'lucide-react';
 
 interface CommentSectionProps {
   workspaceId: string;
   pageId: string;
   currentUserId?: string;
+  docked?: boolean;
+  onClose?: () => void;
 }
 
 export interface CommentTreeIndex {
@@ -42,9 +44,11 @@ export function indexComments(comments: CommentItem[]): CommentTreeIndex {
 const CommentComposer = memo(function CommentComposer({
   workspaceId,
   pageId,
+  docked = false,
 }: {
   workspaceId: string;
   pageId: string;
+  docked?: boolean;
 }) {
   const [newBody, setNewBody] = useState('');
 
@@ -70,26 +74,30 @@ const CommentComposer = memo(function CommentComposer({
   }
 
   return (
-    <form onSubmit={handleSubmit} className="mt-6">
+    <form onSubmit={handleSubmit} className={docked ? 'space-y-2.5' : 'mt-6'}>
       <textarea
         value={newBody}
         onChange={(e) => setNewBody(e.target.value)}
         placeholder="Add a comment..."
         aria-label="Add a comment"
         rows={3}
-        className="block w-full rounded-md border px-3 py-2 text-sm shadow-sm focus:outline-none focus:ring-1"
+        className={
+          docked
+            ? 'block w-full resize-none rounded-lg border px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--accent-light)]'
+            : 'block w-full rounded-md border px-3 py-2 text-sm shadow-sm focus:outline-none focus:ring-1'
+        }
         style={{
           borderColor: 'var(--border-mid)',
           backgroundColor: 'var(--bg-primary)',
           color: 'var(--text-primary)',
         }}
       />
-      <div className="mt-2 flex justify-end">
+      <div className={docked ? 'flex justify-end' : 'mt-2 flex justify-end'}>
         <button
           type="submit"
           disabled={createComment.isPending || !newBody.trim()}
           title={!newBody.trim() ? 'Enter a comment to post' : undefined}
-          className="rounded-md px-4 py-1.5 text-sm font-medium text-white disabled:opacity-50"
+          className="rounded-md px-4 py-1.5 text-sm font-medium text-white transition-colors hover:opacity-95 disabled:opacity-50"
           style={{ backgroundColor: 'var(--accent)' }}
         >
           {createComment.isPending ? (
@@ -115,6 +123,8 @@ export function CommentSection({
   workspaceId,
   pageId,
   currentUserId = '',
+  docked = false,
+  onClose,
 }: CommentSectionProps) {
   const {
     data: comments,
@@ -127,6 +137,106 @@ export function CommentSection({
     [comments]
   );
   const rootComments = childrenByParentId.get(null) ?? EMPTY_COMMENTS;
+
+  if (docked) {
+    return (
+      <div className="flex h-full min-h-0 flex-col">
+        {/* Pinned panel header */}
+        <div
+          className="shrink-0 border-b px-5 py-4"
+          style={{ borderColor: 'var(--border-weak)' }}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <h2
+              className="text-sm font-semibold"
+              style={{ color: 'var(--text-primary)' }}
+            >
+              Comments
+              {activeCount > 0 && (
+                <span
+                  className="ml-1.5 font-medium"
+                  style={{ color: 'var(--text-tertiary)' }}
+                >
+                  ({activeCount})
+                </span>
+              )}
+            </h2>
+            {onClose && (
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="Close panel"
+                className="inline-flex h-7 w-7 items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-secondary)]"
+                style={{ color: 'var(--text-secondary)' }}
+              >
+                <X className="h-4 w-4" />
+              </button>
+            )}
+          </div>
+          <p className="mt-1 text-xs" style={{ color: 'var(--text-tertiary)' }}>
+            Viewer (read &amp; comment) and Editor access can comment
+          </p>
+        </div>
+
+        {/* Scrollable comment thread cards */}
+        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+          {isLoading && (
+            <div className="flex items-center justify-center py-8">
+              <Loader2
+                className="h-5 w-5 animate-spin"
+                style={{ color: 'var(--text-tertiary)' }}
+              />
+            </div>
+          )}
+
+          {error && (
+            <p className="text-sm text-[var(--error-text)]">
+              {formatTrpcError(error)}
+            </p>
+          )}
+
+          {!isLoading && rootComments.length > 0 && (
+            <div className="space-y-3">
+              {rootComments.map((comment) => (
+                <div
+                  key={comment.id}
+                  className="rounded-xl border p-4"
+                  style={{
+                    borderColor: 'var(--border-weak)',
+                    backgroundColor: 'var(--bg-primary)',
+                  }}
+                >
+                  <CommentThread
+                    comment={comment}
+                    workspaceId={workspaceId}
+                    childrenByParentId={childrenByParentId}
+                    currentUserId={currentUserId}
+                  />
+                </div>
+              ))}
+            </div>
+          )}
+
+          {!isLoading && rootComments.length === 0 && (
+            <p className="text-sm" style={{ color: 'var(--text-tertiary)' }}>
+              No comments yet. Be the first to share your thoughts.
+            </p>
+          )}
+        </div>
+
+        {/* Bottom-pinned composer */}
+        <div
+          className="shrink-0 border-t p-4"
+          style={{
+            borderColor: 'var(--border-weak)',
+            backgroundColor: 'var(--bg-primary)',
+          }}
+        >
+          <CommentComposer workspaceId={workspaceId} pageId={pageId} docked />
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div
