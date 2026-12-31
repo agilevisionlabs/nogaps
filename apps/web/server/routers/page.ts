@@ -1278,7 +1278,12 @@ export const pageRouter = router({
 
   history: workspaceProcedure
     .input(
-      z.object({ workspaceId: z.string().uuid(), pageId: z.string().uuid() })
+      z.object({
+        workspaceId: z.string().uuid(),
+        pageId: z.string().uuid(),
+        limit: z.number().int().min(1).max(100).optional(),
+        offset: z.number().int().min(0).optional(),
+      })
     )
     .query(async ({ ctx, input }) => {
       const userRole = ctx.membership.role as WorkspaceRole;
@@ -1291,7 +1296,11 @@ export const pageRouter = router({
       });
 
       const backend = getBackend(ctx.workspace);
-      return backend.listRevisions(page.filePath);
+      const pagination =
+        input.limit !== undefined || input.offset !== undefined
+          ? { limit: input.limit, offset: input.offset }
+          : undefined;
+      return backend.listRevisions(page.filePath, pagination);
     }),
 
   historyContent: workspaceProcedure
