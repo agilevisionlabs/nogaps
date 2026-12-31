@@ -22,6 +22,7 @@ import type {
   CollabPeer,
 } from '@/components/editor/collab-provider';
 import { sanitizeLinkHref } from '@/components/editor/markdown-input-rules';
+import { FormField } from '@/components/ui/form-field';
 import {
   Loader2,
   RotateCcw,
@@ -983,32 +984,27 @@ const FormatToolbar = memo(function FormatToolbar({
               borderColor: 'var(--border-mid)',
             }}
           >
-            <label
-              className="mb-1 block text-xs font-medium"
-              style={{ color: 'var(--text-secondary)' }}
-            >
-              Link URL
-            </label>
-            <input
-              ref={linkInputRef}
-              type="text"
-              value={linkUrl}
-              onChange={(e) => {
-                setLinkUrl(e.target.value);
-                if (linkError) setLinkError(null);
-              }}
-              placeholder="https://example.com"
-              aria-label="Link URL"
-              className="w-full rounded-md border px-2.5 py-1.5 text-xs focus:outline-none focus:ring-1"
-              style={{
-                borderColor: 'var(--border-mid)',
-                backgroundColor: 'var(--bg-primary)',
-                color: 'var(--text-primary)',
-              }}
-            />
-            {linkError && (
-              <p className="mt-1 text-xs text-red-600">{linkError}</p>
-            )}
+            <FormField label="Link URL" layout="compact" error={linkError}>
+              {(controlProps) => (
+                <input
+                  {...controlProps}
+                  ref={linkInputRef}
+                  type="text"
+                  value={linkUrl}
+                  onChange={(e) => {
+                    setLinkUrl(e.target.value);
+                    if (linkError) setLinkError(null);
+                  }}
+                  placeholder="https://example.com"
+                  className="w-full rounded-md border px-2.5 py-1.5 text-xs focus:outline-none focus:ring-1"
+                  style={{
+                    borderColor: 'var(--border-mid)',
+                    backgroundColor: 'var(--bg-primary)',
+                    color: 'var(--text-primary)',
+                  }}
+                />
+              )}
+            </FormField>
             <div className="mt-2 flex items-center justify-end gap-1.5">
               <button
                 type="button"

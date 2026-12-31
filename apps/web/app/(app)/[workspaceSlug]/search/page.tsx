@@ -219,7 +219,6 @@ function SearchPageContent() {
               placeholder="Search pages..."
               aria-label="Search pages"
               className="w-full rounded-lg border border-[var(--border-mid)] bg-[var(--bg-primary)] py-2.5 pl-10 pr-4 text-sm text-[var(--text-primary)] placeholder-[var(--text-tertiary)] shadow-sm transition-colors focus:border-[var(--accent)]"
-              autoFocus
             />
           </div>
           <button
