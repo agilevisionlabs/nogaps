@@ -109,9 +109,9 @@ export function LoginForm({
             role="alert"
             className="flex items-start gap-2 rounded-md p-3 text-sm"
             style={{
-              background: 'rgba(216, 90, 48, 0.1)',
-              border: '0.5px solid rgba(216, 90, 48, 0.3)',
-              color: '#b42318',
+              background: 'var(--error-bg)',
+              border: '0.5px solid var(--error-border)',
+              color: 'var(--error-text)',
             }}
           >
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />

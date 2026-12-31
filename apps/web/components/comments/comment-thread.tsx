@@ -448,7 +448,7 @@ export function CommentThread({
                         })
                       }
                       disabled={deleteComment.isPending}
-                      className="rounded px-1.5 py-0.5 text-xs font-medium text-[var(--text-danger)] hover:bg-red-50 disabled:opacity-50 dark:hover:bg-red-950/30"
+                      className="rounded px-1.5 py-0.5 text-xs font-medium text-[var(--danger-text)] hover:bg-[var(--danger-bg-subtle)] disabled:opacity-50"
                     >
                       {deleteComment.isPending
                         ? 'Deleting...'
@@ -470,7 +470,7 @@ export function CommentThread({
                     onClick={() => setConfirmingDelete(true)}
                     disabled={deleteComment.isPending}
                     aria-label="Delete comment"
-                    className="flex items-center gap-1 text-xs hover:text-[var(--text-danger)]"
+                    className="flex items-center gap-1 text-xs hover:text-[var(--danger-text)]"
                     style={{ color: 'var(--text-tertiary)' }}
                   >
                     <Trash2 className="h-3 w-3" />

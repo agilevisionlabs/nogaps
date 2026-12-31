@@ -450,10 +450,11 @@
   height: auto;
 }
 
+.milkdown .editor pre.milkdown-mermaid-error,
 .milkdown-mermaid-error {
-  color: #c53030;
-  background: rgba(197, 48, 48, 0.08);
-  border: 1px solid rgba(197, 48, 48, 0.2);
+  color: var(--error-text);
+  background: var(--error-bg);
+  border: 1px solid var(--error-border);
   border-radius: 4px;
   padding: 8px 12px;
   font-size: 12px;
@@ -506,8 +507,8 @@
 
 /* Pale red overlay shown while hovering "Delete row/column" */
 .milkdown-table-delete-preview {
-  background: rgba(220, 38, 38, 0.12);
-  outline: 1px solid rgba(220, 38, 38, 0.35);
+  background: var(--danger-bg-subtle);
+  outline: 1px solid var(--danger-border);
   z-index: 8;
 }
 
@@ -576,11 +577,11 @@
 }
 
 .milkdown-table-menu-item-danger {
-  color: #c53030;
+  color: var(--danger-text);
 }
 
 .milkdown-table-menu-item-danger:hover {
-  background: rgba(197, 48, 48, 0.08);
+  background: var(--danger-bg-subtle);
 }
 
 /* ── Inline code ──────────────────────────────────────────── */
@@ -756,7 +757,8 @@
 
 .milkdown .editor ::selection,
 .nogaps-content ::selection {
-  background-color: #bfdbfe;
+  background-color: var(--editor-selection-bg);
+  color: var(--editor-selection-text);
 }
 
 .milkdown .editor .ProseMirror-selectednode {
@@ -802,10 +804,10 @@
   margin: 0 0 12px;
   padding: 10px 12px;
   border-radius: var(--radius-md);
-  background: #fff4eb;
-  color: #b14c1d;
+  background: var(--error-bg);
+  color: var(--error-text);
   font-size: 13px;
-  border: 1px solid #f0c7af;
+  border: 1px solid var(--error-border);
 }
 
 .milkdown-slash-menu {

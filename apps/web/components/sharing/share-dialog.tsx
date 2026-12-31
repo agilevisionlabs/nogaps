@@ -99,12 +99,16 @@ export function ShareDialog({
       <Dialog.Trigger asChild>
         <button
           type="button"
-          className="flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm transition-colors hover:bg-[var(--bg-secondary)] hover:text-[var(--text-primary)]"
+          className="inline-flex h-7 items-center gap-1.5 whitespace-nowrap px-2.5 text-xs font-medium transition-colors hover:bg-[var(--bg-secondary)] hover:text-[var(--text-primary)]"
           style={{
             color: 'var(--text-secondary)',
+            background: 'transparent',
+            border: '0.5px solid var(--border-mid)',
+            borderRadius: 'var(--radius-md)',
+            cursor: 'pointer',
           }}
         >
-          <Share2 className="h-4 w-4" />
+          <Share2 className="h-3.5 w-3.5" />
           Share
         </button>
       </Dialog.Trigger>
@@ -502,7 +506,7 @@ function InvitePeopleSection({
       )}
 
       {addPermission.error && (
-        <p className="mt-1 text-xs text-[var(--text-danger)]">
+        <p className="mt-1 text-xs text-[var(--error-text)]">
           {formatTrpcError(addPermission.error)}
         </p>
       )}
@@ -761,7 +765,7 @@ function InvitePeopleSection({
                         })
                       }
                       disabled={removePermission.isPending}
-                      className="rounded px-2 py-1 text-xs font-medium text-[var(--text-danger)] hover:bg-red-50 disabled:opacity-50 dark:hover:bg-red-950/30"
+                      className="rounded px-2 py-1 text-xs font-medium text-[var(--danger-text)] hover:bg-[var(--danger-bg-subtle)] disabled:opacity-50"
                     >
                       {removePermission.isPending ? 'Removing...' : 'Confirm'}
                     </button>
@@ -780,7 +784,7 @@ function InvitePeopleSection({
                     type="button"
                     onClick={() => setConfirmingRemoveId(perm.id)}
                     disabled={removePermission.isPending}
-                    className="rounded-md p-1 transition-colors hover:bg-red-50 hover:text-[var(--text-danger)] disabled:opacity-50 dark:hover:bg-red-950/30"
+                    className="rounded-md p-1 transition-colors hover:bg-[var(--danger-bg-subtle)] hover:text-[var(--danger-text)] disabled:opacity-50"
                     style={{ color: 'var(--text-tertiary)' }}
                     title="Remove access"
                     aria-label={`Remove access for ${label}`}
@@ -1129,7 +1133,7 @@ function CopyLinkSection({
       )}
 
       {createLink.error && (
-        <p className="mt-1.5 text-xs text-[var(--text-danger)]">
+        <p className="mt-1.5 text-xs text-[var(--error-text)]">
           {formatTrpcError(createLink.error)}
         </p>
       )}
@@ -1183,7 +1187,7 @@ function CopyLinkSection({
                       style={{
                         backgroundColor: 'var(--bg-primary)',
                         color: expired
-                          ? 'var(--text-danger)'
+                          ? 'var(--danger-text)'
                           : 'var(--text-tertiary)',
                       }}
                     >
@@ -1229,7 +1233,7 @@ function CopyLinkSection({
                           })
                         }
                         disabled={deleteLink.isPending}
-                        className="rounded px-1.5 py-0.5 text-[11px] font-medium text-[var(--text-danger)] hover:bg-red-50 disabled:opacity-50 dark:hover:bg-red-950/30"
+                        className="rounded px-1.5 py-0.5 text-[11px] font-medium text-[var(--danger-text)] hover:bg-[var(--danger-bg-subtle)] disabled:opacity-50"
                       >
                         {deleteLink.isPending ? 'Removing...' : 'Confirm'}
                       </button>
@@ -1248,7 +1252,7 @@ function CopyLinkSection({
                       onClick={() => setConfirmDeleteLinkId(link.id)}
                       aria-label="Delete share link"
                       title="Delete share link"
-                      className="rounded p-1 hover:bg-red-50 hover:text-[var(--text-danger)] dark:hover:bg-red-950/30"
+                      className="rounded p-1 hover:bg-[var(--danger-bg-subtle)] hover:text-[var(--danger-text)]"
                       style={{ color: 'var(--text-tertiary)' }}
                     >
                       <Trash2 className="h-3.5 w-3.5" />
@@ -1377,7 +1381,7 @@ function MakePublicSection({
               aria-label="Copy public URL"
             >
               {copied ? (
-                <Check className="h-3.5 w-3.5 text-green-600" />
+                <Check className="h-3.5 w-3.5 text-[var(--success-text)]" />
               ) : (
                 <Copy className="h-3.5 w-3.5" />
               )}
@@ -1390,8 +1394,7 @@ function MakePublicSection({
                 type="button"
                 onClick={handleUnpublish}
                 disabled={deleteLink.isPending}
-                className="flex-1 rounded-md px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
-                style={{ backgroundColor: '#dc2626' }}
+                className="flex-1 rounded-md bg-[var(--danger)] px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-[var(--danger-hover)] disabled:opacity-50"
               >
                 {deleteLink.isPending ? 'Unpublishing...' : 'Confirm unpublish'}
               </button>
@@ -1413,9 +1416,9 @@ function MakePublicSection({
               type="button"
               onClick={() => setConfirmUnpublish(true)}
               disabled={deleteLink.isPending}
-              className="mt-4 w-full px-4 py-2 text-sm font-medium text-[var(--text-danger)] hover:bg-red-50 disabled:opacity-50 dark:hover:bg-red-950/30"
+              className="mt-4 w-full px-4 py-2 text-sm font-medium text-[var(--danger-text)] transition-colors hover:bg-[var(--danger-bg-subtle)] disabled:opacity-50"
               style={{
-                border: '1px solid var(--border-mid)',
+                border: '1px solid var(--danger-border)',
                 borderRadius: 'var(--radius-md)',
               }}
             >
@@ -1467,7 +1470,7 @@ function MakePublicSection({
           </button>
 
           {createLink.error && (
-            <p className="mt-1 text-xs text-[var(--text-danger)]">
+            <p className="mt-1 text-xs text-[var(--error-text)]">
               {formatTrpcError(createLink.error)}
             </p>
           )}

@@ -131,7 +131,7 @@ export default function DashboardPage() {
             ))}
           </ul>
           {acceptInviteById.error && (
-            <p className="mt-2 text-xs text-red-600">
+            <p className="mt-2 text-xs text-[var(--error-text)]">
               {formatTrpcError(acceptInviteById.error)}
             </p>
           )}

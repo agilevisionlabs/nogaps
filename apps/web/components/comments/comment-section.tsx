@@ -89,9 +89,7 @@ export function CommentSection({
       )}
 
       {error && (
-        <p className="mt-4 text-sm text-[var(--text-danger)]">
-          {error.message}
-        </p>
+        <p className="mt-4 text-sm text-[var(--error-text)]">{error.message}</p>
       )}
 
       {/* Comment threads */}
@@ -149,7 +147,7 @@ export function CommentSection({
           </button>
         </div>
         {createComment.error && (
-          <p className="mt-1 text-xs text-[var(--text-danger)]">
+          <p className="mt-1 text-xs text-[var(--error-text)]">
             {createComment.error.message}
           </p>
         )}

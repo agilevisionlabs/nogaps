@@ -19,6 +19,8 @@ import {
   LogOut,
   Lock,
   ChevronsUpDown,
+  ChevronDown,
+  ChevronRight,
   Check,
   LayoutGrid,
 } from 'lucide-react';
@@ -691,12 +693,15 @@ function SpaceWithPages({
               border: 'none',
               padding: 0,
               cursor: 'pointer',
-              fontSize: 8,
               color: 'var(--text-tertiary)',
               marginRight: 4,
             }}
           >
-            {expanded ? '\u25BC' : '\u25B6'}
+            {expanded ? (
+              <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+            ) : (
+              <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+            )}
           </button>
         ) : (
           <span
@@ -974,10 +979,11 @@ function CreateSpaceButton({ workspaceId }: { workspaceId: string }) {
           type="submit"
           disabled={createSpace.isPending || !name.trim()}
           title={!name.trim() ? 'Enter a space name to create' : undefined}
+          className="transition-colors hover:bg-[var(--accent-hover)]"
           style={{
             borderRadius: 'var(--radius-sm)',
-            background: 'var(--text-primary)',
-            color: 'var(--bg-primary)',
+            background: 'var(--accent)',
+            color: '#ffffff',
             padding: '2px 8px',
             fontSize: 11,
             fontWeight: 500,
@@ -1008,7 +1014,7 @@ function CreateSpaceButton({ workspaceId }: { workspaceId: string }) {
         </button>
       </div>
       {createSpace.error && (
-        <p className="mt-1 text-xs text-[var(--text-danger)]">
+        <p className="mt-1 text-xs text-[var(--error-text)]">
           {formatTrpcError(createSpace.error)}
         </p>
       )}

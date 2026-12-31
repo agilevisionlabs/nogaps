@@ -102,7 +102,7 @@ export function FormField({
           id={errorId}
           role="alert"
           className={cn(
-            'text-xs text-[var(--text-danger)]',
+            'text-xs text-[var(--error-text)]',
             layout === 'compact' && 'text-[11px]'
           )}
         >
