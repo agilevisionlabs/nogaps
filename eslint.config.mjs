@@ -3,6 +3,7 @@ import tseslint from 'typescript-eslint';
 import react from 'eslint-plugin-react';
 import reactHooks from 'eslint-plugin-react-hooks';
 import nextPlugin from '@next/eslint-plugin-next';
+import jsxA11y from 'eslint-plugin-jsx-a11y';
 import prettier from 'eslint-config-prettier';
 
 export default [
@@ -42,12 +43,17 @@ export default [
       react,
       'react-hooks': reactHooks,
       '@next/next': nextPlugin,
+      'jsx-a11y': jsxA11y,
     },
     rules: {
       ...react.configs.recommended.rules,
       ...reactHooks.configs.recommended.rules,
       ...nextPlugin.configs.recommended.rules,
       ...nextPlugin.configs['core-web-vitals'].rules,
+      ...jsxA11y.flatConfigs.recommended.rules,
+      'jsx-a11y/label-has-associated-control': 'error',
+      'jsx-a11y/no-autofocus': 'error',
+      'jsx-a11y/no-static-element-interactions': 'warn',
       'react/react-in-jsx-scope': 'off',
       'react/no-unescaped-entities': 'warn',
       'react/prop-types': 'off',

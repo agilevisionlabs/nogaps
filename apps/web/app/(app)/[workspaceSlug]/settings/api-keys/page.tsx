@@ -1,12 +1,13 @@
 'use client';
 
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { useParams } from 'next/navigation';
 import Link from 'next/link';
 import { trpc } from '@/lib/trpc';
 import { formatTrpcError } from '@/lib/format-error';
 import { useDocumentTitle } from '@/lib/use-document-title';
 import { getSiteUrl } from '@/lib/site-url';
+import { FormField } from '@/components/ui/form-field';
 import {
   Loader2,
   ChevronRight,
@@ -381,6 +382,7 @@ function CreateKeyForm({ workspaceId }: { workspaceId: string }) {
     }
   }
 
+  const createErrorId = useId();
   const isDisabled = create.isPending || !name.trim();
 
   return (
@@ -428,27 +430,42 @@ function CreateKeyForm({ workspaceId }: { workspaceId: string }) {
           <Plus className="h-4 w-4 text-[var(--text-secondary)]" />
           Create API Key
         </h2>
-        <div className="mt-3 flex flex-col gap-2 sm:flex-row">
-          <input
-            type="text"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="Key name (e.g. CI/CD pipeline)"
-            aria-label="API key name"
-            maxLength={100}
-            className="block min-w-0 flex-1 rounded-md border border-[var(--border-mid)] bg-[var(--bg-primary)] px-3 py-1.5 text-sm text-[var(--text-primary)] shadow-sm focus:border-[var(--accent)]"
-          />
-          <select
-            value={expiresAt}
-            onChange={(e) => setExpiresAt(e.target.value)}
-            aria-label="API key expiration"
-            className="rounded-md border border-[var(--border-mid)] bg-[var(--bg-primary)] px-2 py-1.5 text-sm text-[var(--text-primary)]"
+        <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-end">
+          <FormField
+            label="API key name"
+            layout="inline"
+            required
+            className="flex-1"
+            invalid={Boolean(create.error)}
+            describedBy={create.error ? createErrorId : undefined}
           >
-            <option value="never">Never expires</option>
-            <option value="30">30 days</option>
-            <option value="90">90 days</option>
-            <option value="365">1 year</option>
-          </select>
+            {(controlProps) => (
+              <input
+                {...controlProps}
+                type="text"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="e.g. CI/CD pipeline"
+                maxLength={100}
+                className="block w-full rounded-md border border-[var(--border-mid)] bg-[var(--bg-primary)] px-3 py-1.5 text-sm text-[var(--text-primary)] shadow-sm focus:border-[var(--accent)]"
+              />
+            )}
+          </FormField>
+          <FormField label="Expiration" layout="inline">
+            {(controlProps) => (
+              <select
+                {...controlProps}
+                value={expiresAt}
+                onChange={(e) => setExpiresAt(e.target.value)}
+                className="rounded-md border border-[var(--border-mid)] bg-[var(--bg-primary)] px-2 py-1.5 text-sm text-[var(--text-primary)]"
+              >
+                <option value="never">Never expires</option>
+                <option value="30">30 days</option>
+                <option value="90">90 days</option>
+                <option value="365">1 year</option>
+              </select>
+            )}
+          </FormField>
           <button
             type="submit"
             disabled={isDisabled}
@@ -462,7 +479,11 @@ function CreateKeyForm({ workspaceId }: { workspaceId: string }) {
           </button>
         </div>
         {create.error && (
-          <p className="mt-2 text-xs text-red-600 dark:text-red-400">
+          <p
+            id={createErrorId}
+            role="alert"
+            className="mt-2 text-xs text-red-600 dark:text-red-400"
+          >
             {formatTrpcError(create.error)}
           </p>
         )}

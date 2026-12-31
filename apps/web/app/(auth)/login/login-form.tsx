@@ -1,8 +1,9 @@
 'use client';
 
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { signIn } from 'next-auth/react';
 import { AlertCircle } from 'lucide-react';
+import { FormField } from '@/components/ui/form-field';
 
 const AUTH_ERROR_MESSAGES: Record<string, string> = {
   OAuthAccountNotLinked:
@@ -39,6 +40,7 @@ export function LoginForm({
   const [sent, setSent] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
+  const errorBannerId = useId();
 
   const safeCallbackUrl = getSafeCallbackUrl(callbackUrl);
   const activeError =
@@ -103,6 +105,7 @@ export function LoginForm({
 
         {activeError && (
           <div
+            id={errorBannerId}
             role="alert"
             className="flex items-start gap-2 rounded-md p-3 text-sm"
             style={{
@@ -186,22 +189,31 @@ export function LoginForm({
           </div>
         ) : (
           <form onSubmit={handleMagicLink} className="space-y-3">
-            <input
-              type="email"
-              placeholder="you@company.com"
-              aria-label="Email address"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
+            <FormField
+              label="Email address"
               required
-              className="w-full px-3 py-2 text-sm"
-              style={{
-                border: '0.5px solid var(--border-mid)',
-                borderRadius: 'var(--radius-md)',
-                background: 'var(--bg-primary)',
-                color: 'var(--text-primary)',
-                outline: 'none',
-              }}
-            />
+              invalid={Boolean(activeError)}
+              describedBy={activeError ? errorBannerId : undefined}
+            >
+              {(controlProps) => (
+                <input
+                  {...controlProps}
+                  type="email"
+                  autoComplete="email"
+                  placeholder="you@company.com"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  className="w-full px-3 py-2 text-sm"
+                  style={{
+                    border: '0.5px solid var(--border-mid)',
+                    borderRadius: 'var(--radius-md)',
+                    background: 'var(--bg-primary)',
+                    color: 'var(--text-primary)',
+                    outline: 'none',
+                  }}
+                />
+              )}
+            </FormField>
             <button
               type="submit"
               disabled={submitting}

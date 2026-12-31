@@ -1,8 +1,9 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { trpc } from '@/lib/trpc';
 import { cn } from '@/lib/cn';
+import { FormField } from '@/components/ui/form-field';
 import {
   Trash2,
   CheckCircle2,
@@ -98,9 +99,24 @@ export function CommentThread({
 }: CommentThreadProps) {
   const [showReplyForm, setShowReplyForm] = useState(false);
   const [replyBody, setReplyBody] = useState('');
+  const replyFormId = useId();
+  const editTextareaRef = useRef<HTMLTextAreaElement>(null);
+  const replyTextareaRef = useRef<HTMLTextAreaElement>(null);
   const [isEditing, setIsEditing] = useState(false);
   const [editBody, setEditBody] = useState(comment.body);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+
+  useEffect(() => {
+    if (isEditing) {
+      editTextareaRef.current?.focus();
+    }
+  }, [isEditing]);
+
+  useEffect(() => {
+    if (showReplyForm) {
+      replyTextareaRef.current?.focus();
+    }
+  }, [showReplyForm]);
 
   const utils = trpc.useUtils();
   const isDeleted = Boolean(comment.deletedAt);
@@ -244,19 +260,27 @@ export function CommentThread({
             </p>
           ) : isEditing ? (
             <form onSubmit={handleEditSubmit} className="mt-1.5">
-              <textarea
-                value={editBody}
-                onChange={(e) => setEditBody(e.target.value)}
-                rows={2}
-                autoFocus
-                aria-label="Edit comment"
-                className="block w-full rounded-md border px-3 py-2 text-sm shadow-sm focus:outline-none focus:ring-1"
-                style={{
-                  borderColor: 'var(--border-mid)',
-                  backgroundColor: 'var(--bg-primary)',
-                  color: 'var(--text-primary)',
-                }}
-              />
+              <FormField
+                label="Edit comment"
+                layout="compact"
+                error={updateComment.error?.message}
+              >
+                {(controlProps) => (
+                  <textarea
+                    {...controlProps}
+                    ref={editTextareaRef}
+                    value={editBody}
+                    onChange={(e) => setEditBody(e.target.value)}
+                    rows={2}
+                    className="block w-full rounded-md border px-3 py-2 text-sm shadow-sm focus:outline-none focus:ring-1"
+                    style={{
+                      borderColor: 'var(--border-mid)',
+                      backgroundColor: 'var(--bg-primary)',
+                      color: 'var(--text-primary)',
+                    }}
+                  />
+                )}
+              </FormField>
               <div className="mt-2 flex items-center gap-2">
                 <button
                   type="submit"
@@ -278,11 +302,6 @@ export function CommentThread({
                   Cancel
                 </button>
               </div>
-              {updateComment.error && (
-                <p className="mt-1 text-xs text-red-600">
-                  {updateComment.error.message}
-                </p>
-              )}
             </form>
           ) : (
             <p
@@ -357,6 +376,8 @@ export function CommentThread({
                 type="button"
                 onClick={() => setShowReplyForm(!showReplyForm)}
                 aria-label="Reply to comment"
+                aria-expanded={showReplyForm}
+                aria-controls={replyFormId}
                 className="flex items-center gap-1 text-xs hover:text-[var(--text-secondary)]"
                 style={{ color: 'var(--text-tertiary)' }}
               >
@@ -463,20 +484,29 @@ export function CommentThread({
 
       {/* Reply form */}
       {showReplyForm && !isDeleted && (
-        <form onSubmit={handleReply} className="ml-9 mt-3">
-          <textarea
-            value={replyBody}
-            onChange={(e) => setReplyBody(e.target.value)}
-            placeholder="Write a reply..."
-            rows={2}
-            autoFocus
-            className="block w-full rounded-md border px-3 py-2 text-sm shadow-sm focus:outline-none focus:ring-1"
-            style={{
-              borderColor: 'var(--border-mid)',
-              backgroundColor: 'var(--bg-primary)',
-              color: 'var(--text-primary)',
-            }}
-          />
+        <form id={replyFormId} onSubmit={handleReply} className="ml-9 mt-3">
+          <FormField
+            label="Reply"
+            layout="compact"
+            error={createComment.error?.message}
+          >
+            {(controlProps) => (
+              <textarea
+                {...controlProps}
+                ref={replyTextareaRef}
+                value={replyBody}
+                onChange={(e) => setReplyBody(e.target.value)}
+                placeholder="Write a reply..."
+                rows={2}
+                className="block w-full rounded-md border px-3 py-2 text-sm shadow-sm focus:outline-none focus:ring-1"
+                style={{
+                  borderColor: 'var(--border-mid)',
+                  backgroundColor: 'var(--bg-primary)',
+                  color: 'var(--text-primary)',
+                }}
+              />
+            )}
+          </FormField>
           <div className="mt-2 flex items-center gap-2">
             <button
               type="submit"
@@ -502,11 +532,6 @@ export function CommentThread({
               Cancel
             </button>
           </div>
-          {createComment.error && (
-            <p className="mt-1 text-xs text-red-600">
-              {createComment.error.message}
-            </p>
-          )}
         </form>
       )}
 
