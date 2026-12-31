@@ -1,12 +1,19 @@
 import './_env';
 
-import { describe, it } from 'node:test';
+import { after, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 
-import { S3Backend, FileNotFoundError } from '../../packages/storage/src/index';
+import {
+  S3Backend,
+  FileNotFoundError,
+  destroySharedS3Clients,
+} from '../../packages/storage/src/index';
 
 describe('S3Backend Live Integration against aws/aws-emulator', () => {
+  after(() => {
+    destroySharedS3Clients();
+  });
   const prefix = `sec-s3-${randomUUID().slice(0, 8)}`;
   const backend = new S3Backend({
     prefix,
