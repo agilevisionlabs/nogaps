@@ -4,7 +4,50 @@ updates:
     directory: /
     schedule:
       interval: weekly
-    open-pull-requests-limit: 10
+    open-pull-requests-limit: 15
+    groups:
+      # Lockstep families: every package in the family must move together, or
+      # bumps arrive one at a time and fail typecheck on duplicate type copies
+      # (e.g. two @milkdown/ctx, two @smithy/smithy-client).
+      milkdown:
+        patterns:
+          - '@milkdown/*'
+      aws-sdk:
+        patterns:
+          - '@aws-sdk/*'
+          - '@smithy/*'
+      radix-ui:
+        patterns:
+          - '@radix-ui/*'
+      prosemirror:
+        patterns:
+          - 'prosemirror-*'
+      eslint:
+        patterns:
+          - 'eslint'
+          - 'eslint-*'
+          - '@eslint/*'
+          - '@typescript-eslint/*'
+          - 'typescript-eslint'
+      # Everything else: compatible updates batched into one PR. Major updates
+      # of these packages fall outside the group and keep their own PRs.
+      npm-minor-patch:
+        patterns:
+          - '*'
+        exclude-patterns:
+          - '@milkdown/*'
+          - '@aws-sdk/*'
+          - '@smithy/*'
+          - '@radix-ui/*'
+          - 'prosemirror-*'
+          - 'eslint'
+          - 'eslint-*'
+          - '@eslint/*'
+          - '@typescript-eslint/*'
+          - 'typescript-eslint'
+        update-types:
+          - minor
+          - patch
 
   - package-ecosystem: docker
     directory: /
@@ -17,3 +60,7 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    groups:
+      github-actions:
+        patterns:
+          - '*'
