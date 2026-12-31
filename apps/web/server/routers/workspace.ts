@@ -1,11 +1,4 @@
-import {
-  randomBytes,
-  randomUUID,
-  createHash,
-  hkdfSync,
-  createCipheriv,
-  createDecipheriv,
-} from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { TRPCError } from '@trpc/server';
 import { eq, and, sql, desc, gt, isNull } from 'drizzle-orm';
@@ -18,6 +11,7 @@ import {
   workspaceInvitations,
   spaceMembers,
   pagePermissions,
+  pages,
   apiKeys,
   users,
 } from '@nogaps/db';
@@ -25,86 +19,69 @@ import { createWorkspaceSchema, inviteMemberSchema } from '@nogaps/shared';
 import { hasMinRole } from '@nogaps/permissions';
 import { createStorageBackend } from '@nogaps/storage';
 import type { WorkspaceRole, WorkspaceInvitationRole } from '@nogaps/shared';
-import { getEnv } from '@/lib/env';
 import {
   buildWorkspaceGitRepoPath,
   createWorkspaceStorageBackend,
 } from '../storage-backend';
+import {
+  INVITATION_TTL_MS,
+  encryptInviteToken,
+  decryptInviteToken,
+  hashInvitationToken,
+} from '../lib/invite-token';
 
-const INVITE_TOKEN_HKDF_INFO = 'nogaps:invite-token:v1';
-const INVITE_TOKEN_VERSION_PREFIX = 'v1:';
-const INVITE_IV_LENGTH = 12;
-const INVITE_TAG_LENGTH = 16;
+type AdminTx = Parameters<Parameters<typeof adminDb.transaction>[0]>[0];
 
-let _cachedInviteSecret: string | undefined;
-let _cachedInviteKey: Uint8Array | undefined;
-
-function getInviteTokenKey(): Uint8Array {
-  const secret = getEnv().AUTH_SECRET;
-  if (_cachedInviteKey && _cachedInviteSecret === secret) {
-    return _cachedInviteKey;
+async function grantPendingPagePermission(
+  tx: AdminTx,
+  invitation: {
+    workspaceId: string;
+    targetPageId: string | null;
+    targetPageLevel: string | null;
+  },
+  userId: string
+): Promise<void> {
+  if (
+    !invitation.targetPageId ||
+    (invitation.targetPageLevel !== 'editor' &&
+      invitation.targetPageLevel !== 'viewer')
+  ) {
+    return;
   }
-  const derived = new Uint8Array(
-    hkdfSync('sha256', secret, '', INVITE_TOKEN_HKDF_INFO, 32)
-  );
-  _cachedInviteSecret = secret;
-  _cachedInviteKey = derived;
-  return derived;
-}
 
-function inviteTokenAad(workspaceId: string, invitationId: string): Buffer {
-  return Buffer.from(`${workspaceId}:${invitationId}`, 'utf8');
-}
+  const [targetPage] = await tx
+    .select({ id: pages.id })
+    .from(pages)
+    .where(
+      and(
+        eq(pages.id, invitation.targetPageId),
+        eq(pages.workspaceId, invitation.workspaceId),
+        isNull(pages.deletedAt)
+      )
+    )
+    .limit(1);
 
-function encryptInviteToken(
-  token: string,
-  workspaceId: string,
-  invitationId: string
-): string {
-  const key = getInviteTokenKey();
-  const iv = randomBytes(INVITE_IV_LENGTH);
-  const cipher = createCipheriv('aes-256-gcm', key, iv);
-  cipher.setAAD(inviteTokenAad(workspaceId, invitationId));
-  const ct = Buffer.concat([cipher.update(token, 'utf8'), cipher.final()]);
-  const tag = cipher.getAuthTag();
-  return `${INVITE_TOKEN_VERSION_PREFIX}${Buffer.concat([iv, tag, ct]).toString('base64')}`;
-}
-
-function decryptInviteToken(
-  encrypted: string | null | undefined,
-  workspaceId: string,
-  invitationId: string
-): string | null {
-  if (!encrypted || !encrypted.startsWith(INVITE_TOKEN_VERSION_PREFIX)) {
-    return null;
+  if (!targetPage) {
+    return;
   }
-  try {
-    const raw = Buffer.from(
-      encrypted.slice(INVITE_TOKEN_VERSION_PREFIX.length),
-      'base64'
-    );
-    if (raw.length < INVITE_IV_LENGTH + INVITE_TAG_LENGTH) {
-      return null;
-    }
-    const iv = raw.subarray(0, INVITE_IV_LENGTH);
-    const tag = raw.subarray(
-      INVITE_IV_LENGTH,
-      INVITE_IV_LENGTH + INVITE_TAG_LENGTH
-    );
-    const ct = raw.subarray(INVITE_IV_LENGTH + INVITE_TAG_LENGTH);
-    const decipher = createDecipheriv('aes-256-gcm', getInviteTokenKey(), iv);
-    decipher.setAAD(inviteTokenAad(workspaceId, invitationId));
-    decipher.setAuthTag(tag);
-    return Buffer.concat([decipher.update(ct), decipher.final()]).toString(
-      'utf8'
-    );
-  } catch {
-    return null;
-  }
-}
 
-function hashInvitationToken(token: string): string {
-  return createHash('sha256').update(token).digest('hex');
+  await tx
+    .insert(pagePermissions)
+    .values({
+      workspaceId: invitation.workspaceId,
+      pageId: targetPage.id,
+      principalId: userId,
+      principalType: 'user',
+      level: invitation.targetPageLevel,
+    })
+    .onConflictDoUpdate({
+      target: [
+        pagePermissions.pageId,
+        pagePermissions.principalId,
+        pagePermissions.principalType,
+      ],
+      set: { level: invitation.targetPageLevel },
+    });
 }
 
 export const workspaceRouter = router({
@@ -381,7 +358,7 @@ export const workspaceRouter = router({
         ctx.workspace.id,
         invitationId
       );
-      const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+      const expiresAt = new Date(Date.now() + INVITATION_TTL_MS);
 
       const created = await withWorkspace(ctx.workspace.id, async (db) => {
         const [existingInvite] = await db
@@ -512,7 +489,7 @@ export const workspaceRouter = router({
         ctx.workspace.id,
         input.invitationId
       );
-      const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+      const expiresAt = new Date(Date.now() + INVITATION_TTL_MS);
 
       const updated = await withWorkspace(ctx.workspace.id, async (db) => {
         const [row] = await db
@@ -731,6 +708,8 @@ export const workspaceRouter = router({
           })
           .onConflictDoNothing();
 
+        await grantPendingPagePermission(tx, invitation, user.id);
+
         const workspace = await tx.query.workspaces.findFirst({
           where: eq(workspaces.id, invitation.workspaceId),
         });
@@ -842,6 +821,8 @@ export const workspaceRouter = router({
             role: invitation.role,
           })
           .onConflictDoNothing();
+
+        await grantPendingPagePermission(tx, invitation, user.id);
 
         const workspace = await tx.query.workspaces.findFirst({
           where: eq(workspaces.id, invitation.workspaceId),

@@ -39,6 +39,7 @@ import {
 import { diffLines } from 'diff';
 import { CommentSection } from '@/components/comments/comment-section';
 import { ShareDialog } from '@/components/sharing/share-dialog';
+import type { WorkspaceRole } from '@nogaps/shared';
 import {
   type CmdKey,
   commandsCtx,
@@ -402,6 +403,7 @@ function PageViewContent() {
           pagePath={effectivePagePath}
           canManageSharing={page.canManageSharing}
           canPublish={page.canPublish}
+          currentUserRole={workspace.role}
         />
 
         {/* ── Tab bar (always rendered on document views) ──────────────── */}
@@ -534,6 +536,7 @@ const TopBar = memo(function TopBar({
   pagePath,
   canManageSharing,
   canPublish,
+  currentUserRole,
 }: {
   workspaceSlug: string;
   workspaceName: string;
@@ -546,6 +549,7 @@ const TopBar = memo(function TopBar({
   pagePath: string;
   canManageSharing: boolean;
   canPublish: boolean;
+  currentUserRole: WorkspaceRole;
 }) {
   const [copied, setCopied] = useState(false);
 
@@ -705,6 +709,7 @@ const TopBar = memo(function TopBar({
             spaceSlug={spaceSlug}
             workspaceSlug={workspaceSlug}
             canPublish={canPublish}
+            currentUserRole={currentUserRole}
           />
         )}
       </div>

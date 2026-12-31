@@ -1,7 +1,7 @@
 import { z } from 'zod';
-import { eq, and, isNull, sql } from 'drizzle-orm';
+import { eq, and, isNull, sql, gt, desc } from 'drizzle-orm';
 import { TRPCError } from '@trpc/server';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { revalidatePath } from 'next/cache';
 
 import { router, publicProcedure, workspaceProcedure } from '../trpc';
@@ -12,8 +12,15 @@ import {
   workspaces,
   pagePermissions,
   workspaceMembers,
+  workspaceInvitations,
   users,
 } from '@nogaps/db';
+import {
+  INVITATION_TTL_MS,
+  encryptInviteToken,
+  decryptInviteToken,
+  hashInvitationToken,
+} from '../lib/invite-token';
 import type { StorageBackend } from '@nogaps/storage';
 import { parsePage } from '@nogaps/markdown';
 import { createShareLinkBaseSchema } from '@nogaps/shared';
@@ -823,5 +830,187 @@ export const sharingRouter = router({
 
         return { success: true };
       });
+    }),
+
+  listPageInvitations: workspaceProcedure
+    .input(
+      z.object({
+        workspaceId: z.string().uuid(),
+        pageId: z.string().uuid(),
+      })
+    )
+    .query(async ({ ctx, input }) => {
+      const userRole = ctx.membership.role as WorkspaceRole;
+      assertNotGuest(userRole);
+      if (!hasMinRole(userRole, 'admin')) {
+        throw new TRPCError({
+          code: 'FORBIDDEN',
+          message: 'You must be an admin to view page invitations',
+        });
+      }
+      await requirePageAccessById({
+        workspaceId: ctx.workspace.id,
+        userId: getUserId(ctx),
+        userRole,
+        pageId: input.pageId,
+        action: 'manage_sharing',
+      });
+
+      return withWorkspace(ctx.workspace.id, async (db) => {
+        const rows = await db
+          .select({
+            id: workspaceInvitations.id,
+            email: workspaceInvitations.email,
+            targetPageLevel: workspaceInvitations.targetPageLevel,
+            encryptedToken: workspaceInvitations.encryptedToken,
+            expiresAt: workspaceInvitations.expiresAt,
+            createdAt: workspaceInvitations.createdAt,
+          })
+          .from(workspaceInvitations)
+          .where(
+            and(
+              eq(workspaceInvitations.workspaceId, ctx.workspace.id),
+              eq(workspaceInvitations.targetPageId, input.pageId),
+              isNull(workspaceInvitations.acceptedAt),
+              gt(workspaceInvitations.expiresAt, new Date())
+            )
+          )
+          .orderBy(desc(workspaceInvitations.createdAt));
+
+        return rows.map((row) => ({
+          id: row.id,
+          email: row.email,
+          level: (row.targetPageLevel === 'editor' ? 'editor' : 'viewer') as
+            | 'editor'
+            | 'viewer',
+          token: decryptInviteToken(
+            row.encryptedToken,
+            ctx.workspace.id,
+            row.id
+          ),
+          expiresAt: row.expiresAt,
+          createdAt: row.createdAt,
+        }));
+      });
+    }),
+
+  inviteToPage: workspaceProcedure
+    .input(
+      z.object({
+        workspaceId: z.string().uuid(),
+        pageId: z.string().uuid(),
+        email: z.string().email(),
+        level: z.enum(['editor', 'viewer']),
+        replaceExisting: z.boolean().default(false),
+      })
+    )
+    .mutation(async ({ ctx, input }) => {
+      const userRole = ctx.membership.role as WorkspaceRole;
+      assertNotGuest(userRole);
+      if (!hasMinRole(userRole, 'admin')) {
+        throw new TRPCError({
+          code: 'FORBIDDEN',
+          message: 'You must be an admin to invite new collaborators by email',
+        });
+      }
+      await requirePageAccessById({
+        workspaceId: ctx.workspace.id,
+        userId: getUserId(ctx),
+        userRole,
+        pageId: input.pageId,
+        action: 'manage_sharing',
+      });
+
+      const normalizedEmail = input.email.trim().toLowerCase();
+
+      const [existingMember] = await adminDb
+        .select({ userId: workspaceMembers.userId })
+        .from(workspaceMembers)
+        .innerJoin(users, eq(workspaceMembers.userId, users.id))
+        .where(
+          and(
+            eq(workspaceMembers.workspaceId, ctx.workspace.id),
+            sql`lower(${users.email}) = ${normalizedEmail}`
+          )
+        )
+        .limit(1);
+
+      if (existingMember) {
+        throw new TRPCError({
+          code: 'CONFLICT',
+          message: 'User is already a member of this workspace',
+        });
+      }
+
+      const invitationId = randomUUID();
+      const token = randomBytes(32).toString('base64url');
+      const tokenHash = hashInvitationToken(token);
+      const encryptedToken = encryptInviteToken(
+        token,
+        ctx.workspace.id,
+        invitationId
+      );
+      const expiresAt = new Date(Date.now() + INVITATION_TTL_MS);
+
+      const created = await withWorkspace(ctx.workspace.id, async (db) => {
+        const [existingInvite] = await db
+          .select({ id: workspaceInvitations.id })
+          .from(workspaceInvitations)
+          .where(
+            and(
+              eq(workspaceInvitations.workspaceId, ctx.workspace.id),
+              sql`lower(${workspaceInvitations.email}) = ${normalizedEmail}`,
+              isNull(workspaceInvitations.acceptedAt),
+              gt(workspaceInvitations.expiresAt, new Date())
+            )
+          )
+          .limit(1);
+
+        if (existingInvite && !input.replaceExisting) {
+          throw new TRPCError({
+            code: 'CONFLICT',
+            message:
+              'An active pending invitation already exists for this email',
+          });
+        }
+
+        await db
+          .delete(workspaceInvitations)
+          .where(
+            and(
+              eq(workspaceInvitations.workspaceId, ctx.workspace.id),
+              sql`lower(${workspaceInvitations.email}) = ${normalizedEmail}`,
+              isNull(workspaceInvitations.acceptedAt)
+            )
+          );
+
+        const [inserted] = await db
+          .insert(workspaceInvitations)
+          .values({
+            id: invitationId,
+            workspaceId: ctx.workspace.id,
+            email: normalizedEmail,
+            role: 'member',
+            tokenHash,
+            encryptedToken,
+            invitedBy: ctx.user?.id ?? null,
+            targetPageId: input.pageId,
+            targetPageLevel: input.level,
+            expiresAt,
+          })
+          .returning();
+
+        return inserted;
+      });
+
+      return {
+        id: created.id,
+        email: created.email,
+        role: 'member' as const,
+        level: input.level,
+        pageId: input.pageId,
+        token,
+        expiresAt: created.expiresAt,
+      };
     }),
 });
