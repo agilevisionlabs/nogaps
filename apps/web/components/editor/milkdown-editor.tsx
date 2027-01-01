@@ -27,12 +27,15 @@ import {
   serializerCtx,
 } from '@milkdown/core';
 import {
+  bulletListSchema,
   commonmark,
   createCodeBlockCommand,
   imageAttr,
   insertHrCommand,
   linkAttr,
   linkSchema,
+  listItemSchema,
+  orderedListSchema,
   wrapInBlockquoteCommand,
   wrapInBulletListCommand,
   wrapInHeadingCommand,
@@ -43,12 +46,15 @@ import { collab, collabServiceCtx } from '@milkdown/plugin-collab';
 import { history } from '@milkdown/plugin-history';
 import { clipboard } from '@milkdown/plugin-clipboard';
 import { listener, listenerCtx } from '@milkdown/plugin-listener';
+import { formatTrpcError } from '@/lib/format-error';
+import { toast } from '@/lib/toast-store';
 import { SlashProvider, slashFactory } from '@milkdown/plugin-slash';
 import { upload, uploadConfig } from '@milkdown/plugin-upload';
 import { $prose } from '@milkdown/utils';
 import { lift } from '@milkdown/prose/commands';
 import { keymap } from '@milkdown/prose/keymap';
 import {
+  type EditorState,
   NodeSelection,
   Plugin,
   PluginKey,
@@ -89,6 +95,11 @@ import {
   type CollabConnectionStatus,
   type CollabPeer,
 } from './collab-provider';
+import {
+  areFormattingStatesEqual,
+  readEditorFormattingState,
+  type EditorFormattingState,
+} from './formatting-state';
 
 import './editor-styles.css';
 
@@ -96,6 +107,7 @@ const nogapsSlash = slashFactory('nogaps');
 const pageLinkTriggerKey = new PluginKey('nogaps-page-link-trigger');
 const docOriginTrackerKey = new PluginKey('nogaps-doc-origin-tracker');
 const imageClickPluginKey = new PluginKey('nogaps-image-click');
+const formattingStateSyncKey = new PluginKey('nogaps-formatting-state-sync');
 
 const blockquoteExitKeymap = $prose(() =>
   keymap({
@@ -205,6 +217,17 @@ function getSelectedImagePosition(
     left: (coords.left + coords.right) / 2,
     top: Math.max(12, coords.top - 12),
   };
+}
+
+function isImageNodeSelection(selection: unknown): boolean {
+  if (!selection || typeof selection !== 'object') {
+    return false;
+  }
+  if (selection instanceof NodeSelection) {
+    return selection.node.type.name === 'image';
+  }
+  const selNode = (selection as { node?: { type?: { name?: string } } }).node;
+  return selNode?.type?.name === 'image';
 }
 
 const SLASH_COMMANDS: SlashCommandDefinition[] = [
@@ -362,14 +385,26 @@ export interface MilkdownEditorPageContext {
   filePath: string;
 }
 
+export interface MilkdownEditorHandle {
+  getEditor: () => Editor | undefined;
+  /** Synchronously serializes the live document and rewrites attachment URLs outbound. */
+  getMarkdown: () => string | null;
+}
+
 export interface MilkdownEditorProps {
   content: string;
   onChange?: (markdown: string, meta?: { isRemote?: boolean }) => void;
+  /** Lightweight notification fired on ProseMirror doc changes without serializing markdown. */
+  onDirty?: (meta: { isRemote: boolean }) => void;
   editable?: boolean;
   className?: string;
   onEditorReady?: (getInstance: () => any) => void;
+  editorHandleRef?: React.MutableRefObject<MilkdownEditorHandle | null>;
+  onFormattingStateChange?: (state: EditorFormattingState) => void;
   onCollabStatusChange?: (status: CollabConnectionStatus) => void;
   onCollabPeersChange?: (peers: CollabPeer[]) => void;
+  onCollabAuthError?: (message: string) => void;
+  onCollabReconnectReady?: (reconnect: (() => void) | null) => void;
   onDocReset?: () => void;
   /**
    * Page identity used for uploads + rewriting workspace-relative
@@ -392,25 +427,35 @@ function buildAttachmentSrcFromFilePath(
 function MilkdownEditorInner({
   content,
   onChange,
+  onDirty,
   editable = true,
   onEditorReady,
+  editorHandleRef,
+  onFormattingStateChange,
   onCollabStatusChange,
   onCollabPeersChange,
+  onCollabAuthError,
+  onCollabReconnectReady,
   onDocReset,
   pageContext,
 }: MilkdownEditorProps) {
   const onChangeRef = useRef(onChange);
+  const onDirtyRef = useRef(onDirty);
   const pageContextRef = useRef(pageContext);
+  const onFormattingStateChangeRef = useRef(onFormattingStateChange);
+  const lastFormattingStateRef = useRef<EditorFormattingState | null>(null);
   const onCollabStatusChangeRef = useRef(onCollabStatusChange);
   const onCollabPeersChangeRef = useRef(onCollabPeersChange);
+  const onCollabAuthErrorRef = useRef(onCollabAuthError);
+  const onCollabReconnectReadyRef = useRef(onCollabReconnectReady);
   const onDocResetRef = useRef(onDocReset);
   const pendingInsertPosRef = useRef<number | null>(null);
   const selectedSlashIndexRef = useRef(0);
   const filteredSlashCommandsRef = useRef<SlashCommandDefinition[]>([]);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const imageSelectionRafRef = useRef<number | null>(null);
+  const selectedImageRef = useRef<SelectedImageState | null>(null);
   const remoteApplyDepthRef = useRef(0);
-  const lastListenerChangeWasRemoteRef = useRef(false);
   const hasLocalEditRef = useRef(false);
   const hasConnectedCollabOnceRef = useRef(false);
   const latestInboundContentRef = useRef<string>(
@@ -422,10 +467,15 @@ function MilkdownEditorInner({
       : content
   );
 
-  const [selectedImage, setSelectedImage] = useState<SelectedImageState | null>(
-    null
-  );
-  const [uploadError, setUploadError] = useState<string | null>(null);
+  const [selectedImage, setSelectedImageState] =
+    useState<SelectedImageState | null>(null);
+  const setSelectedImage = useCallback((next: SelectedImageState | null) => {
+    if (next === null && selectedImageRef.current === null) {
+      return;
+    }
+    selectedImageRef.current = next;
+    setSelectedImageState(next);
+  }, []);
   const [slashQuery, setSlashQuery] = useState('');
   const [selectedSlashIndex, setSelectedSlashIndex] = useState(0);
   const [pageLinkPicker, setPageLinkPicker] = useState<{
@@ -439,8 +489,16 @@ function MilkdownEditorInner({
   }, [onChange]);
 
   useEffect(() => {
+    onDirtyRef.current = onDirty;
+  }, [onDirty]);
+
+  useEffect(() => {
     pageContextRef.current = pageContext;
   }, [pageContext]);
+
+  useEffect(() => {
+    onFormattingStateChangeRef.current = onFormattingStateChange;
+  }, [onFormattingStateChange]);
 
   useEffect(() => {
     onCollabStatusChangeRef.current = onCollabStatusChange;
@@ -449,6 +507,14 @@ function MilkdownEditorInner({
   useEffect(() => {
     onCollabPeersChangeRef.current = onCollabPeersChange;
   }, [onCollabPeersChange]);
+
+  useEffect(() => {
+    onCollabAuthErrorRef.current = onCollabAuthError;
+  }, [onCollabAuthError]);
+
+  useEffect(() => {
+    onCollabReconnectReadyRef.current = onCollabReconnectReady;
+  }, [onCollabReconnectReady]);
 
   useEffect(() => {
     onDocResetRef.current = onDocReset;
@@ -466,6 +532,42 @@ function MilkdownEditorInner({
     () => activeEditorRef.current ?? getInstance(),
     [getInstance]
   );
+
+  const getMarkdown = useCallback((): string | null => {
+    const editor = getLiveEditor();
+    if (!editor || editor.status !== EditorStatus.Created) {
+      return null;
+    }
+    let portable: string | null = null;
+    try {
+      editor.action((ctx: any) => {
+        const view = ctx.get(editorViewCtx);
+        const serialize = ctx.get(serializerCtx);
+        const markdown = serialize(view.state.doc);
+        latestInboundContentRef.current = markdown;
+        portable = pageContextRef.current
+          ? rewriteAttachmentMarkdownOutbound(markdown, {
+              workspaceId: pageContextRef.current.workspaceId,
+              pageFilePath: pageContextRef.current.filePath,
+            })
+          : markdown;
+      });
+    } catch {
+      return null;
+    }
+    return portable;
+  }, [getLiveEditor]);
+
+  useEffect(() => {
+    if (!editorHandleRef) return;
+    editorHandleRef.current = {
+      getEditor: getLiveEditor,
+      getMarkdown,
+    };
+    return () => {
+      editorHandleRef.current = null;
+    };
+  }, [editorHandleRef, getLiveEditor, getMarkdown]);
 
   useEffect(() => {
     if (activeEditor && onEditorReady) {
@@ -555,6 +657,10 @@ function MilkdownEditorInner({
     }
   }, [filteredSlashCommands.length, selectedSlashIndex]);
 
+  const insertUploadedImagesRef = useRef<
+    (files: readonly File[], insertPos?: number | null) => Promise<void>
+  >(async () => {});
+
   const uploadImages = useCallback(
     async (files: readonly File[]): Promise<UploadedImage[]> => {
       const uploadContext = pageContextRef.current;
@@ -565,10 +671,17 @@ function MilkdownEditorInner({
       );
       if (imageFiles.length === 0) return [];
 
-      setUploadError(null);
+      const uploadingToastId = toast.loading({
+        title:
+          imageFiles.length > 1 ? 'Uploading images...' : 'Uploading image...',
+        description:
+          imageFiles.length === 1
+            ? imageFiles[0]?.name
+            : `${imageFiles.length} images`,
+      });
 
       try {
-        return await Promise.all(
+        const uploaded = await Promise.all(
           imageFiles.map(async (file) => {
             const formData = new FormData();
             formData.set('file', file);
@@ -609,10 +722,27 @@ function MilkdownEditorInner({
             };
           })
         );
+        toast.dismiss(uploadingToastId);
+        return uploaded;
       } catch (error) {
-        const message =
-          error instanceof Error ? error.message : 'Unable to upload image';
-        setUploadError(message);
+        toast.dismiss(uploadingToastId);
+        const description = formatTrpcError(
+          error instanceof Error ? error : undefined,
+          'Unable to upload image. Check your connection and try again.'
+        );
+        toast.error({
+          title:
+            imageFiles.length > 1
+              ? 'Could not upload images'
+              : 'Could not upload image',
+          description,
+          action: {
+            label: 'Retry',
+            onClick: () => {
+              void insertUploadedImagesRef.current(imageFiles, null);
+            },
+          },
+        });
         return [];
       }
     },
@@ -642,7 +772,10 @@ function MilkdownEditorInner({
 
         const imageNode = view.state.schema.nodes.image;
         if (!imageNode) {
-          setUploadError('Image nodes are not available in the editor schema.');
+          toast.error({
+            title: 'Could not insert image',
+            description: 'Image nodes are not available in the editor schema.',
+          });
           return;
         }
 
@@ -669,6 +802,10 @@ function MilkdownEditorInner({
     [getLiveEditor, uploadImages]
   );
 
+  useEffect(() => {
+    insertUploadedImagesRef.current = insertUploadedImages;
+  }, [insertUploadedImages]);
+
   const openImagePicker = useCallback((insertPos?: number) => {
     pendingInsertPosRef.current =
       typeof insertPos === 'number' ? insertPos : null;
@@ -679,40 +816,47 @@ function MilkdownEditorInner({
     }
   }, []);
 
-  const syncSelectedImageStateFromCtx = useCallback((ctx: any) => {
-    try {
-      const view = ctx.get(editorViewCtx);
-      const imageNode = view.state.schema.nodes.image;
-      const selection = view.state.selection as {
-        from: number;
-        node?: { attrs: { title: string }; type: unknown };
-      };
+  const syncSelectedImageStateFromCtx = useCallback(
+    (ctx: any) => {
+      try {
+        const view = ctx.get(editorViewCtx);
+        const imageNode = view.state.schema.nodes.image;
+        const selection = view.state.selection as {
+          from: number;
+          node?: { attrs: { title: string }; type: unknown };
+        };
 
-      if (!imageNode || !selection.node || selection.node.type !== imageNode) {
-        setSelectedImage(null);
-        return;
+        if (
+          !imageNode ||
+          !selection.node ||
+          selection.node.type !== imageNode
+        ) {
+          setSelectedImage(null);
+          return;
+        }
+
+        const pos = selection.from;
+        const selectedImageElement = getSelectedImageElement(view, pos);
+        const parsed = parseMarkdownImageTitle(selection.node.attrs.title);
+        const position = getSelectedImagePosition(
+          view,
+          pos,
+          selectedImageElement
+        );
+
+        setSelectedImage({
+          pos,
+          size: parsed.presentation?.size ?? null,
+          align: parsed.presentation?.align ?? null,
+          top: position.top,
+          left: position.left,
+        });
+      } catch {
+        // Editor may have unmounted before animation frame fired
       }
-
-      const pos = selection.from;
-      const selectedImageElement = getSelectedImageElement(view, pos);
-      const parsed = parseMarkdownImageTitle(selection.node.attrs.title);
-      const position = getSelectedImagePosition(
-        view,
-        pos,
-        selectedImageElement
-      );
-
-      setSelectedImage({
-        pos,
-        size: parsed.presentation?.size ?? null,
-        align: parsed.presentation?.align ?? null,
-        top: position.top,
-        left: position.left,
-      });
-    } catch {
-      // Editor may have unmounted before animation frame fired
-    }
-  }, []);
+    },
+    [setSelectedImage]
+  );
 
   const syncSelectedImageState = useCallback(() => {
     const editor = getLiveEditor();
@@ -724,27 +868,62 @@ function MilkdownEditorInner({
     editor.action((ctx: any) => {
       syncSelectedImageStateFromCtx(ctx);
     });
-  }, [getLiveEditor, syncSelectedImageStateFromCtx]);
+  }, [getLiveEditor, setSelectedImage, syncSelectedImageStateFromCtx]);
+
+  const emitFormattingState = useCallback((state: EditorState) => {
+    const callback = onFormattingStateChangeRef.current;
+    if (!callback) return;
+    const next = readEditorFormattingState(state);
+    const prev = lastFormattingStateRef.current;
+    if (prev && areFormattingStatesEqual(prev, next)) {
+      return;
+    }
+    lastFormattingStateRef.current = next;
+    callback(next);
+  }, []);
+
+  const syncFormattingStateFromCtx = useCallback(
+    (ctx: any) => {
+      if (!onFormattingStateChangeRef.current) return;
+      queueMicrotask(() => {
+        try {
+          const view = ctx.get(editorViewCtx);
+          emitFormattingState(view.state);
+        } catch {
+          // Editor may not be mounted yet or may have unmounted
+        }
+      });
+    },
+    [emitFormattingState]
+  );
 
   const scheduleImageToolbarSync = useCallback(
     (ctx: any, selectionOverride?: unknown) => {
+      let currentSelection = selectionOverride;
+      if (currentSelection === undefined) {
+        try {
+          const view = ctx.get(editorViewCtx);
+          currentSelection = view?.state?.selection;
+        } catch {
+          currentSelection = null;
+        }
+      }
+
+      const isImg = isImageNodeSelection(currentSelection);
+      const hadSelectedImage = selectedImageRef.current !== null;
+
+      if (!isImg && !hadSelectedImage) {
+        return;
+      }
+
       if (imageSelectionRafRef.current !== null) {
         window.cancelAnimationFrame(imageSelectionRafRef.current);
         imageSelectionRafRef.current = null;
       }
 
-      if (selectionOverride !== undefined) {
-        const selNode = (
-          selectionOverride as { node?: { type?: { name?: string } } } | null
-        )?.node;
-        const isImg =
-          selectionOverride instanceof NodeSelection
-            ? selectionOverride.node.type.name === 'image'
-            : selNode?.type?.name === 'image';
-        if (!isImg) {
-          setSelectedImage(null);
-          return;
-        }
+      if (!isImg) {
+        setSelectedImage(null);
+        return;
       }
 
       imageSelectionRafRef.current = window.requestAnimationFrame(() => {
@@ -752,7 +931,7 @@ function MilkdownEditorInner({
         syncSelectedImageStateFromCtx(ctx);
       });
     },
-    [syncSelectedImageStateFromCtx]
+    [setSelectedImage, syncSelectedImageStateFromCtx]
   );
 
   const applySelectedImagePresentation = useCallback(
@@ -988,10 +1167,10 @@ function MilkdownEditorInner({
                     remoteApplyDepthRef.current > 0 ||
                     (Boolean(ySyncMeta?.isChangeOrigin) &&
                       !ySyncMeta?.isUndoRedoOperation);
-                  lastListenerChangeWasRemoteRef.current = isRemoteYjs;
                   if (!isRemoteYjs) {
                     hasLocalEditRef.current = true;
                   }
+                  onDirtyRef.current?.({ isRemote: isRemoteYjs });
                 }
                 return null;
               },
@@ -1166,40 +1345,28 @@ function MilkdownEditorInner({
 
           ctx
             .get(listenerCtx)
-            .markdownUpdated((_ctx, markdown, prevMarkdown) => {
-              if (markdown === prevMarkdown) return;
-              const isRemote = lastListenerChangeWasRemoteRef.current;
-              lastListenerChangeWasRemoteRef.current = false;
-              if (!isRemote) {
-                hasLocalEditRef.current = true;
-              }
-              latestInboundContentRef.current = markdown;
-              const portable = pageContextRef.current
-                ? rewriteAttachmentMarkdownOutbound(markdown, {
-                    workspaceId: pageContextRef.current.workspaceId,
-                    pageFilePath: pageContextRef.current.filePath,
-                  })
-                : markdown;
-              onChangeRef.current?.(portable, { isRemote });
-            })
             .mounted((ctx) => {
               if (editable) {
                 scheduleImageToolbarSync(ctx);
+                syncFormattingStateFromCtx(ctx);
               }
             })
             .updated((ctx) => {
               if (editable) {
                 scheduleImageToolbarSync(ctx);
+                syncFormattingStateFromCtx(ctx);
               }
             })
             .selectionUpdated((ctx, currentSelection) => {
               if (editable) {
                 scheduleImageToolbarSync(ctx, currentSelection);
+                syncFormattingStateFromCtx(ctx);
               }
             })
             .focus((ctx) => {
               if (editable) {
                 scheduleImageToolbarSync(ctx);
+                syncFormattingStateFromCtx(ctx);
               }
             })
             .blur(() => {
@@ -1216,7 +1383,9 @@ function MilkdownEditorInner({
                 window.cancelAnimationFrame(imageSelectionRafRef.current);
                 imageSelectionRafRef.current = null;
               }
-              setSelectedImage(null);
+              if (selectedImageRef.current !== null) {
+                setSelectedImage(null);
+              }
             });
 
           if (hasImageUpload) {
@@ -1321,6 +1490,59 @@ function MilkdownEditorInner({
         })
         .use(commonmark)
         .use(gfm)
+        // @milkdown/preset-commonmark@7.6 passes string "true"/"false" for `spread`
+        // while prosemirror-model@1.26 validates `spread` strictly as boolean.
+        .use(
+          bulletListSchema.extendSchema((prev) => (c) => {
+            const spec = prev(c);
+            return spec.attrs?.spread
+              ? {
+                  ...spec,
+                  attrs: {
+                    ...spec.attrs,
+                    spread: {
+                      ...spec.attrs.spread,
+                      validate: 'boolean|string',
+                    },
+                  },
+                }
+              : spec;
+          })
+        )
+        .use(
+          orderedListSchema.extendSchema((prev) => (c) => {
+            const spec = prev(c);
+            return spec.attrs?.spread
+              ? {
+                  ...spec,
+                  attrs: {
+                    ...spec.attrs,
+                    spread: {
+                      ...spec.attrs.spread,
+                      validate: 'boolean|string',
+                    },
+                  },
+                }
+              : spec;
+          })
+        )
+        .use(
+          listItemSchema.extendSchema((prev) => (c) => {
+            const spec = prev(c);
+            return spec.attrs?.spread
+              ? {
+                  ...spec,
+                  attrs: {
+                    ...spec.attrs,
+                    spread: {
+                      ...spec.attrs.spread,
+                      validate: 'boolean|string',
+                    },
+                  },
+                }
+              : spec;
+          })
+        )
         .use(collabEnabled ? collab : history)
         .use(clipboard)
         .use(docOriginTrackerPlugin)
@@ -1329,9 +1551,24 @@ function MilkdownEditorInner({
         .use(redundantListMarkerInputRule)
         .use(blockquoteExitKeymap);
 
+      const formattingStateSyncPlugin = $prose(
+        () =>
+          new Plugin({
+            key: formattingStateSyncKey,
+            view() {
+              return {
+                update(view) {
+                  emitFormattingState(view.state);
+                },
+              };
+            },
+          })
+      );
+
       if (editable) {
         editor.use(pageLinkTriggerPlugin);
         editor.use(imageClickPlugin);
+        editor.use(formattingStateSyncPlugin);
       }
 
       if (hasImageUpload) {
@@ -1371,7 +1608,10 @@ function MilkdownEditorInner({
       openPageLinkPicker,
       slashMenuElement,
       scheduleImageToolbarSync,
+      setSelectedImage,
       syncSelectedImageStateFromCtx,
+      emitFormattingState,
+      syncFormattingStateFromCtx,
       uploadImages,
       runSlashCommand,
     ]
@@ -1400,13 +1640,16 @@ function MilkdownEditorInner({
           const serialize = ctx.get(serializerCtx);
           const markdown = serialize(view.state.doc);
           latestInboundContentRef.current = markdown;
-          const portable = pageContextRef.current
-            ? rewriteAttachmentMarkdownOutbound(markdown, {
-                workspaceId: pageContextRef.current.workspaceId,
-                pageFilePath: pageContextRef.current.filePath,
-              })
-            : markdown;
-          onChangeRef.current?.(portable, { isRemote });
+          if (onChangeRef.current) {
+            const portable = pageContextRef.current
+              ? rewriteAttachmentMarkdownOutbound(markdown, {
+                  workspaceId: pageContextRef.current.workspaceId,
+                  pageFilePath: pageContextRef.current.filePath,
+                })
+              : markdown;
+            onChangeRef.current(portable, { isRemote });
+          }
+          onDirtyRef.current?.({ isRemote });
         });
       } catch {
         // Editor may be tearing down
@@ -1425,6 +1668,11 @@ function MilkdownEditorInner({
       onPeersChange: (peers) => {
         if (!cancelled) {
           onCollabPeersChangeRef.current?.(peers);
+        }
+      },
+      onAuthError: (message) => {
+        if (!cancelled) {
+          onCollabAuthErrorRef.current?.(message);
         }
       },
       onDocReset: () => {
@@ -1547,10 +1795,16 @@ function MilkdownEditorInner({
     provider.doc.on('beforeTransaction', handleBeforeYTransaction);
     provider.doc.on('afterTransaction', handleAfterYTransaction);
     provider.doc.on('update', handleYDocUpdate);
+    onCollabReconnectReadyRef.current?.(() => {
+      if (!cancelled) {
+        provider.reconnect();
+      }
+    });
     provider.connect();
 
     return () => {
       cancelled = true;
+      onCollabReconnectReadyRef.current?.(null);
       if (syncTimer !== null) {
         clearTimeout(syncTimer);
         syncTimer = null;
@@ -1727,12 +1981,6 @@ function MilkdownEditorInner({
           )
         : null}
 
-      {uploadError ? (
-        <div className="milkdown-upload-error" role="alert">
-          {uploadError}
-        </div>
-      ) : null}
-
       {pageLinkPicker && pageContext ? (
         <PageLinkPicker
           workspaceId={pageContext.workspaceId}
@@ -1766,11 +2014,16 @@ function MilkdownEditorInner({
 export const MilkdownEditor = memo(function MilkdownEditor({
   content,
   onChange,
+  onDirty,
   editable = true,
   className,
   onEditorReady,
+  editorHandleRef,
+  onFormattingStateChange,
   onCollabStatusChange,
   onCollabPeersChange,
+  onCollabAuthError,
+  onCollabReconnectReady,
   onDocReset,
   pageContext,
 }: MilkdownEditorProps) {
@@ -1847,10 +2100,15 @@ export const MilkdownEditor = memo(function MilkdownEditor({
         <MilkdownEditorInner
           content={content}
           onChange={onChange}
+          onDirty={onDirty}
           editable={editable}
           onEditorReady={onEditorReady}
+          editorHandleRef={editorHandleRef}
+          onFormattingStateChange={onFormattingStateChange}
           onCollabStatusChange={onCollabStatusChange}
           onCollabPeersChange={onCollabPeersChange}
+          onCollabAuthError={onCollabAuthError}
+          onCollabReconnectReady={onCollabReconnectReady}
           onDocReset={onDocReset}
           pageContext={pageContext}
         />

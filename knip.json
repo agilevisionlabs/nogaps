@@ -8,7 +8,7 @@
     },
     "apps/web": {
       "entry": [
-        "app/**/{page,layout,loading,error,not-found,route,robots,sitemap,manifest,opengraph-image,twitter-image,icon,apple-icon,default}.{ts,tsx}"
+        "app/**/{page,layout,loading,error,global-error,not-found,route,robots,sitemap,manifest,opengraph-image,twitter-image,icon,apple-icon,default}.{ts,tsx}"
       ],
       "project": ["**/*.{ts,tsx}", "!.next/**", "!node_modules/**"],
       "ignoreDependencies": [

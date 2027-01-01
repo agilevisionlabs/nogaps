@@ -19,6 +19,19 @@ type HastNode = {
   children?: HastNode[];
 };
 
+type MarkdownUrlTarget = {
+  properties: Record<string, unknown>;
+  attr: 'src' | 'href';
+  rawUrl: string;
+  kind: MarkdownUrlKind;
+};
+
+type VFileLike = {
+  data?: Record<string, unknown>;
+};
+
+const RENDER_OPTIONS_DATA_KEY = 'nogapsRenderMarkdownOptions';
+
 const MARKDOWN_IMAGE_SANITIZE_SCHEMA = {
   ...defaultSchema,
   attributes: {
@@ -51,18 +64,44 @@ function toClassNameList(value: unknown): string[] {
   return [];
 }
 
+export type MarkdownUrlKind = 'image' | 'link';
+
+export type MarkdownUrlRewriter = (
+  rawUrl: string,
+  kind: MarkdownUrlKind
+) => string;
+
+export interface MarkdownUrlRef {
+  rawUrl: string;
+  kind: MarkdownUrlKind;
+}
+
 export interface RenderMarkdownOptions {
   /**
    * Rewrite `<img src>` and `<a href>` URLs at render time. Receives the raw
    * URL as it appears in markdown and returns the URL to use in HTML output.
    * Called for every image and anchor in the document.
    */
-  rewriteUrl?: (rawUrl: string, kind: 'image' | 'link') => string;
+  rewriteUrl?: MarkdownUrlRewriter;
+  /**
+   * Optional async hook called once per render with every raw `<img src>` and
+   * `<a href>` URL found in the HAST tree before `rehypeSanitize` runs.
+   * If it returns a URL rewriter function, that rewriter is applied in place
+   * to the collected image and anchor nodes. Returning `null` or `undefined`
+   * falls back to `rewriteUrl` (or leaves URLs unchanged if not provided).
+   */
+  prepareUrlRewriter?: (
+    urls: readonly MarkdownUrlRef[]
+  ) =>
+    | Promise<MarkdownUrlRewriter | null | undefined>
+    | MarkdownUrlRewriter
+    | null
+    | undefined;
 }
 
 function applyMarkdownImagePresentation(
   node: HastNode,
-  rewriteUrl?: RenderMarkdownOptions['rewriteUrl']
+  urlTargets: MarkdownUrlTarget[]
 ): void {
   if (node.tagName === 'img' && node.properties) {
     const rawTitle =
@@ -83,18 +122,27 @@ function applyMarkdownImagePresentation(
       delete node.properties.title;
     }
 
-    if (rewriteUrl && typeof node.properties.src === 'string') {
-      node.properties.src = rewriteUrl(node.properties.src, 'image');
+    if (typeof node.properties.src === 'string') {
+      urlTargets.push({
+        properties: node.properties,
+        attr: 'src',
+        rawUrl: node.properties.src,
+        kind: 'image',
+      });
     }
   }
 
   if (
-    rewriteUrl &&
     node.tagName === 'a' &&
     node.properties &&
     typeof node.properties.href === 'string'
   ) {
-    node.properties.href = rewriteUrl(node.properties.href, 'link');
+    urlTargets.push({
+      properties: node.properties,
+      attr: 'href',
+      rawUrl: node.properties.href,
+      kind: 'link',
+    });
   }
 
   if (!node.children) {
@@ -102,31 +150,59 @@ function applyMarkdownImagePresentation(
   }
 
   for (const child of node.children) {
-    applyMarkdownImagePresentation(child, rewriteUrl);
+    applyMarkdownImagePresentation(child, urlTargets);
   }
 }
 
-function rehypeMarkdownImagePresentation(
-  rewriteUrl?: RenderMarkdownOptions['rewriteUrl']
-) {
-  return (tree: HastNode) => {
-    applyMarkdownImagePresentation(tree, rewriteUrl);
+function rehypeMarkdownImagePresentation() {
+  return async (tree: HastNode, file: VFileLike) => {
+    const options = file.data?.[RENDER_OPTIONS_DATA_KEY] as
+      | RenderMarkdownOptions
+      | undefined;
+    const urlTargets: MarkdownUrlTarget[] = [];
+    applyMarkdownImagePresentation(tree, urlTargets);
+
+    let effectiveRewriter = options?.rewriteUrl;
+    if (options?.prepareUrlRewriter) {
+      const prepared = await options.prepareUrlRewriter(
+        urlTargets.map(({ rawUrl, kind }) => ({ rawUrl, kind }))
+      );
+      effectiveRewriter = prepared ?? effectiveRewriter;
+    }
+
+    if (!effectiveRewriter) {
+      return;
+    }
+
+    for (const target of urlTargets) {
+      target.properties[target.attr] = effectiveRewriter(
+        target.rawUrl,
+        target.kind
+      );
+    }
   };
 }
+
+const markdownProcessor = unified()
+  .use(remarkParse)
+  .use(remarkFrontmatter)
+  .use(remarkGfm)
+  .use(remarkRehype)
+  .use(rehypeHighlight)
+  .use(rehypeMarkdownImagePresentation)
+  .use(rehypeSanitize, MARKDOWN_IMAGE_SANITIZE_SCHEMA)
+  .use(rehypeStringify)
+  .freeze();
 
 export async function renderMarkdown(
   markdown: string,
   options: RenderMarkdownOptions = {}
 ): Promise<string> {
-  const result = await unified()
-    .use(remarkParse)
-    .use(remarkFrontmatter)
-    .use(remarkGfm)
-    .use(remarkRehype)
-    .use(rehypeHighlight)
-    .use(rehypeMarkdownImagePresentation, options.rewriteUrl)
-    .use(rehypeSanitize, MARKDOWN_IMAGE_SANITIZE_SCHEMA)
-    .use(rehypeStringify)
-    .process(markdown);
+  const result = await markdownProcessor.process({
+    value: markdown,
+    data: {
+      [RENDER_OPTIONS_DATA_KEY]: options,
+    },
+  });
   return String(result);
 }

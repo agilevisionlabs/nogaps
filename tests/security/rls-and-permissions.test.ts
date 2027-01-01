@@ -738,4 +738,100 @@ describe('R1 Permissions & PostgreSQL RLS Security Regression Suite', () => {
     });
     assert.equal(authorized.length, 50);
   });
+
+  it('space.list returns active pageCount and page.delete reparents direct children atomically', async () => {
+    const owner = await createTestUser('destructive-guard-owner');
+    const ws = await createTestWorkspace('destructive-guard', owner.id);
+    const caller = makeCaller(owner);
+
+    const engSpace = await caller.space.create({
+      workspaceId: ws.id,
+      name: 'Engineering',
+      slug: 'engineering',
+      visibility: 'open',
+    });
+    const emptySpace = await caller.space.create({
+      workspaceId: ws.id,
+      name: 'Empty Space',
+      slug: 'empty-space',
+      visibility: 'open',
+    });
+
+    // Build a 3-level tree: root -> mid -> leaf, plus root -> sibling
+    const rootPage = await caller.page.create({
+      workspaceId: ws.id,
+      spaceId: engSpace.id,
+      title: 'Root Guide',
+      content: 'root',
+    });
+    const midPage = await caller.page.create({
+      workspaceId: ws.id,
+      spaceId: engSpace.id,
+      parentPageId: rootPage.id,
+      title: 'Mid Section',
+      content: 'mid',
+    });
+    const leafPage = await caller.page.create({
+      workspaceId: ws.id,
+      spaceId: engSpace.id,
+      parentPageId: midPage.id,
+      title: 'Leaf Doc',
+      content: 'leaf',
+    });
+    const siblingPage = await caller.page.create({
+      workspaceId: ws.id,
+      spaceId: engSpace.id,
+      parentPageId: rootPage.id,
+      title: 'Sibling Doc',
+      content: 'sibling',
+    });
+
+    // Verify space.list reports exact active pageCount per space
+    const spacesBefore = await caller.space.list({ workspaceId: ws.id });
+    const engBefore = spacesBefore.find((s) => s.id === engSpace.id);
+    const emptyBefore = spacesBefore.find((s) => s.id === emptySpace.id);
+    assert.equal(engBefore?.pageCount, 4);
+    assert.equal(emptyBefore?.pageCount, 0);
+
+    // Delete mid-level parent: leafPage should be reparented to rootPage
+    await caller.page.delete({ workspaceId: ws.id, pageId: midPage.id });
+
+    const listAfterMidDelete = await caller.page.list({
+      workspaceId: ws.id,
+      spaceId: engSpace.id,
+    });
+    assert.equal(listAfterMidDelete.length, 3);
+    const leafAfterMid = listAfterMidDelete.find((p) => p.id === leafPage.id);
+    assert.equal(leafAfterMid?.parentPageId, rootPage.id);
+
+    // Active pageCount should exclude soft-deleted midPage
+    const spacesAfterMid = await caller.space.list({ workspaceId: ws.id });
+    assert.equal(
+      spacesAfterMid.find((s) => s.id === engSpace.id)?.pageCount,
+      3
+    );
+
+    // Delete root parent: both leafPage and siblingPage should move up to root (parentPageId === null)
+    await caller.page.delete({ workspaceId: ws.id, pageId: rootPage.id });
+
+    const listAfterRootDelete = await caller.page.list({
+      workspaceId: ws.id,
+      spaceId: engSpace.id,
+    });
+    assert.equal(listAfterRootDelete.length, 2);
+    assert.equal(
+      listAfterRootDelete.find((p) => p.id === leafPage.id)?.parentPageId,
+      null
+    );
+    assert.equal(
+      listAfterRootDelete.find((p) => p.id === siblingPage.id)?.parentPageId,
+      null
+    );
+
+    const spacesAfterRoot = await caller.space.list({ workspaceId: ws.id });
+    assert.equal(
+      spacesAfterRoot.find((s) => s.id === engSpace.id)?.pageCount,
+      2
+    );
+  });
 });

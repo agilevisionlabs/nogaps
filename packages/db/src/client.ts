@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
 import pg from 'pg';
 import * as schema from './schema';
@@ -5,6 +6,13 @@ import * as schema from './schema';
 const { Pool } = pg;
 
 export type Database = NodePgDatabase<typeof schema>;
+
+interface WorkspaceContext {
+  workspaceId: string;
+  db: Database;
+}
+
+const workspaceStorage = new AsyncLocalStorage<WorkspaceContext>();
 
 // ─── Connection pools ───────────────────────────────────────────────────────
 
@@ -40,11 +48,26 @@ export const adminDb = drizzle(adminPool, { schema });
  * `app.current_workspace_id` session variable so that PostgreSQL
  * Row-Level Security policies can reference it, runs the provided
  * callback, and then cleans up the session.
+ *
+ * Nested calls for the same `workspaceId` reuse the active transaction
+ * handle stored in `AsyncLocalStorage` instead of checking out a second
+ * pool client. Nested calls for a different `workspaceId` throw an error
+ * to preserve tenant RLS isolation.
  */
 export async function withWorkspace<T>(
   workspaceId: string,
   fn: (db: Database) => Promise<T>
 ): Promise<T> {
+  const active = workspaceStorage.getStore();
+  if (active) {
+    if (active.workspaceId !== workspaceId) {
+      throw new Error(
+        `Cannot nest withWorkspace for workspace "${workspaceId}" inside active workspace "${active.workspaceId}"`
+      );
+    }
+    return fn(active.db);
+  }
+
   const client = await appPool.connect();
   let destroyClient = false;
   try {
@@ -57,7 +80,9 @@ export async function withWorkspace<T>(
     );
 
     const db = drizzle(client, { schema });
-    const result = await fn(db);
+    const result = await workspaceStorage.run({ workspaceId, db }, () =>
+      fn(db)
+    );
 
     await client.query('COMMIT');
     return result;

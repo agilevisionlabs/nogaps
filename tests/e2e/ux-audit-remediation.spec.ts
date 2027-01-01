@@ -262,12 +262,12 @@ test.describe('UX Audit Remediation E2E Suite (F-01 through F-30)', () => {
       await page.keyboard.press('Escape');
       await expect(searchDialog).toBeHidden();
 
-      // Move Untitled page to Archive via PageTree "Move to space…"
+      // Move Untitled page to Archive via PageTree "Move…"
       await page.goto(`/${wsSlug}/docs/untitled`);
       await page
         .getByRole('button', { name: 'Page actions for Untitled' })
         .click();
-      await page.getByRole('menuitem', { name: /Move to space/i }).click();
+      await page.getByRole('menuitem', { name: /^Move…$/ }).click();
       const moveDialog = page.getByRole('dialog');
       await expect(moveDialog).toBeVisible();
       await expect(moveDialog).toHaveAttribute('aria-modal', 'true');
@@ -276,12 +276,16 @@ test.describe('UX Audit Remediation E2E Suite (F-01 through F-30)', () => {
         timeout: 10_000,
       });
 
-      // F-07: PageTree active-page Delete (2-step) redirects away cleanly
+      // F-07: PageTree active-page Delete modal redirects away cleanly
       await page
         .getByRole('button', { name: 'Page actions for Untitled' })
         .click();
       await page.getByRole('menuitem', { name: 'Delete' }).click();
-      await page.getByRole('menuitem', { name: 'Confirm delete?' }).click();
+      const deletePageDialog = page.getByRole('dialog');
+      await expect(deletePageDialog).toBeVisible();
+      await deletePageDialog
+        .getByRole('button', { name: 'Delete page' })
+        .click();
       await page.waitForURL(new RegExp(`/${wsSlug}/archive$`), {
         timeout: 10_000,
       });
@@ -814,6 +818,7 @@ test.describe('UX Audit Remediation E2E Suite (F-01 through F-30)', () => {
 
       await ownerPage.getByRole('button', { name: 'New workspace' }).click();
       await ownerPage.locator('#ws-name').fill('Bad Slug WS');
+      await ownerPage.getByRole('button', { name: 'Edit URL' }).click();
       await ownerPage.locator('#ws-slug').fill('Invalid_Slug!');
       await ownerPage
         .locator('form')
@@ -860,7 +865,7 @@ test.describe('UX Audit Remediation E2E Suite (F-01 through F-30)', () => {
       ).toBeVisible();
 
       // F-13: Admin cannot assign/modify admin role
-      await adminPage.goto(`/${wsSlug}/settings`);
+      await adminPage.goto(`/${wsSlug}/settings/members`);
       const memberRoleSelectByAdmin = adminPage.getByLabel(
         'Role for Member User'
       );
@@ -871,7 +876,7 @@ test.describe('UX Audit Remediation E2E Suite (F-01 through F-30)', () => {
       await expect(adminPage.getByLabel('Role for Admin User')).toHaveCount(0);
 
       // F-12, F-13, F-14: Owner settings self-guards + invite conflict/replace/accept
-      await ownerPage.goto(`/${wsSlug}/settings`);
+      await ownerPage.goto(`/${wsSlug}/settings/members`);
       await expect(ownerPage.getByLabel('Role for owner')).toHaveCount(0);
       await expect(ownerPage.getByLabel('Remove Admin User')).toBeVisible();
 
@@ -1397,8 +1402,9 @@ test.describe('UX Audit Remediation E2E Suite (F-01 through F-30)', () => {
         ownerPage.getByText('Child reply survives tombstone')
       ).toBeVisible();
 
-      // Sign out redirects to /login
-      await ownerPage.getByRole('button', { name: 'Sign out' }).click();
+      // Sign out via footer account menu redirects to /login
+      await ownerPage.getByRole('button', { name: 'Account menu' }).click();
+      await ownerPage.getByRole('menuitem', { name: 'Sign out' }).click();
       await ownerPage.waitForURL(/\/login/, { timeout: 10_000 });
 
       ownerErrors.assertZeroErrors();

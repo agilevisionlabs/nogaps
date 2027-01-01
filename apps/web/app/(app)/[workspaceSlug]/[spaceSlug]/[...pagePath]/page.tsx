@@ -13,33 +13,50 @@ import {
 import { useParams, useSearchParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { trpc } from '@/lib/trpc';
+import { formatTrpcError } from '@/lib/format-error';
 import { useCollabUrl } from '@/components/runtime-config';
 import { useDocumentTitle } from '@/lib/use-document-title';
 import { openMobileNav, registerCustomMobileHeader } from '@/lib/mobile-nav';
 import { registerPendingSaveFlusher } from '@/lib/pending-save-coordinator';
-import { MilkdownEditor } from '@/components/editor/milkdown-editor';
+import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
+import {
+  MilkdownEditor,
+  type MilkdownEditorHandle,
+} from '@/components/editor/milkdown-editor';
+import { charCount, wordCount } from '@/components/editor/text-metrics';
+import {
+  DEFAULT_EDITOR_FORMATTING_STATE,
+  areFormattingStatesEqual,
+  type ActiveBlockType,
+  type EditorFormattingState,
+} from '@/components/editor/formatting-state';
 import type {
   CollabConnectionStatus,
   CollabPeer,
 } from '@/components/editor/collab-provider';
 import { sanitizeLinkHref } from '@/components/editor/markdown-input-rules';
 import { FormField } from '@/components/ui/form-field';
+import { ErrorBoundary } from '@/components/ui/error-boundary';
+import { QueryErrorState } from '@/components/ui/query-error-state';
 import {
   Loader2,
   RotateCcw,
   List,
   ListOrdered,
   Link2,
-  Info,
+  Quote,
+  ChevronDown,
   Check,
   Menu,
   X,
-  AlertCircle,
   RefreshCw,
+  AlertCircle,
+  AlertTriangle,
 } from 'lucide-react';
 import { diffLines } from 'diff';
 import { CommentSection } from '@/components/comments/comment-section';
 import { ShareDialog } from '@/components/sharing/share-dialog';
+import type { WorkspaceRole } from '@nogaps/shared';
 import {
   type CmdKey,
   commandsCtx,
@@ -113,18 +130,15 @@ function getInitials(name: string): string {
     .toUpperCase();
 }
 
-function wordCount(text: string): number {
-  const trimmed = text.trim();
-  if (!trimmed) return 0;
-  return trimmed.split(/\s+/).length;
-}
-
-function charCount(text: string): number {
-  return text.length;
-}
-
 function callCmd<P>(editor: Editor, command: { key: CmdKey<P> }, payload?: P) {
-  editor.action((ctx) => ctx.get(commandsCtx).call(command.key, payload));
+  editor.action((ctx) => {
+    ctx.get(commandsCtx).call(command.key, payload);
+    try {
+      ctx.get(editorViewCtx).focus();
+    } catch {
+      // Ignore if editor view is not mounted
+    }
+  });
 }
 
 /* ─── styles (inline objects for elements that need CSS vars) ────────── */
@@ -164,16 +178,17 @@ const tabBarStyle: React.CSSProperties = {
 };
 
 const statusBarStyle: React.CSSProperties = {
-  minHeight: 28,
+  minHeight: 36,
   borderTop: '0.5px solid var(--border-weak)',
   background: 'var(--bg-primary)',
   display: 'flex',
   flexWrap: 'wrap',
   alignItems: 'center',
   justifyContent: 'space-between',
-  padding: '4px 16px',
+  padding: '6px 16px',
   gap: 12,
-  fontSize: 11,
+  fontSize: 12,
+  lineHeight: '16px',
   color: 'var(--text-tertiary)',
   position: 'sticky',
   bottom: 0,
@@ -220,11 +235,18 @@ function PageViewContent() {
     data: workspace,
     isLoading: wsLoading,
     error: wsError,
+    refetch: refetchWorkspace,
+    isFetching: wsFetching,
   } = trpc.workspace.getBySlug.useQuery({
     slug: workspaceSlug,
   });
 
-  const { data: space, error: spaceError } = trpc.space.getBySlug.useQuery(
+  const {
+    data: space,
+    error: spaceError,
+    refetch: refetchSpace,
+    isFetching: spaceFetching,
+  } = trpc.space.getBySlug.useQuery(
     { workspaceId: workspace?.id ?? '', slug: spaceSlug },
     { enabled: !!workspace?.id }
   );
@@ -235,6 +257,8 @@ function PageViewContent() {
     data: page,
     isLoading: pageLoading,
     error: pageError,
+    refetch: refetchPage,
+    isFetching: pageFetching,
   } = trpc.page.getByPath.useQuery(
     { workspaceId: workspace?.id ?? '', filePath },
     { enabled: !!workspace?.id }
@@ -251,6 +275,7 @@ function PageViewContent() {
     filePath: string;
   } | null>(null);
   const [restoreNonce, setRestoreNonce] = useState(0);
+  const [historyResetNonce, setHistoryResetNonce] = useState(0);
   const [restoredDismissed, setRestoredDismissed] = useState(false);
   const [localRestoredNotice, setLocalRestoredNotice] = useState(false);
   const [liveContentState, setLiveContentState] = useState<{
@@ -260,6 +285,8 @@ function PageViewContent() {
   const contentSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
     null
   );
+  const getLatestContentRef = useRef<(() => string) | null>(null);
+  const isHistoryOpenRef = useRef(view === 'history');
 
   const liveTitle =
     liveTitleState?.forPath === filePath ? liveTitleState.title : null;
@@ -274,6 +301,16 @@ function PageViewContent() {
       : (page?.content ?? '');
 
   useEffect(() => {
+    isHistoryOpenRef.current = view === 'history';
+    if (view === 'history') {
+      const current = getLatestContentRef.current?.();
+      if (typeof current === 'string') {
+        setLiveContentState({ key: editorKey, content: current });
+      }
+    }
+  }, [view, editorKey]);
+
+  useEffect(() => {
     return () => {
       if (contentSyncTimerRef.current) {
         clearTimeout(contentSyncTimerRef.current);
@@ -281,18 +318,19 @@ function PageViewContent() {
     };
   }, []);
 
-  const handleContentChange = useCallback(
-    (nextContent: string) => {
-      if (contentSyncTimerRef.current) {
-        clearTimeout(contentSyncTimerRef.current);
+  const handleContentDirty = useCallback(() => {
+    if (!isHistoryOpenRef.current) return;
+    if (contentSyncTimerRef.current) {
+      clearTimeout(contentSyncTimerRef.current);
+    }
+    contentSyncTimerRef.current = setTimeout(() => {
+      contentSyncTimerRef.current = null;
+      const current = getLatestContentRef.current?.();
+      if (typeof current === 'string') {
+        setLiveContentState({ key: editorKey, content: current });
       }
-      contentSyncTimerRef.current = setTimeout(() => {
-        contentSyncTimerRef.current = null;
-        setLiveContentState({ key: editorKey, content: nextContent });
-      }, 250);
-    },
-    [editorKey]
-  );
+    }, 250);
+  }, [editorKey]);
 
   const setLiveTitle = useCallback(
     (nextTitle: string) => {
@@ -421,12 +459,26 @@ function PageViewContent() {
   useDocumentTitle([liveTitle ?? page?.title, page?.spaceName ?? space?.name]);
 
   // 1. Terminal error states (checked before loading spin so errors never hang)
-  if (wsError || (!wsLoading && !workspace)) {
+  if (wsError) {
     return (
-      <PageErrorCard
-        message="Page not found. It may have been moved or deleted."
-        ctaHref="/dashboard"
-        ctaLabel="Return to workspace"
+      <QueryErrorState
+        error={wsError}
+        resource="workspace"
+        onRetry={refetchWorkspace}
+        isRetrying={wsFetching}
+        actionHref="/dashboard"
+        actionLabel="Go to dashboard"
+      />
+    );
+  }
+
+  if (!wsLoading && !workspace) {
+    return (
+      <QueryErrorState
+        error={{ data: { code: 'NOT_FOUND' } }}
+        resource="workspace"
+        actionHref="/dashboard"
+        actionLabel="Go to dashboard"
       />
     );
   }
@@ -435,12 +487,44 @@ function PageViewContent() {
     return <PageLoadingFallback />;
   }
 
-  if (pageError || !page || !workspace || (spaceError && !page)) {
+  if (pageError) {
     return (
-      <PageErrorCard
-        message="Page not found. It may have been moved or deleted."
-        ctaHref={`/${workspaceSlug}`}
-        ctaLabel="Return to workspace"
+      <QueryErrorState
+        error={pageError}
+        resource="page"
+        onRetry={() => {
+          void refetchPage();
+          if (spaceError) {
+            void refetchSpace();
+          }
+        }}
+        isRetrying={pageFetching}
+        actionHref={`/${workspaceSlug}`}
+        actionLabel="Return to workspace"
+      />
+    );
+  }
+
+  if (spaceError && !page) {
+    return (
+      <QueryErrorState
+        error={spaceError}
+        resource="space"
+        onRetry={refetchSpace}
+        isRetrying={spaceFetching}
+        actionHref={`/${workspaceSlug}`}
+        actionLabel="Return to workspace"
+      />
+    );
+  }
+
+  if (!page || !workspace) {
+    return (
+      <QueryErrorState
+        error={{ data: { code: 'NOT_FOUND' } }}
+        resource="page"
+        actionHref={`/${workspaceSlug}`}
+        actionLabel="Return to workspace"
       />
     );
   }
@@ -477,6 +561,7 @@ function PageViewContent() {
           pagePath={effectivePagePath}
           canManageSharing={page.canManageSharing}
           canPublish={page.canPublish}
+          currentUserRole={workspace.role}
         />
 
         {/* ── Tab bar (always rendered on document views) ──────────────── */}
@@ -484,6 +569,7 @@ function PageViewContent() {
           basePath={basePath}
           view={view}
           commentCount={page.commentCount ?? 0}
+          canEdit={page.canEdit}
         />
       </header>
 
@@ -515,7 +601,8 @@ function PageViewContent() {
             onDocReset={handleDocReset}
             onTitleChange={setLiveTitle}
             onFilePathChange={setLiveFilePath}
-            onContentChange={handleContentChange}
+            onContentDirty={handleContentDirty}
+            getContentRef={getLatestContentRef}
           />
         </div>
 
@@ -546,74 +633,34 @@ function PageViewContent() {
                   onClose={handleClosePanel}
                 />
               ) : (
-                <PageHistory
-                  workspaceId={workspace.id}
-                  pageId={page.id}
-                  pageFilePath={effectiveFilePath}
-                  requestedFilePath={filePath}
-                  basePath={basePath}
-                  canEdit={page.canEdit}
-                  liveContent={liveContent}
-                  onRestored={handleRestored}
-                  onClose={handleClosePanel}
-                />
+                <ErrorBoundary
+                  title="Unable to display version history"
+                  description="An unexpected error interrupted version history. Your sidebar and document are still available."
+                  resetLabel="Reload history"
+                  resetKeys={[page.id, view]}
+                  onReset={() => setHistoryResetNonce((n) => n + 1)}
+                  secondaryAction={{
+                    label: 'Return to document',
+                    href: basePath,
+                  }}
+                >
+                  <PageHistory
+                    key={`${page.id}:${historyResetNonce}`}
+                    workspaceId={workspace.id}
+                    pageId={page.id}
+                    pageFilePath={effectiveFilePath}
+                    requestedFilePath={filePath}
+                    basePath={basePath}
+                    canEdit={page.canEdit}
+                    liveContent={liveContent}
+                    onRestored={handleRestored}
+                    onClose={handleClosePanel}
+                  />
+                </ErrorBoundary>
               )}
             </aside>
           </>
         )}
-      </div>
-    </div>
-  );
-}
-
-function PageErrorCard({
-  message,
-  ctaHref,
-  ctaLabel,
-}: {
-  message: string;
-  ctaHref: string;
-  ctaLabel: string;
-}) {
-  return (
-    <div className="flex h-full min-h-[320px] items-center justify-center p-6">
-      <div
-        className="w-full max-w-md rounded-xl border p-6 text-center shadow-sm"
-        style={{
-          background: 'var(--bg-primary)',
-          borderColor: 'var(--border-mid)',
-        }}
-      >
-        <div
-          className="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-full"
-          style={{
-            background: 'var(--bg-secondary)',
-            color: 'var(--text-secondary)',
-          }}
-        >
-          <AlertCircle className="h-5 w-5" />
-        </div>
-        <h1
-          className="text-base font-semibold"
-          style={{ color: 'var(--text-primary)' }}
-        >
-          Page not found
-        </h1>
-        <p
-          className="mt-1.5 text-sm"
-          style={{ color: 'var(--text-secondary)' }}
-        >
-          {message}
-        </p>
-        <div className="mt-5">
-          <Link
-            href={ctaHref}
-            className="inline-flex items-center justify-center rounded-md px-4 py-2 text-sm font-medium text-white transition-colors"
-            style={{ backgroundColor: 'var(--accent)' }}
-          >
-            {ctaLabel}
-          </Link>
-        </div>
       </div>
     </div>
   );
@@ -633,6 +680,7 @@ const TopBar = memo(function TopBar({
   pagePath,
   canManageSharing,
   canPublish,
+  currentUserRole,
 }: {
   workspaceSlug: string;
   workspaceName: string;
@@ -645,6 +693,7 @@ const TopBar = memo(function TopBar({
   pagePath: string;
   canManageSharing: boolean;
   canPublish: boolean;
+  currentUserRole: WorkspaceRole;
 }) {
   const [copied, setCopied] = useState(false);
 
@@ -770,11 +819,6 @@ const TopBar = memo(function TopBar({
           type="button"
           onClick={() => void handleCopyLink()}
           style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: 5,
-            padding: '4px 10px',
-            fontSize: 12,
             color: copied ? 'var(--teal-text)' : 'var(--text-secondary)',
             background: copied ? 'var(--teal-bg)' : 'transparent',
             border: copied
@@ -782,15 +826,13 @@ const TopBar = memo(function TopBar({
               : '0.5px solid var(--border-mid)',
             borderRadius: 'var(--radius-md)',
             cursor: 'pointer',
-            whiteSpace: 'nowrap',
-            transition: 'all 150ms',
           }}
-          className="hover:bg-[var(--bg-secondary)]"
+          className="inline-flex h-7 items-center gap-1.5 whitespace-nowrap px-2.5 text-xs font-medium transition-colors hover:bg-[var(--bg-secondary)] hover:text-[var(--text-primary)]"
         >
           {copied ? (
-            <Check style={{ width: 13, height: 13 }} />
+            <Check className="h-3.5 w-3.5" />
           ) : (
-            <Link2 style={{ width: 13, height: 13 }} />
+            <Link2 className="h-3.5 w-3.5" />
           )}
           {copied ? 'Copied' : 'Copy link'}
         </button>
@@ -804,6 +846,7 @@ const TopBar = memo(function TopBar({
             spaceSlug={spaceSlug}
             workspaceSlug={workspaceSlug}
             canPublish={canPublish}
+            currentUserRole={currentUserRole}
           />
         )}
       </div>
@@ -831,21 +874,25 @@ function FmtBtn({
   children,
   title,
   ariaLabel,
+  active,
   style: extraStyle,
   onClick,
 }: {
   children: React.ReactNode;
   title?: string;
   ariaLabel?: string;
+  active?: boolean;
   style?: React.CSSProperties;
   onClick?: () => void;
 }) {
   return (
     <button
       type="button"
+      onMouseDown={(e) => e.preventDefault()}
       onClick={onClick}
       title={title}
       aria-label={ariaLabel ?? title}
+      aria-pressed={active}
       style={{
         display: 'inline-flex',
         alignItems: 'center',
@@ -853,30 +900,69 @@ function FmtBtn({
         minWidth: 28,
         padding: '4px 7px',
         fontSize: 13,
-        color: 'var(--text-secondary)',
-        background: 'none',
+        color: active ? 'var(--purple-text)' : 'var(--text-secondary)',
+        background: active ? 'var(--accent-light)' : 'none',
         border: 'none',
         borderRadius: 5,
         cursor: 'pointer',
+        transition: 'background 120ms, color 120ms',
         ...extraStyle,
       }}
-      className="hover:bg-[var(--bg-secondary)] hover:!text-[var(--text-primary)]"
+      className={
+        active
+          ? 'hover:opacity-90'
+          : 'hover:bg-[var(--bg-secondary)] hover:!text-[var(--text-primary)]'
+      }
     >
       {children}
     </button>
   );
 }
 
+const BLOCK_TYPE_LABELS: Record<ActiveBlockType, string> = {
+  body: 'Body',
+  h2: 'Heading 2',
+  h3: 'Heading 3',
+  code_block: 'Code block',
+};
+
+const BLOCK_TYPE_ITEMS: Array<{
+  value: 'body' | 'h2' | 'h3';
+  label: string;
+  run: (editor: Editor) => void;
+}> = [
+  {
+    value: 'body',
+    label: 'Body',
+    run: (editor) => callCmd(editor, turnIntoTextCommand),
+  },
+  {
+    value: 'h2',
+    label: 'Heading 2',
+    run: (editor) => callCmd(editor, wrapInHeadingCommand, 2),
+  },
+  {
+    value: 'h3',
+    label: 'Heading 3',
+    run: (editor) => callCmd(editor, wrapInHeadingCommand, 3),
+  },
+];
+
 const FormatToolbar = memo(function FormatToolbar({
+  formattingState,
   onCommand,
 }: {
+  formattingState: EditorFormattingState;
   onCommand: (fn: (editor: Editor) => void) => void;
 }) {
+  const [blockMenuOpen, setBlockMenuOpen] = useState(false);
   const [linkPopoverOpen, setLinkPopoverOpen] = useState(false);
   const [linkUrl, setLinkUrl] = useState('');
   const [linkError, setLinkError] = useState<string | null>(null);
+  const restoreEditorFocusRef = useRef(false);
   const linkPopoverRef = useRef<HTMLDivElement | null>(null);
   const linkInputRef = useRef<HTMLInputElement | null>(null);
+  const activeBlockLabel = BLOCK_TYPE_LABELS[formattingState.blockType];
 
   useEffect(() => {
     if (!linkPopoverOpen) return;
@@ -932,48 +1018,122 @@ const FormatToolbar = memo(function FormatToolbar({
       role="toolbar"
       aria-label="Formatting toolbar"
     >
-      {/* Block type select */}
-      <select
-        aria-label="Block type"
-        defaultValue="body"
-        onChange={(e) => {
-          const val = e.target.value;
-          onCommand((editor) => {
-            if (val === 'body') {
-              callCmd(editor, turnIntoTextCommand);
-            } else if (val === 'h2') {
-              callCmd(editor, wrapInHeadingCommand, 2);
-            } else if (val === 'h3') {
-              callCmd(editor, wrapInHeadingCommand, 3);
-            } else if (val === 'code') {
-              callCmd(editor, createCodeBlockCommand, '');
-            }
-          });
-        }}
-        style={{
-          appearance: 'none',
-          WebkitAppearance: 'none',
-          background: 'none',
-          border: 'none',
-          fontSize: 13,
-          color: 'var(--text-secondary)',
-          padding: '4px 7px',
-          borderRadius: 5,
-          cursor: 'pointer',
-          outline: 'none',
-        }}
-        className="hover:bg-[var(--bg-secondary)]"
-      >
-        <option value="body">Body</option>
-        <option value="h2">Heading 2</option>
-        <option value="h3">Heading 3</option>
-        <option value="code">Code</option>
-      </select>
+      {/* Block type dropdown */}
+      <DropdownMenu.Root open={blockMenuOpen} onOpenChange={setBlockMenuOpen}>
+        <DropdownMenu.Trigger asChild>
+          <button
+            type="button"
+            aria-label="Block type"
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 5,
+              background: 'var(--bg-secondary)',
+              border: 'none',
+              fontSize: 13,
+              fontWeight: 500,
+              color: 'var(--text-primary)',
+              padding: '4px 8px',
+              borderRadius: 5,
+              cursor: 'pointer',
+              whiteSpace: 'nowrap',
+              transition: 'background 120ms',
+            }}
+            className="hover:bg-[var(--bg-tertiary)]"
+          >
+            <span>{activeBlockLabel}</span>
+            <ChevronDown
+              aria-hidden="true"
+              style={{
+                width: 14,
+                height: 14,
+                color: 'var(--text-secondary)',
+                flexShrink: 0,
+              }}
+            />
+          </button>
+        </DropdownMenu.Trigger>
+
+        <DropdownMenu.Portal>
+          <DropdownMenu.Content
+            align="start"
+            sideOffset={4}
+            onCloseAutoFocus={(event) => {
+              if (restoreEditorFocusRef.current) {
+                restoreEditorFocusRef.current = false;
+                event.preventDefault();
+                onCommand((editor) => {
+                  try {
+                    editor.action((ctx) => ctx.get(editorViewCtx).focus());
+                  } catch {
+                    // Ignore
+                  }
+                });
+              }
+            }}
+            style={{
+              minWidth: 152,
+              background: 'var(--bg-primary)',
+              border: '0.5px solid var(--border-mid)',
+              borderRadius: 'var(--radius-lg)',
+              boxShadow:
+                '0 4px 12px rgba(0, 0, 0, 0.08), 0 1px 3px rgba(0, 0, 0, 0.04)',
+              padding: 4,
+              zIndex: 50,
+            }}
+          >
+            {BLOCK_TYPE_ITEMS.map((item) => {
+              const isSelected = formattingState.blockType === item.value;
+              return (
+                <DropdownMenu.Item
+                  key={item.value}
+                  onSelect={() => {
+                    restoreEditorFocusRef.current = true;
+                    onCommand((editor) => item.run(editor));
+                  }}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 8,
+                    fontSize: 13,
+                    fontWeight: isSelected ? 500 : 400,
+                    padding: '6px 10px',
+                    color: isSelected
+                      ? 'var(--purple-text)'
+                      : 'var(--text-secondary)',
+                    background: isSelected
+                      ? 'var(--accent-light)'
+                      : 'transparent',
+                    borderRadius: 'var(--radius-sm)',
+                    cursor: 'pointer',
+                    outline: 'none',
+                  }}
+                  className={
+                    isSelected
+                      ? ''
+                      : 'data-[highlighted]:bg-[var(--bg-secondary)] data-[highlighted]:text-[var(--text-primary)]'
+                  }
+                >
+                  <span>{item.label}</span>
+                  {isSelected && (
+                    <Check
+                      aria-hidden="true"
+                      style={{ width: 13, height: 13, flexShrink: 0 }}
+                    />
+                  )}
+                </DropdownMenu.Item>
+              );
+            })}
+          </DropdownMenu.Content>
+        </DropdownMenu.Portal>
+      </DropdownMenu.Root>
 
       <FmtSep />
 
       <FmtBtn
         title="Bold"
+        active={formattingState.strong}
         style={{ fontWeight: 'bold' }}
         onClick={() =>
           onCommand((editor) => callCmd(editor, toggleStrongCommand))
@@ -983,6 +1143,7 @@ const FormatToolbar = memo(function FormatToolbar({
       </FmtBtn>
       <FmtBtn
         title="Italic"
+        active={formattingState.emphasis}
         style={{ fontStyle: 'italic' }}
         onClick={() =>
           onCommand((editor) => callCmd(editor, toggleEmphasisCommand))
@@ -992,6 +1153,7 @@ const FormatToolbar = memo(function FormatToolbar({
       </FmtBtn>
       <FmtBtn
         title="Strikethrough"
+        active={formattingState.strike_through}
         style={{ textDecoration: 'line-through' }}
         onClick={() =>
           onCommand((editor) => callCmd(editor, toggleStrikethroughCommand))
@@ -1004,6 +1166,7 @@ const FormatToolbar = memo(function FormatToolbar({
 
       <FmtBtn
         title="Bullet list"
+        active={formattingState.bullet_list}
         onClick={() =>
           onCommand((editor) => callCmd(editor, wrapInBulletListCommand))
         }
@@ -1012,6 +1175,7 @@ const FormatToolbar = memo(function FormatToolbar({
       </FmtBtn>
       <FmtBtn
         title="Numbered list"
+        active={formattingState.ordered_list}
         onClick={() =>
           onCommand((editor) => callCmd(editor, wrapInOrderedListCommand))
         }
@@ -1023,6 +1187,7 @@ const FormatToolbar = memo(function FormatToolbar({
 
       <FmtBtn
         title="Blockquote"
+        active={formattingState.blockquote}
         onClick={() =>
           onCommand((editor) => {
             editor.action((ctx) => {
@@ -1040,14 +1205,16 @@ const FormatToolbar = memo(function FormatToolbar({
               } else {
                 ctx.get(commandsCtx).call(wrapInBlockquoteCommand.key);
               }
+              view.focus();
             });
           })
         }
       >
-        <Info style={{ width: 15, height: 15 }} />
+        <Quote style={{ width: 15, height: 15 }} />
       </FmtBtn>
       <FmtBtn
         title="Code block"
+        active={formattingState.blockType === 'code_block'}
         style={{ fontFamily: 'var(--font-mono)', fontSize: 12 }}
         onClick={() =>
           onCommand((editor) => callCmd(editor, createCodeBlockCommand, ''))
@@ -1067,6 +1234,7 @@ const FormatToolbar = memo(function FormatToolbar({
       <div ref={linkPopoverRef} className="relative">
         <FmtBtn
           title="Insert link"
+          active={formattingState.link}
           onClick={() => {
             setLinkError(null);
             setLinkPopoverOpen((open) => !open);
@@ -1140,13 +1308,15 @@ const ViewTabBar = memo(function ViewTabBar({
   basePath,
   view,
   commentCount,
+  canEdit,
 }: {
   basePath: string;
   view: string | null;
   commentCount: number;
+  canEdit: boolean;
 }) {
   const tabs = [
-    { label: 'Edit', href: basePath, active: !view },
+    { label: canEdit ? 'Edit' : 'View', href: basePath, active: !view },
     {
       label: 'History',
       href: `${basePath}?view=history`,
@@ -1189,24 +1359,32 @@ const ViewTabBar = memo(function ViewTabBar({
   );
 });
 
-/* ─── Isolated save status ticker (avoids 10s re-renders of PageEditor) ─ */
+/* ─── Isolated unified save & sync status ticker ─────────────────────── */
 
-const SaveStatusIndicator = memo(function SaveStatusIndicator({
+const EditorStatusIndicator = memo(function EditorStatusIndicator({
+  canEdit,
+  collabEnabled,
+  collabStatus,
   isOnline,
   isSaving,
   saveError,
   hasPendingSave,
   savedAt,
   retryCount,
-  onRetry,
+  onRetrySave,
+  onReconnect,
 }: {
+  canEdit: boolean;
+  collabEnabled: boolean;
+  collabStatus: CollabConnectionStatus;
   isOnline: boolean;
   isSaving: boolean;
   saveError: boolean;
   hasPendingSave: boolean;
   savedAt: Date | null;
   retryCount: number;
-  onRetry: () => void;
+  onRetrySave: () => void;
+  onReconnect: () => void;
 }) {
   const [now, setNow] = useState(() => Date.now());
 
@@ -1216,51 +1394,225 @@ const SaveStatusIndicator = memo(function SaveStatusIndicator({
     return () => clearInterval(interval);
   }, [savedAt]);
 
-  let saveStatusText: string | null = null;
-  if (!isOnline && (isSaving || saveError || hasPendingSave)) {
-    saveStatusText = 'Offline — changes pending';
-  } else if (!isOnline) {
-    saveStatusText = 'Offline';
-  } else if (isSaving) {
-    saveStatusText = 'Saving…';
-  } else if (saveError) {
-    saveStatusText =
-      retryCount < 3 ? `Retrying… (${retryCount}/3)` : 'Failed to save';
-  } else if (savedAt) {
+  const hasUnsaved = isSaving || saveError || hasPendingSave;
+
+  let savedRelativeText: string | null = null;
+  if (savedAt) {
     const sec = Math.max(0, Math.floor((now - savedAt.getTime()) / 1000));
-    if (sec < 5) saveStatusText = 'Saved just now';
-    else if (sec < 60) saveStatusText = `Saved ${sec}s ago`;
-    else saveStatusText = `Saved ${Math.floor(sec / 60)}m ago`;
+    if (sec < 5) savedRelativeText = 'Saved just now';
+    else if (sec < 60) savedRelativeText = `Saved ${sec}s ago`;
+    else savedRelativeText = `Saved ${Math.floor(sec / 60)}m ago`;
   }
 
-  if (!saveStatusText) return null;
+  let statusText: string | null = null;
+  let statusColor = 'var(--text-secondary)';
+  let dotColor: string | null = null;
+  let showRetrySave = false;
+  let showReconnect = false;
+
+  if (collabEnabled) {
+    if (collabStatus === 'auth_error') {
+      dotColor = '#d97706';
+      statusColor = 'var(--amber-text)';
+      if (canEdit && (saveError || hasPendingSave || !isOnline)) {
+        statusText = 'Live sync paused · Local edits unsaved';
+        showRetrySave = true;
+      } else if (canEdit && isSaving) {
+        statusText = 'Live sync paused · Saving…';
+      } else if (canEdit && savedRelativeText) {
+        statusText = `Live sync paused · ${savedRelativeText}`;
+      } else {
+        statusText = 'Live sync paused';
+      }
+      showReconnect = true;
+    } else if (collabStatus === 'reconnecting') {
+      dotColor = '#f59e0b';
+      statusColor = 'var(--amber-text)';
+      if (canEdit && saveError) {
+        statusText =
+          retryCount < 3
+            ? `Reconnecting… · Retrying save (${retryCount}/3)`
+            : 'Reconnecting… · Local edits unsaved';
+        showRetrySave = true;
+      } else if (canEdit && !isOnline && hasPendingSave) {
+        statusText = 'Reconnecting… · Local edits unsaved';
+        showRetrySave = true;
+      } else if (canEdit && isSaving) {
+        statusText = 'Reconnecting… · Saving…';
+      } else if (canEdit && savedRelativeText) {
+        statusText = `Reconnecting… · ${savedRelativeText}`;
+      } else {
+        statusText = 'Reconnecting…';
+      }
+      showReconnect = true;
+    } else if (!isOnline || collabStatus === 'offline') {
+      dotColor = '#d85a30';
+      statusColor = '#d85a30';
+      if (canEdit && hasUnsaved) {
+        statusText = 'Offline · Local edits unsaved';
+        showRetrySave = true;
+      } else {
+        statusText = 'Offline';
+      }
+      showReconnect = true;
+    } else if (collabStatus === 'connecting') {
+      dotColor = '#f59e0b';
+      statusColor = 'var(--text-secondary)';
+      if (canEdit && saveError) {
+        statusColor = '#d85a30';
+        statusText =
+          retryCount < 3
+            ? `Connecting… · Retrying save (${retryCount}/3)`
+            : 'Connecting… · Failed to save';
+        showRetrySave = true;
+      } else if (canEdit && isSaving) {
+        statusText = 'Connecting… · Saving…';
+      } else if (canEdit && savedRelativeText) {
+        statusText = `Connecting… · ${savedRelativeText}`;
+      } else {
+        statusText = 'Connecting…';
+      }
+    } else {
+      // collabStatus === 'live' and online
+      dotColor = '#10b981';
+      if (canEdit && saveError) {
+        statusColor = '#d85a30';
+        statusText =
+          retryCount < 3
+            ? `Live · Retrying… (${retryCount}/3)`
+            : 'Live · Failed to save';
+        showRetrySave = true;
+      } else if (canEdit && isSaving) {
+        statusColor = 'var(--text-secondary)';
+        statusText = 'Live · Saving…';
+      } else if (canEdit && savedRelativeText) {
+        statusColor = 'var(--teal-text)';
+        statusText = `Live · ${savedRelativeText}`;
+      } else {
+        statusColor = 'var(--teal-text)';
+        statusText = 'Live';
+      }
+    }
+  } else if (canEdit) {
+    if (!isOnline && hasUnsaved) {
+      statusColor = '#d85a30';
+      statusText = 'Offline · Local edits unsaved';
+      showRetrySave = true;
+    } else if (!isOnline) {
+      statusColor = '#d85a30';
+      statusText = 'Offline';
+    } else if (isSaving) {
+      statusColor = 'var(--text-secondary)';
+      statusText = 'Saving…';
+    } else if (saveError) {
+      statusColor = '#d85a30';
+      statusText =
+        retryCount < 3 ? `Retrying… (${retryCount}/3)` : 'Failed to save';
+      showRetrySave = true;
+    } else if (savedRelativeText) {
+      statusColor = 'var(--teal-text)';
+      statusText = savedRelativeText;
+    }
+  }
+
+  if (!statusText) return null;
+
+  return (
+    <div className="flex flex-wrap items-center gap-3 text-xs">
+      <span
+        className="inline-flex items-center gap-1.5 font-medium"
+        style={{ color: statusColor }}
+        title={collabEnabled ? `Realtime sync: ${collabStatus}` : undefined}
+      >
+        {dotColor && (
+          <span
+            className="h-2 w-2 shrink-0 rounded-full"
+            style={{ backgroundColor: dotColor }}
+          />
+        )}
+        <span>{statusText}</span>
+      </span>
+
+      {(showRetrySave || showReconnect) && (
+        <div className="flex items-center gap-2.5">
+          {showRetrySave && (
+            <button
+              type="button"
+              onClick={onRetrySave}
+              className="text-xs font-medium hover:underline"
+              style={{ color: 'var(--accent)' }}
+            >
+              Retry save
+            </button>
+          )}
+          {showReconnect && (
+            <button
+              type="button"
+              onClick={onReconnect}
+              className="text-xs font-medium hover:underline"
+              style={{ color: 'var(--accent)' }}
+            >
+              Reconnect
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+});
+
+/* ─── Document Stats (isolated from PageEditor render cycle) ───────────── */
+
+const DocumentStats = memo(function DocumentStats({
+  initialText,
+  subscribe,
+  getText,
+  debounceMs = 300,
+}: {
+  initialText: string;
+  subscribe: (listener: () => void) => () => void;
+  getText: () => string;
+  debounceMs?: number;
+}) {
+  const [counts, setCounts] = useState(() => ({
+    words: wordCount(initialText),
+    chars: charCount(initialText),
+  }));
+
+  useEffect(() => {
+    setCounts({
+      words: wordCount(initialText),
+      chars: charCount(initialText),
+    });
+  }, [initialText]);
+
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const unsubscribe = subscribe(() => {
+      if (timer !== null) clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = null;
+        const text = getText();
+        const nextWords = wordCount(text);
+        const nextChars = charCount(text);
+        setCounts((prev) =>
+          prev.words === nextWords && prev.chars === nextChars
+            ? prev
+            : { words: nextWords, chars: nextChars }
+        );
+      }, debounceMs);
+    });
+    return () => {
+      unsubscribe();
+      if (timer !== null) clearTimeout(timer);
+    };
+  }, [subscribe, getText, debounceMs]);
 
   return (
     <>
+      <span>{counts.words} words</span>
       <span style={{ opacity: 0.4 }}>&middot;</span>
-      <span
-        className="inline-flex items-center gap-1.5"
-        style={{
-          color:
-            !isOnline || saveError
-              ? '#d85a30'
-              : isSaving
-                ? 'var(--text-secondary)'
-                : 'var(--teal-text)',
-        }}
-      >
-        <span>{saveStatusText}</span>
-        {(saveError || (!isOnline && hasPendingSave)) && (
-          <button
-            type="button"
-            onClick={onRetry}
-            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium underline hover:opacity-80"
-          >
-            <RefreshCw className="h-2.5 w-2.5" />
-            Retry
-          </button>
-        )}
-      </span>
+      <span>{counts.chars} chars</span>
     </>
   );
 });
@@ -1287,7 +1639,8 @@ function PageEditor({
   onDocReset,
   onTitleChange,
   onFilePathChange,
-  onContentChange,
+  onContentDirty,
+  getContentRef,
 }: {
   restoreNonce: number;
   workspaceId: string;
@@ -1308,10 +1661,10 @@ function PageEditor({
   onDocReset: () => void;
   onTitleChange?: (title: string) => void;
   onFilePathChange?: (filePath: string) => void;
-  onContentChange?: (content: string) => void;
+  onContentDirty?: () => void;
+  getContentRef?: React.MutableRefObject<(() => string) | null>;
 }) {
   const [title, setTitle] = useState(initialTitle);
-  const [content, setContent] = useState(initialContent);
   const [isSaving, setIsSaving] = useState(false);
   const [hasPendingSave, setHasPendingSave] = useState(false);
   const [savedAt, setSavedAt] = useState<Date | null>(null);
@@ -1322,12 +1675,24 @@ function PageEditor({
   );
   const [collabStatus, setCollabStatus] =
     useState<CollabConnectionStatus>('connecting');
+  const [collabAuthError, setCollabAuthError] = useState<string | null>(null);
+  const [copiedContent, setCopiedContent] = useState(false);
   const [collabPeers, setCollabPeers] = useState<CollabPeer[]>([]);
+  const [editorResetNonce, setEditorResetNonce] = useState(0);
+  const [formattingState, setFormattingState] = useState<EditorFormattingState>(
+    DEFAULT_EDITOR_FORMATTING_STATE
+  );
 
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const titleSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const copyFeedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null
+  );
   const retryCountRef = useRef(0);
+  const saveErrorRef = useRef(false);
+  const isOnlineRef = useRef(isOnline);
+  const collabReconnectRef = useRef<(() => void) | null>(null);
   const pendingSaveRef = useRef<{ title: string; content: string } | null>(
     null
   );
@@ -1347,10 +1712,42 @@ function PageEditor({
   // Keep refs current synchronously and across renders so beforeunload &
   // pendingSaveCoordinator always read the latest edited values.
   const titleRef = useRef(title);
-  const contentRef = useRef(content);
+  const contentRef = useRef(initialContent);
+  const isContentCacheStaleRef = useRef(false);
+  const hasPendingSaveRef = useRef(false);
+  const statsListenersRef = useRef<Set<() => void>>(new Set());
 
   const getEditor = useRef<(() => Editor | undefined) | null>(null);
+  const editorHandleRef = useRef<MilkdownEditorHandle | null>(null);
   const utils = trpc.useUtils();
+
+  const getLatestContent = useCallback((): string => {
+    if (isContentCacheStaleRef.current) {
+      const liveMarkdown = editorHandleRef.current?.getMarkdown();
+      if (typeof liveMarkdown === 'string') {
+        contentRef.current = liveMarkdown;
+        isContentCacheStaleRef.current = false;
+      }
+    }
+    return contentRef.current;
+  }, []);
+
+  useEffect(() => {
+    if (!getContentRef) return;
+    getContentRef.current = getLatestContent;
+    return () => {
+      if (getContentRef.current === getLatestContent) {
+        getContentRef.current = null;
+      }
+    };
+  }, [getContentRef, getLatestContent]);
+
+  const subscribeStats = useCallback((listener: () => void) => {
+    statsListenersRef.current.add(listener);
+    return () => {
+      statsListenersRef.current.delete(listener);
+    };
+  }, []);
 
   const collabUrl = useCollabUrl();
   const collabEnabled = canEdit && Boolean(collabUrl);
@@ -1363,6 +1760,15 @@ function PageEditor({
     const editor = getEditor.current?.();
     if (editor) fn(editor);
   }, []);
+
+  const handleFormattingStateChange = useCallback(
+    (next: EditorFormattingState) => {
+      setFormattingState((prev) =>
+        areFormattingStatesEqual(prev, next) ? prev : next
+      );
+    },
+    []
+  );
 
   const currentFilePathRef = useRef(initialFilePath);
   const [currentFilePath, setCurrentFilePath] = useState(initialFilePath);
@@ -1395,12 +1801,14 @@ function PageEditor({
       const filePathChanged = newFilePath !== prevFilePath;
 
       setIsSaving(false);
+      saveErrorRef.current = false;
       setSaveError(false);
       retryCountRef.current = 0;
       setRetryCount(0);
       setSavedAt(new Date());
-      if (!queuedSaveRef.current) {
+      if (!queuedSaveRef.current && !saveTimerRef.current) {
         pendingSaveRef.current = null;
+        hasPendingSaveRef.current = false;
         setHasPendingSave(false);
       }
       if (data?.title) savedTitleRef.current = data.title;
@@ -1450,9 +1858,10 @@ function PageEditor({
         );
       }
 
-      // Only touch sidebar's page.list cache when title or filePath changed.
-      // Patching in place synchronously BEFORE history.replaceState keeps the
-      // active sidebar link matched in the same render frame (zero blinking).
+      // Only touch sidebar's page.list and workspace.bootstrap caches when title
+      // or filePath changed. Patching in place synchronously BEFORE
+      // history.replaceState keeps the active sidebar link matched in the same
+      // render frame (zero blinking).
       if (titleChanged || filePathChanged) {
         utils.page.list.setData({ workspaceId, spaceId }, (prevList) =>
           prevList?.map((item) =>
@@ -1466,6 +1875,28 @@ function PageEditor({
               : item
           )
         );
+        utils.workspace.bootstrap.setData({ workspaceId }, (prev) => {
+          if (!prev) return prev;
+          const spacePages = prev.pagesBySpaceId[spaceId];
+          if (!spacePages) return prev;
+          return {
+            ...prev,
+            pagesBySpaceId: {
+              ...prev.pagesBySpaceId,
+              [spaceId]: spacePages.map((item) =>
+                item.id === pageId
+                  ? {
+                      ...item,
+                      title: nextTitle,
+                      filePath: newFilePath,
+                      lastModifiedAt:
+                        data?.lastModifiedAt ?? item.lastModifiedAt,
+                    }
+                  : item
+              ),
+            },
+          };
+        });
       }
 
       if (filePathChanged && data?.filePath) {
@@ -1501,6 +1932,7 @@ function PageEditor({
     },
     onError: (err) => {
       setIsSaving(false);
+      saveErrorRef.current = true;
       setSaveError(true);
       console.error('[autosave] Failed to save:', err.message);
       // Auto-retry up to 3 times with backoff when online
@@ -1515,11 +1947,8 @@ function PageEditor({
         setRetryCount(nextRetry);
         if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
         retryTimerRef.current = setTimeout(() => {
-          if (pendingSaveRef.current) {
-            doSaveRef.current?.(
-              pendingSaveRef.current.title,
-              pendingSaveRef.current.content
-            );
+          if (pendingSaveRef.current || hasPendingSaveRef.current) {
+            doSaveRef.current?.(titleRef.current, getLatestContent());
           }
         }, delay);
       }
@@ -1544,11 +1973,14 @@ function PageEditor({
       titleRef.current = newTitle;
       contentRef.current = newContent;
       pendingSaveRef.current = { title: newTitle, content: newContent };
+      hasPendingSaveRef.current = true;
       setHasPendingSave(true);
 
       if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        isOnlineRef.current = false;
         setIsOnline(false);
         setIsSaving(false);
+        saveErrorRef.current = true;
         setSaveError(true);
         return;
       }
@@ -1569,6 +2001,7 @@ function PageEditor({
 
       inFlightPayloadRef.current = { title: newTitle, content: newContent };
       setIsSaving(true);
+      saveErrorRef.current = false;
       setSaveError(false);
       const promise = updatePageMutateRef
         .current({
@@ -1600,29 +2033,28 @@ function PageEditor({
   }, [doSave]);
 
   const scheduleSave = useCallback(
-    (newTitle: string, newContent: string) => {
+    (newTitle: string) => {
       if (!canEdit) return;
       titleRef.current = newTitle;
-      contentRef.current = newContent;
-      pendingSaveRef.current = { title: newTitle, content: newContent };
-      setHasPendingSave(true);
+      hasPendingSaveRef.current = true;
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        setHasPendingSave(true);
+      }
       if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
       saveTimerRef.current = setTimeout(() => {
         saveTimerRef.current = null;
-        const latest = pendingSaveRef.current ?? {
-          title: titleRef.current,
-          content: contentRef.current,
-        };
-        doSave(latest.title, latest.content);
+        const latestTitle = titleRef.current;
+        const latestContent = getLatestContent();
+        pendingSaveRef.current = { title: latestTitle, content: latestContent };
+        doSave(latestTitle, latestContent);
       }, 1000);
     },
-    [canEdit, doSave]
+    [canEdit, doSave, getLatestContent]
   );
 
   useEffect(() => {
     titleRef.current = title;
-    contentRef.current = content;
-  }, [title, content]);
+  }, [title]);
 
   const flushSave = useCallback(async () => {
     if (!canEdit) return;
@@ -1630,27 +2062,24 @@ function PageEditor({
     if (saveTimerRef.current) {
       clearTimeout(saveTimerRef.current);
       saveTimerRef.current = null;
-      pendingSaveRef.current = pendingSaveRef.current ?? {
-        title: titleRef.current,
-        content: contentRef.current,
-      };
     }
 
     const isDirty =
+      hasPendingSaveRef.current ||
       pendingSaveRef.current !== null ||
       titleRef.current !== savedTitleRef.current;
 
     if (isDirty) {
-      const targetTitle = pendingSaveRef.current?.title ?? titleRef.current;
-      const targetContent =
-        pendingSaveRef.current?.content ?? contentRef.current;
+      const targetTitle = titleRef.current;
+      const targetContent = getLatestContent();
+      pendingSaveRef.current = { title: targetTitle, content: targetContent };
       doSave(targetTitle, targetContent);
     }
 
     while (inFlightPromiseRef.current) {
       await inFlightPromiseRef.current;
     }
-  }, [canEdit, doSave]);
+  }, [canEdit, doSave, getLatestContent]);
 
   // Register flusher with pending-save-coordinator and flush on unmount if dirty
   useEffect(() => {
@@ -1660,6 +2089,8 @@ function PageEditor({
       unregister();
       if (
         saveTimerRef.current !== null ||
+        hasPendingSaveRef.current ||
+        pendingSaveRef.current !== null ||
         titleRef.current !== savedTitleRef.current
       ) {
         void flushSave();
@@ -1671,13 +2102,26 @@ function PageEditor({
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const handleOnline = () => {
+      isOnlineRef.current = true;
       setIsOnline(true);
-      if (canEdit && pendingSaveRef.current) {
-        doSave(pendingSaveRef.current.title, pendingSaveRef.current.content);
+      if (canEdit && (pendingSaveRef.current || hasPendingSaveRef.current)) {
+        if (saveTimerRef.current) {
+          clearTimeout(saveTimerRef.current);
+          saveTimerRef.current = null;
+        }
+        doSave(titleRef.current, getLatestContent());
       }
     };
     const handleOffline = () => {
+      isOnlineRef.current = false;
       setIsOnline(false);
+      if (
+        hasPendingSaveRef.current ||
+        pendingSaveRef.current !== null ||
+        saveTimerRef.current !== null
+      ) {
+        setHasPendingSave(true);
+      }
     };
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
@@ -1685,28 +2129,57 @@ function PageEditor({
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
     };
-  }, [canEdit, doSave]);
+  }, [canEdit, doSave, getLatestContent]);
 
-  // Flush pending save on page unload (editable sessions only)
+  // Guard against losing unsaved/in-flight/offline edits on page unload
   useEffect(() => {
     if (!canEdit) return;
-    function handleBeforeUnload() {
-      if (saveTimerRef.current || titleRef.current !== savedTitleRef.current) {
+    function handleBeforeUnload(event: BeforeUnloadEvent) {
+      const hasDirtyPayload =
+        saveTimerRef.current !== null ||
+        hasPendingSaveRef.current ||
+        pendingSaveRef.current !== null ||
+        inFlightPromiseRef.current !== null ||
+        queuedSaveRef.current !== null ||
+        saveErrorRef.current ||
+        titleRef.current !== savedTitleRef.current;
+      const isOffline =
+        !isOnlineRef.current ||
+        (typeof navigator !== 'undefined' && !navigator.onLine);
+
+      if (!hasDirtyPayload && !isOffline) {
+        return;
+      }
+
+      event.preventDefault();
+      event.returnValue = '';
+
+      if (hasDirtyPayload) {
         if (saveTimerRef.current) {
           clearTimeout(saveTimerRef.current);
           saveTimerRef.current = null;
         }
+        const latestContent = getLatestContent();
         try {
-          const xhr = new XMLHttpRequest();
-          xhr.open('POST', '/api/trpc/page.update?batch=1', false);
-          xhr.setRequestHeader('Content-Type', 'application/json');
+          const latest = pendingSaveRef.current ?? {
+            title: titleRef.current,
+            content: latestContent,
+          };
           const payload: Record<string, unknown> = {
             workspaceId,
             pageId,
-            content: contentRef.current,
+            content: latestContent,
           };
-          if (titleRef.current.trim()) payload.title = titleRef.current;
-          xhr.send(JSON.stringify({ '0': { json: payload } }));
+          if (latest.title.trim()) payload.title = latest.title;
+          void fetch('/api/trpc/page.update?batch=1', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'same-origin',
+            keepalive: true,
+            body: JSON.stringify({ '0': { json: payload } }),
+          }).catch(() => {
+            // Best-effort keepalive save on unload
+          });
         } catch {
           // Best-effort
         }
@@ -1718,21 +2191,67 @@ function PageEditor({
       if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
       if (titleSyncTimerRef.current) clearTimeout(titleSyncTimerRef.current);
       if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
+      if (copyFeedbackTimerRef.current) {
+        clearTimeout(copyFeedbackTimerRef.current);
+      }
     };
-  }, [canEdit, workspaceId, pageId]);
+  }, [canEdit, workspaceId, pageId, getLatestContent]);
+
+  const handleCollabStatusChange = useCallback(
+    (status: CollabConnectionStatus) => {
+      setCollabStatus(status);
+      if (status === 'live') {
+        setCollabAuthError(null);
+      }
+    },
+    []
+  );
+
+  const handleCollabAuthError = useCallback((message: string) => {
+    setCollabAuthError(message);
+  }, []);
+
+  const handleCollabReconnectReady = useCallback(
+    (reconnect: (() => void) | null) => {
+      collabReconnectRef.current = reconnect;
+    },
+    []
+  );
+
+  const handleCollabReconnect = useCallback(() => {
+    setCollabAuthError(null);
+    collabReconnectRef.current?.();
+  }, []);
+
+  const handleCopyContent = useCallback(async () => {
+    const trimmedTitle = titleRef.current.trim();
+    const markdownToCopy = trimmedTitle
+      ? `# ${trimmedTitle}\n\n${contentRef.current}`
+      : contentRef.current;
+    const copied = await copyTextToClipboard(markdownToCopy);
+    if (copied) {
+      setCopiedContent(true);
+      if (copyFeedbackTimerRef.current) {
+        clearTimeout(copyFeedbackTimerRef.current);
+      }
+      copyFeedbackTimerRef.current = setTimeout(() => {
+        copyFeedbackTimerRef.current = null;
+        setCopiedContent(false);
+      }, 1500);
+    }
+  }, []);
 
   const handleManualRetry = useCallback(() => {
-    const target = pendingSaveRef.current ?? {
-      title: titleRef.current,
-      content: contentRef.current,
-    };
+    if (saveTimerRef.current) {
+      clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    const targetTitle = titleRef.current;
+    const targetContent = getLatestContent();
     retryCountRef.current = 0;
     setRetryCount(0);
-    doSave(target.title, target.content);
-  }, [doSave]);
-
-  const words = useMemo(() => wordCount(content), [content]);
-  const chars = useMemo(() => charCount(content), [content]);
+    doSave(targetTitle, targetContent);
+  }, [doSave, getLatestContent]);
 
   const editorPageContext = useMemo(
     () => ({
@@ -1743,16 +2262,16 @@ function PageEditor({
     [workspaceId, pageId, currentFilePath]
   );
 
-  const handleEditorChange = useCallback(
-    (md: string, meta?: { isRemote?: boolean }) => {
-      contentRef.current = md;
-      setContent(md);
-      onContentChange?.(md);
+  const handleEditorDirty = useCallback(
+    (meta?: { isRemote?: boolean }) => {
+      isContentCacheStaleRef.current = true;
+      statsListenersRef.current.forEach((listener) => listener());
+      onContentDirty?.();
       if (!meta?.isRemote) {
-        scheduleSave(titleRef.current, md);
+        scheduleSave(titleRef.current);
       }
     },
-    [onContentChange, scheduleSave]
+    [onContentDirty, scheduleSave]
   );
 
   const authorName = authors?.[0] ?? 'Unknown';
@@ -1766,7 +2285,10 @@ function PageEditor({
       {/* Format toolbar */}
       {canEdit && (
         <div className="shrink-0">
-          <FormatToolbar onCommand={execCommand} />
+          <FormatToolbar
+            formattingState={formattingState}
+            onCommand={execCommand}
+          />
         </div>
       )}
 
@@ -1780,7 +2302,55 @@ function PageEditor({
           }}
           className="max-[700px]:!px-5 max-[700px]:!pt-6 max-[700px]:!pb-20"
         >
-          {showRestoredNotice && (
+          {collabEnabled && collabStatus === 'auth_error' ? (
+            <div
+              role="alert"
+              className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border px-4 py-2.5"
+              style={{
+                backgroundColor: 'var(--amber-bg)',
+                color: 'var(--amber-text)',
+                borderColor:
+                  'color-mix(in srgb, var(--amber-text) 28%, transparent)',
+              }}
+            >
+              <div className="flex min-w-0 items-center gap-2">
+                <AlertTriangle
+                  className="h-4 w-4 shrink-0"
+                  aria-hidden="true"
+                />
+                <p className="text-[13px] leading-[18px]">
+                  {collabAuthError &&
+                  /permission|forbidden|403/i.test(collabAuthError)
+                    ? 'Live sync paused because you no longer have permission to sync this page. Your local edits are still on this page.'
+                    : 'Live sync paused because your session expired. Your local edits are still on this page.'}
+                </p>
+              </div>
+              <div className="flex shrink-0 items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleCopyContent()}
+                  className="rounded-lg border px-3 py-1 text-[13px] font-medium transition-colors"
+                  style={{
+                    backgroundColor: 'var(--bg-primary)',
+                    borderColor: 'var(--border-mid)',
+                    color: 'var(--text-primary)',
+                  }}
+                >
+                  {copiedContent ? 'Copied' : 'Copy content'}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleCollabReconnect}
+                  className="rounded-lg px-3 py-1 text-[13px] font-medium text-white transition-colors"
+                  style={{
+                    backgroundColor: 'var(--accent)',
+                  }}
+                >
+                  Reconnect
+                </button>
+              </div>
+            </div>
+          ) : showRestoredNotice ? (
             <div
               role="status"
               className="mb-4 flex items-center justify-between gap-3 rounded-lg border px-3 py-2 text-xs"
@@ -1803,7 +2373,7 @@ function PageEditor({
                 <X className="h-3.5 w-3.5" />
               </button>
             </div>
-          )}
+          ) : null}
 
           {/* Page title */}
           <input
@@ -1844,9 +2414,10 @@ function PageEditor({
                       }
                       if (
                         titleRef.current !== savedTitleRef.current ||
-                        pendingSaveRef.current !== null
+                        pendingSaveRef.current !== null ||
+                        hasPendingSaveRef.current
                       ) {
-                        doSave(titleRef.current, contentRef.current);
+                        doSave(titleRef.current, getLatestContent());
                       }
                       const editor = getEditor.current?.();
                       if (editor) {
@@ -1881,9 +2452,10 @@ function PageEditor({
                     }
                     if (
                       titleRef.current !== savedTitleRef.current ||
-                      pendingSaveRef.current !== null
+                      pendingSaveRef.current !== null ||
+                      hasPendingSaveRef.current
                     ) {
-                      doSave(titleRef.current, contentRef.current);
+                      doSave(titleRef.current, getLatestContent());
                     }
                   }
                 : undefined
@@ -1968,18 +2540,36 @@ function PageEditor({
           </div>
 
           {/* Milkdown editor — borderless */}
-          <MilkdownEditor
-            key={`${pageId}:${restoreNonce}`}
-            content={initialContent}
-            editable={canEdit}
-            onChange={canEdit ? handleEditorChange : undefined}
-            className="borderless"
-            onEditorReady={handleEditorReady}
-            onCollabStatusChange={setCollabStatus}
-            onCollabPeersChange={setCollabPeers}
-            onDocReset={onDocReset}
-            pageContext={editorPageContext}
-          />
+          <ErrorBoundary
+            title="Unable to render editor"
+            description="An unexpected error interrupted the document editor. Your sidebar and other pages are still available."
+            resetLabel="Reload editor"
+            resetKeys={[pageId, restoreNonce]}
+            onReset={() => setEditorResetNonce((n) => n + 1)}
+            secondaryAction={{
+              label: 'Return to workspace',
+              href: `/${workspaceSlug}`,
+            }}
+          >
+            <MilkdownEditor
+              key={`${pageId}:${restoreNonce}:${editorResetNonce}`}
+              content={initialContent}
+              editable={canEdit}
+              onDirty={canEdit ? handleEditorDirty : undefined}
+              editorHandleRef={editorHandleRef}
+              className="borderless"
+              onEditorReady={handleEditorReady}
+              onFormattingStateChange={
+                canEdit ? handleFormattingStateChange : undefined
+              }
+              onCollabStatusChange={handleCollabStatusChange}
+              onCollabPeersChange={setCollabPeers}
+              onCollabAuthError={handleCollabAuthError}
+              onCollabReconnectReady={handleCollabReconnectReady}
+              onDocReset={onDocReset}
+              pageContext={editorPageContext}
+            />
+          </ErrorBoundary>
         </div>
       </div>
 
@@ -1990,72 +2580,51 @@ function PageEditor({
         aria-live="polite"
       >
         <div className="flex flex-wrap items-center gap-3">
-          <span>{words} words</span>
-          <span style={{ opacity: 0.4 }}>&middot;</span>
-          <span>{chars} chars</span>
-          {canEdit && (
-            <SaveStatusIndicator
-              isOnline={isOnline}
-              isSaving={isSaving}
-              saveError={saveError}
-              hasPendingSave={hasPendingSave}
-              savedAt={savedAt}
-              retryCount={retryCount}
-              onRetry={handleManualRetry}
-            />
-          )}
+          <DocumentStats
+            initialText={initialContent}
+            subscribe={subscribeStats}
+            getText={getLatestContent}
+          />
         </div>
 
-        {collabEnabled && (
-          <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-3 text-xs">
+          <EditorStatusIndicator
+            canEdit={canEdit}
+            collabEnabled={collabEnabled}
+            collabStatus={collabStatus}
+            isOnline={isOnline}
+            isSaving={isSaving}
+            saveError={saveError}
+            hasPendingSave={hasPendingSave}
+            savedAt={savedAt}
+            retryCount={retryCount}
+            onRetrySave={handleManualRetry}
+            onReconnect={handleCollabReconnect}
+          />
+
+          {collabEnabled && remotePeers.length > 0 && (
             <span
-              className="inline-flex items-center gap-1.5"
-              title={`Realtime sync: ${collabStatus}`}
+              className="inline-flex items-center gap-1.5 text-xs"
+              title={remotePeers.map((p) => p.name).join(', ')}
             >
-              <span
-                className="h-2 w-2 rounded-full"
-                style={{
-                  backgroundColor:
-                    collabStatus === 'live'
-                      ? '#10b981'
-                      : collabStatus === 'connecting'
-                        ? '#f59e0b'
-                        : '#9ca3af',
-                }}
-              />
+              <span className="inline-flex -space-x-1">
+                {remotePeers.slice(0, 3).map((peer) => (
+                  <span
+                    key={peer.clientId}
+                    className="inline-flex h-4 w-4 items-center justify-center rounded-full text-[9px] font-semibold text-white ring-1 ring-[var(--bg-primary)]"
+                    style={{ backgroundColor: peer.color }}
+                  >
+                    {getInitials(peer.name)}
+                  </span>
+                ))}
+              </span>
               <span>
-                {collabStatus === 'live'
-                  ? 'Live'
-                  : collabStatus === 'connecting'
-                    ? 'Connecting…'
-                    : 'Offline'}
+                {remotePeers.length}{' '}
+                {remotePeers.length === 1 ? 'collaborator' : 'collaborators'}
               </span>
             </span>
-
-            {remotePeers.length > 0 && (
-              <span
-                className="inline-flex items-center gap-1"
-                title={remotePeers.map((p) => p.name).join(', ')}
-              >
-                <span className="inline-flex -space-x-1">
-                  {remotePeers.slice(0, 3).map((peer) => (
-                    <span
-                      key={peer.clientId}
-                      className="inline-flex h-4 w-4 items-center justify-center rounded-full text-[9px] font-semibold text-white ring-1 ring-[var(--bg-primary)]"
-                      style={{ backgroundColor: peer.color }}
-                    >
-                      {getInitials(peer.name)}
-                    </span>
-                  ))}
-                </span>
-                <span>
-                  {remotePeers.length}{' '}
-                  {remotePeers.length === 1 ? 'collaborator' : 'collaborators'}
-                </span>
-              </span>
-            )}
-          </div>
-        )}
+          )}
+        </div>
       </div>
     </div>
   );
@@ -2268,10 +2837,17 @@ function PageHistory({
   const [viewMode, setViewMode] = useState<'diff' | 'preview'>('diff');
   const [confirmingRestore, setConfirmingRestore] = useState(false);
   const baseSelectId = useId();
+  const [previewResetNonce, setPreviewResetNonce] = useState(0);
   const router = useRouter();
   const utils = trpc.useUtils();
 
-  const { data: revisions, isLoading } = trpc.page.history.useQuery({
+  const {
+    data: revisions,
+    isLoading,
+    error: historyError,
+    refetch: refetchHistory,
+    isFetching: historyFetching,
+  } = trpc.page.history.useQuery({
     workspaceId,
     pageId,
   });
@@ -2304,12 +2880,23 @@ function PageHistory({
 
   const isComparingAgainstLive = effectiveBaseId === LIVE_DOCUMENT_BASE_ID;
 
-  const { data: revisionContent } = trpc.page.historyContent.useQuery(
+  const {
+    data: revisionContent,
+    isLoading: revisionContentLoading,
+    error: revisionContentError,
+    refetch: refetchRevisionContent,
+    isFetching: revisionContentFetching,
+  } = trpc.page.historyContent.useQuery(
     { workspaceId, pageId, revisionId: selectedRevision! },
     { enabled: !!selectedRevision }
   );
 
-  const { data: baseRevisionContent } = trpc.page.historyContent.useQuery(
+  const {
+    data: baseRevisionContent,
+    error: baseRevisionContentError,
+    refetch: refetchBaseRevisionContent,
+    isFetching: baseRevisionContentFetching,
+  } = trpc.page.historyContent.useQuery(
     { workspaceId, pageId, revisionId: effectiveBaseId },
     {
       enabled: Boolean(
@@ -2351,6 +2938,7 @@ function PageHistory({
           filePath: pageFilePath,
         }),
         utils.page.list.invalidate(),
+        utils.workspace.bootstrap.invalidate({ workspaceId }),
         utils.page.history.invalidate({ workspaceId, pageId }),
       ]);
 
@@ -2439,7 +3027,15 @@ function PageHistory({
 
       {/* Scrollable panel body */}
       <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
-        {isLoading ? (
+        {historyError ? (
+          <QueryErrorState
+            variant="inline"
+            error={historyError}
+            resource="history"
+            onRetry={refetchHistory}
+            isRetrying={historyFetching}
+          />
+        ) : isLoading ? (
           <div className="mt-8 flex justify-center">
             <Loader2
               className="h-5 w-5 animate-spin"
@@ -2537,7 +3133,30 @@ function PageHistory({
             </div>
 
             {/* Selected revision controls & diff/preview */}
-            {selectedRevision && revisionContent ? (
+            {selectedRevision && revisionContentError ? (
+              <QueryErrorState
+                variant="inline"
+                error={revisionContentError}
+                resource="history"
+                onRetry={refetchRevisionContent}
+                isRetrying={revisionContentFetching}
+              />
+            ) : selectedRevision &&
+              revisionContentLoading &&
+              !revisionContent ? (
+              <div
+                style={{
+                  display: 'flex',
+                  height: 120,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  fontSize: 13,
+                  color: 'var(--text-tertiary)',
+                }}
+              >
+                <Loader2 className="h-4 w-4 animate-spin" />
+              </div>
+            ) : selectedRevision && revisionContent ? (
               <div className="space-y-3">
                 {/* Base-revision selector */}
                 <div className="space-y-1.5">
@@ -2711,7 +3330,6 @@ function PageHistory({
                     </div>
                   )}
                 </div>
-
                 <p
                   className="text-xs"
                   style={{ color: 'var(--text-tertiary)' }}
@@ -2725,13 +3343,23 @@ function PageHistory({
                 </p>
 
                 {restoreMutation.error && (
-                  <p className="text-xs text-red-600">
-                    {restoreMutation.error.message}
+                  <p className="text-xs text-[var(--error-text)]">
+                    {formatTrpcError(restoreMutation.error)}
                   </p>
                 )}
 
                 {viewMode === 'diff' ? (
-                  diffPair ? (
+                  !isComparingAgainstLive && baseRevisionContentError ? (
+                    <QueryErrorState
+                      variant="inline"
+                      error={baseRevisionContentError}
+                      resource="history"
+                      title="Unable to load comparison version"
+                      message="A temporary issue prevented the selected comparison version from loading."
+                      onRetry={refetchBaseRevisionContent}
+                      isRetrying={baseRevisionContentFetching}
+                    />
+                  ) : diffPair ? (
                     <RevisionDiff
                       oldContent={diffPair.oldContent}
                       newContent={diffPair.newContent}
@@ -2759,15 +3387,25 @@ function PageHistory({
                       padding: 16,
                     }}
                   >
-                    <MilkdownEditor
-                      content={revisionContent.content}
-                      editable={false}
-                      pageContext={{
-                        workspaceId,
-                        pageId,
-                        filePath: pageFilePath,
-                      }}
-                    />
+                    <ErrorBoundary
+                      variant="inline"
+                      title="Unable to preview this version"
+                      description="An unexpected error occurred while rendering this revision."
+                      resetLabel="Reload preview"
+                      resetKeys={[selectedRevision]}
+                      onReset={() => setPreviewResetNonce((n) => n + 1)}
+                    >
+                      <MilkdownEditor
+                        key={`${selectedRevision}:${previewResetNonce}`}
+                        content={revisionContent.content}
+                        editable={false}
+                        pageContext={{
+                          workspaceId,
+                          pageId,
+                          filePath: pageFilePath,
+                        }}
+                      />
+                    </ErrorBoundary>
                   </div>
                 )}
               </div>

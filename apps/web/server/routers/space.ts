@@ -1,10 +1,11 @@
 import { z } from 'zod';
 import { TRPCError } from '@trpc/server';
-import { eq, and, sql } from 'drizzle-orm';
+import { eq, and, inArray, isNull, sql } from 'drizzle-orm';
 import { router, workspaceProcedure } from '../trpc';
 import {
   adminDb,
   withWorkspace,
+  pages,
   spaces,
   spaceMembers,
   workspaceMembers,
@@ -40,9 +41,36 @@ export const spaceRouter = router({
           userRole,
         });
 
+        if (accessibleSpaces.length === 0) {
+          return [];
+        }
+
+        const pageCountRows = await db
+          .select({
+            spaceId: pages.spaceId,
+            count: sql<number>`count(*)::int`,
+          })
+          .from(pages)
+          .where(
+            and(
+              eq(pages.workspaceId, ctx.workspace.id),
+              isNull(pages.deletedAt),
+              inArray(
+                pages.spaceId,
+                accessibleSpaces.map((s) => s.id)
+              )
+            )
+          )
+          .groupBy(pages.spaceId);
+
+        const pageCountBySpaceId = new Map<string, number>(
+          pageCountRows.map((row) => [row.spaceId, Number(row.count)])
+        );
+
         if (hasMinRole(userRole, 'admin')) {
           return accessibleSpaces.map((space) => ({
             ...space,
+            pageCount: pageCountBySpaceId.get(space.id) ?? 0,
             effectiveLevel: 'admin' as EffectiveLevel,
             canEdit: true,
           }));
@@ -71,6 +99,7 @@ export const spaceRouter = router({
           });
           return {
             ...space,
+            pageCount: pageCountBySpaceId.get(space.id) ?? 0,
             effectiveLevel,
             canEdit: canPerformAction(effectiveLevel, 'edit_page'),
           };
@@ -261,14 +290,22 @@ export const spaceRouter = router({
       z.object({
         workspaceId: z.string().uuid(),
         spaceId: z.string().uuid(),
-        name: z.string().min(1).max(100).optional(),
-        icon: z.string().optional(),
-        description: z.string().max(500).optional(),
+        name: z.string().trim().min(1).max(100).optional(),
+        icon: z.string().max(32).nullable().optional(),
+        description: z.string().max(500).nullable().optional(),
         visibility: z.enum(['open', 'private']).optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {
       const userRole = ctx.membership.role as WorkspaceRole;
+      const actor = ctx.user;
+
+      if (!actor?.id) {
+        throw new TRPCError({
+          code: 'UNAUTHORIZED',
+          message: 'You must be logged in to perform this action',
+        });
+      }
 
       if (!hasMinRole(userRole, 'admin')) {
         throw new TRPCError({
@@ -296,13 +333,38 @@ export const spaceRouter = router({
 
       const updates: Partial<typeof spaces.$inferInsert> = {};
       if (input.name !== undefined) updates.name = input.name;
-      if (input.icon !== undefined) updates.icon = input.icon;
-      if (input.description !== undefined)
-        updates.description = input.description;
+      if (input.icon !== undefined) {
+        const trimmedIcon = input.icon?.trim() ?? '';
+        updates.icon = trimmedIcon.length > 0 ? trimmedIcon : null;
+      }
+      if (input.description !== undefined) {
+        const trimmedDescription = input.description?.trim() ?? '';
+        updates.description =
+          trimmedDescription.length > 0 ? trimmedDescription : null;
+      }
       if (input.visibility !== undefined) updates.visibility = input.visibility;
 
       if (Object.keys(updates).length === 0) {
         return space;
+      }
+
+      const nextName = updates.name ?? space.name;
+      const nextVisibility = updates.visibility ?? space.visibility;
+
+      if (nextName !== space.name || nextVisibility !== space.visibility) {
+        const backend = createWorkspaceStorageBackend(ctx.workspace);
+        await backend.writeFile(
+          `${space.gitPath}/_space.yaml`,
+          Buffer.from(
+            `name: ${nextName}\nslug: ${space.slug}\nvisibility: ${nextVisibility}\n`
+          ),
+          {
+            authorId: actor.id,
+            authorName: actor.name ?? actor.email ?? 'Unknown',
+            authorEmail: actor.email ?? '',
+            message: `Update space: ${nextName}`,
+          }
+        );
       }
 
       const [updated] = await withWorkspace(ctx.workspace.id, async (db) => {

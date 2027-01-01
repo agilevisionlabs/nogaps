@@ -1,6 +1,4 @@
-import { Readable } from 'node:stream';
 import { NextRequest, NextResponse } from 'next/server';
-import JSZip from 'jszip';
 import { auth } from '@nogaps/auth';
 import { adminDb, withWorkspace } from '@nogaps/db';
 import {
@@ -15,20 +13,22 @@ import { z } from 'zod';
 import type { WorkspaceRole } from '@nogaps/shared';
 
 import {
+  MAX_EXPORT_BYTES,
+  MAX_EXPORT_FILES,
   buildHierarchicalExportPlan,
-  isExcludedPath,
-  formatExportDate,
   createBackend,
+  createExportZipResponse,
+  formatExportDate,
+  isExcludedPath,
+  sumAttachmentBytes,
 } from '@/server/export-utils';
 import { buildAccessiblePagesFilter } from '@/server/access';
 import { enforceRateLimit } from '@/server/rate-limit';
 
 const uuidSchema = z.string().uuid();
-const MAX_EXPORT_FILES = 2000;
-const MAX_EXPORT_BYTES = 100 * 1024 * 1024;
 
 export async function GET(
-  _request: NextRequest,
+  request: NextRequest,
   { params }: { params: Promise<{ workspaceId: string }> }
 ) {
   const { workspaceId } = await params;
@@ -89,7 +89,11 @@ export async function GET(
     });
 
     if (!accessFilter.allowed) {
-      return { allowed: false as const, entries: [] };
+      return {
+        allowed: false as const,
+        entries: [],
+        estimatedAttachmentBytes: 0n,
+      };
     }
 
     const pageConditions = [
@@ -126,6 +130,7 @@ export async function GET(
             .select({
               pageId: attachments.pageId,
               filePath: attachments.filePath,
+              sizeBytes: attachments.sizeBytes,
             })
             .from(attachments)
             .where(
@@ -143,7 +148,13 @@ export async function GET(
       includeSpacePrefix: true,
     });
 
-    return { allowed: true as const, entries };
+    const includedPaths = new Set(entries.map((e) => e.storagePath));
+    const estimatedAttachmentBytes = sumAttachmentBytes(
+      authorizedAttachments,
+      includedPaths
+    );
+
+    return { allowed: true as const, entries, estimatedAttachmentBytes };
   });
 
   if (!exportResult.allowed) {
@@ -160,39 +171,20 @@ export async function GET(
     );
   }
 
-  const backend = createBackend(workspace);
-  const zip = new JSZip();
-  let totalBytes = 0;
-
-  for (const entry of exportResult.entries) {
-    try {
-      const content = await backend.readFile(entry.storagePath);
-      if (totalBytes + content.length > MAX_EXPORT_BYTES) {
-        return NextResponse.json(
-          { error: 'Export exceeds maximum byte size' },
-          { status: 413 }
-        );
-      }
-      totalBytes += content.length;
-      zip.file(entry.zipPath, content);
-    } catch (err) {
-      console.warn(`[export] Failed to read file ${entry.storagePath}:`, err);
-    }
+  if (exportResult.estimatedAttachmentBytes > BigInt(MAX_EXPORT_BYTES)) {
+    return NextResponse.json(
+      { error: 'Export exceeds maximum byte size' },
+      { status: 413 }
+    );
   }
 
-  const nodeStream = zip.generateNodeStream({
-    type: 'nodebuffer',
-    streamFiles: true,
-  });
-  const webStream = Readable.toWeb(
-    nodeStream as unknown as Readable
-  ) as unknown as ReadableStream<Uint8Array>;
+  const backend = createBackend(workspace);
   const filename = `${workspace.slug}_${formatExportDate()}.zip`;
 
-  return new NextResponse(webStream, {
-    headers: {
-      'Content-Type': 'application/zip',
-      'Content-Disposition': `attachment; filename="${filename}"`,
-    },
+  return createExportZipResponse({
+    entries: exportResult.entries,
+    backend,
+    filename,
+    signal: request.signal,
   });
 }

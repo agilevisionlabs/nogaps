@@ -11,23 +11,20 @@ import {
   subscribeMobileNav,
   subscribeCustomMobileHeader,
 } from '@/lib/mobile-nav';
-import { trpc } from '@/lib/trpc';
+import type { SidebarWorkspaceSummary } from '@/server/sidebar-bootstrap';
 
 export function WorkspaceShell({
   workspaceSlug,
+  workspace,
   children,
 }: {
   workspaceSlug: string;
+  workspace: SidebarWorkspaceSummary;
   children: React.ReactNode;
 }) {
   const pathname = usePathname();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [hasCustomMobileHeader, setHasCustomMobileHeader] = useState(false);
-
-  const { data: workspace } = trpc.workspace.getBySlug.useQuery(
-    { slug: workspaceSlug },
-    { enabled: !!workspaceSlug }
-  );
 
   useEffect(() => {
     const unsubNav = subscribeMobileNav(setMobileOpen);
@@ -59,7 +56,7 @@ export function WorkspaceShell({
     <div className="flex h-screen min-w-0 overflow-hidden">
       {/* Desktop sidebar (>=768px) */}
       <div className="hidden md:flex h-full shrink-0">
-        <Sidebar />
+        <Sidebar initialWorkspace={workspace} />
       </div>
 
       {/* Mobile slide-over drawer (<768px) */}
@@ -77,7 +74,11 @@ export function WorkspaceShell({
             className="fixed inset-y-0 left-0 z-40 flex w-[260px] max-w-[85vw] md:hidden"
             style={{ background: 'var(--bg-secondary)' }}
           >
-            <Sidebar forceExpanded renderSearchDialog={false} />
+            <Sidebar
+              initialWorkspace={workspace}
+              forceExpanded
+              renderSearchDialog={false}
+            />
             <button
               type="button"
               onClick={closeMobileNav}

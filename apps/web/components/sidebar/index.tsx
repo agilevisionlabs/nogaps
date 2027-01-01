@@ -1,12 +1,19 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useParams, usePathname, useRouter } from 'next/navigation';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { trpc } from '@/lib/trpc';
 import { flushPendingPageSaves } from '@/lib/pending-save-coordinator';
 import { formatTrpcError } from '@/lib/format-error';
+import { QueryErrorState } from '@/components/ui/query-error-state';
+import { toast } from '@/lib/toast-store';
+import type {
+  SidebarPageItem,
+  SidebarWorkspaceSummary,
+} from '@/server/sidebar-bootstrap';
+import { spaceColor } from '@/lib/space-color';
 import { PageTree } from './page-tree';
 import {
   Plus,
@@ -14,60 +21,146 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Search,
+  TextSearch,
   Download,
   Settings,
   LogOut,
   Lock,
   ChevronsUpDown,
+  ChevronDown,
+  ChevronRight,
   Check,
   LayoutGrid,
+  AlertCircle,
+  X,
+  MoreHorizontal,
+  Pencil,
+  SlidersHorizontal,
+  Trash2,
 } from 'lucide-react';
 import { signOut } from 'next-auth/react';
 import { SearchDialog, openCommandPalette } from '@/components/search-dialog';
 import {
   DndContext,
   DragOverlay,
+  KeyboardCode,
+  KeyboardSensor,
   PointerSensor,
   useSensor,
   useSensors,
-  DragStartEvent,
-  DragEndEvent,
-  DragOverEvent,
+  type Announcements,
+  type DragStartEvent,
+  type DragEndEvent,
+  type DragOverEvent,
+  type KeyboardCoordinateGetter,
+  type ScreenReaderInstructions,
   useDroppable,
 } from '@dnd-kit/core';
 
 const SIDEBAR_COLLAPSED_STORAGE_KEY = 'nogaps:sidebar-collapsed';
 
-/** Deterministic palette for space dots (when no icon/emoji is set). */
-const SPACE_COLORS = [
-  '#7f77dd',
-  '#e06c75',
-  '#e5c07b',
-  '#61afef',
-  '#56b6c2',
-  '#c678dd',
-  '#98c379',
-  '#d19a66',
-];
+const DND_SCREEN_READER_INSTRUCTIONS: ScreenReaderInstructions = {
+  draggable:
+    'To pick up a page, press Space or Enter. While dragging, use the up and down arrow keys to choose a destination space or parent page. Press Space or Enter again to drop the page, or press Escape to cancel.',
+};
 
-function spaceColor(id: string): string {
-  let hash = 0;
-  for (let i = 0; i < id.length; i++) {
-    hash = (hash * 31 + id.charCodeAt(i)) | 0;
+const treeKeyboardCoordinateGetter: KeyboardCoordinateGetter = (
+  event,
+  { context: { active, collisionRect, droppableRects, droppableContainers } }
+) => {
+  if (event.code !== KeyboardCode.Down && event.code !== KeyboardCode.Up) {
+    return undefined;
   }
-  return SPACE_COLORS[Math.abs(hash) % SPACE_COLORS.length];
+
+  event.preventDefault();
+
+  if (!active || !collisionRect) {
+    return undefined;
+  }
+
+  const candidates: Array<{ id: string | number; top: number; left: number }> =
+    [];
+  for (const container of droppableContainers.getEnabled()) {
+    if (!container || container.disabled) continue;
+    const rect = droppableRects.get(container.id);
+    if (!rect) continue;
+    candidates.push({ id: container.id, top: rect.top, left: rect.left });
+  }
+
+  candidates.sort((a, b) => a.top - b.top || a.left - b.left);
+
+  if (event.code === KeyboardCode.Down) {
+    const next = candidates.find((c) => c.top > collisionRect.top + 1);
+    return next ? { x: next.left, y: next.top } : undefined;
+  }
+
+  for (let i = candidates.length - 1; i >= 0; i--) {
+    const candidate = candidates[i]!;
+    if (candidate.top < collisionRect.top - 1) {
+      return { x: candidate.left, y: candidate.top };
+    }
+  }
+
+  return undefined;
+};
+
+function getDragItemLabel(active: {
+  data: { current?: Record<string, unknown> };
+}): string {
+  const title = active.data.current?.title;
+  return typeof title === 'string' && title.trim() ? title : 'page';
 }
 
+function getDropTargetLabel(
+  over: { data: { current?: Record<string, unknown> } } | null
+): string | null {
+  if (!over) return null;
+  const data = over.data.current;
+  const title =
+    typeof data?.title === 'string' && data.title.trim() ? data.title : null;
+  if (data?.type === 'space') {
+    return title ? `space ${title}` : 'space root';
+  }
+  return title ? `page ${title}` : 'target page';
+}
+
+const EMPTY_PAGES: SidebarPageItem[] = [];
+
+function getUserInitials(name?: string | null, email?: string | null): string {
+  const trimmedName = name?.trim();
+  if (trimmedName) {
+    const parts = trimmedName.split(/\s+/);
+    if (parts.length >= 2) {
+      return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+    }
+    return trimmedName.slice(0, 2).toUpperCase();
+  }
+  const trimmedEmail = email?.trim();
+  if (trimmedEmail) {
+    const local = trimmedEmail.split('@')[0] || trimmedEmail;
+    return local.slice(0, 2).toUpperCase();
+  }
+  return '?';
+}
 export function Sidebar({
+  initialWorkspace,
   forceExpanded = false,
   renderSearchDialog = true,
 }: {
+  initialWorkspace?: SidebarWorkspaceSummary;
   forceExpanded?: boolean;
   renderSearchDialog?: boolean;
 } = {}) {
-  const { workspaceSlug } = useParams<{ workspaceSlug: string }>();
+  const params = useParams<{
+    workspaceSlug: string;
+    spaceSlug?: string;
+    pagePath?: string[];
+  }>();
+  const { workspaceSlug } = params;
   const pathname = usePathname();
+  const router = useRouter();
   const [collapsed, setCollapsed] = useState(false);
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [switcherOpen, setSwitcherOpen] = useState(false);
 
   /* ── Persist collapsed state across reloads ── */
@@ -95,38 +188,161 @@ export function Sidebar({
   const [activeId, setActiveId] = useState<string | null>(null);
   const [activePageTitle, setActivePageTitle] = useState<string | null>(null);
   const [overId, setOverId] = useState<string | null>(null);
+  const [pendingMovePageIds, setPendingMovePageIds] = useState<Set<string>>(
+    () => new Set()
+  );
+  const pendingMoveTitlesRef = useRef<Map<string, string>>(new Map());
+  const [dragError, setDragError] = useState<string | null>(null);
+  const hasMovedOverTargetRef = useRef(false);
 
   const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 8 } })
+    useSensor(PointerSensor, { activationConstraint: { distance: 8 } }),
+    useSensor(KeyboardSensor, {
+      coordinateGetter: treeKeyboardCoordinateGetter,
+    })
   );
 
-  const { data: workspace, isLoading: wsLoading } =
-    trpc.workspace.getBySlug.useQuery(
-      { slug: workspaceSlug },
-      { enabled: !!workspaceSlug }
-    );
+  const dndAnnouncements = useMemo<Announcements>(
+    () => ({
+      onDragStart({ active }) {
+        hasMovedOverTargetRef.current = false;
+        const label = getDragItemLabel(active);
+        return `Picked up page ${label}. Use up and down arrow keys to choose a destination, Space or Enter to drop, or Escape to cancel.`;
+      },
+      onDragOver({ active, over }) {
+        const label = getDragItemLabel(active);
+        if (!over) {
+          hasMovedOverTargetRef.current = true;
+          return `Page ${label} is no longer over a drop target.`;
+        }
+        if (over.id === active.id) {
+          if (!hasMovedOverTargetRef.current) {
+            return undefined;
+          }
+          return `Page ${label} is over its current position.`;
+        }
+        hasMovedOverTargetRef.current = true;
+        const target = getDropTargetLabel(over);
+        return `Page ${label} is over ${target}.`;
+      },
+      onDragEnd({ active, over }) {
+        const label = getDragItemLabel(active);
+        if (!over || over.id === active.id) {
+          return `Page ${label} was dropped without moving.`;
+        }
+        const target = getDropTargetLabel(over);
+        return `Dropped page ${label} onto ${target}.`;
+      },
+      onDragCancel({ active }) {
+        const label = getDragItemLabel(active);
+        return `Dragging was cancelled. Page ${label} was not moved.`;
+      },
+    }),
+    []
+  );
 
-  const { data: userWorkspaces } = trpc.workspace.list.useQuery(undefined, {
-    enabled: switcherOpen || !!workspace,
+  const {
+    data: fetchedWorkspace,
+    isLoading: fetchedWsLoading,
+    error: wsError,
+    refetch: refetchWorkspace,
+    isFetching: wsFetching,
+  } = trpc.workspace.getBySlug.useQuery(
+    { slug: workspaceSlug },
+    { enabled: !!workspaceSlug && !initialWorkspace }
+  );
+
+  const resolvedWorkspace = initialWorkspace ?? fetchedWorkspace;
+  const workspaceId = resolvedWorkspace?.id ?? '';
+
+  const {
+    data: bootstrapData,
+    isLoading: bootstrapLoading,
+    error: spacesError,
+    refetch: refetchSpaces,
+    isFetching: spacesFetching,
+  } = trpc.workspace.bootstrap.useQuery(
+    { workspaceId },
+    { enabled: !!workspaceId }
+  );
+
+  const workspace = bootstrapData?.workspace ?? resolvedWorkspace;
+  const wsLoading = !workspace && fetchedWsLoading;
+  const spaces = bootstrapData?.spaces;
+  const pagesBySpaceId = bootstrapData?.pagesBySpaceId;
+  const spacesLoading = bootstrapLoading && !bootstrapData;
+
+  const {
+    data: userWorkspaces,
+    error: userWorkspacesError,
+    refetch: refetchUserWorkspaces,
+    isFetching: userWorkspacesFetching,
+  } = trpc.workspace.list.useQuery(undefined, {
+    enabled: switcherOpen,
   });
-
-  const { data: spaces, isLoading: spacesLoading } = trpc.space.list.useQuery(
-    { workspaceId: workspace?.id ?? '' },
-    { enabled: !!workspace?.id }
-  );
-
-  const workspaceId = workspace?.id ?? '';
   const utils = trpc.useUtils();
 
   const movePage = trpc.page.move.useMutation({
-    onSuccess: () => {
+    meta: { suppressGlobalErrorToast: true },
+    onMutate: (variables) => {
+      setPendingMovePageIds((prev) => {
+        const next = new Set(prev);
+        next.add(variables.pageId);
+        return next;
+      });
+    },
+    onSuccess: (updated, variables) => {
+      setDragError(null);
       utils.page.list.invalidate();
+      utils.workspace.bootstrap.invalidate({ workspaceId });
       utils.page.getByPath.invalidate();
+
+      const currentFilePath =
+        params.spaceSlug && params.pagePath
+          ? `${params.spaceSlug}/${params.pagePath.join('/')}.md`
+          : null;
+      const currentCachedPage = currentFilePath
+        ? utils.page.getByPath.getData({
+            workspaceId,
+            filePath: currentFilePath,
+          })
+        : undefined;
+
+      if (currentCachedPage?.id === variables.pageId && updated?.filePath) {
+        const nextHref = `/${workspaceSlug}/${updated.filePath.replace(/\.md$/, '')}`;
+        if (nextHref !== pathname) {
+          router.replace(nextHref);
+        }
+      }
+    },
+    onError: (error, variables) => {
+      const movedTitle = pendingMoveTitlesRef.current.get(variables.pageId);
+      const fallback = movedTitle
+        ? `${movedTitle} could not be moved. Check your connection and try again.`
+        : 'The page could not be moved. Check your connection and try again.';
+      setDragError(formatTrpcError(error, 'Failed to move page'));
+      toast.error({
+        title: 'Could not move page',
+        description: formatTrpcError(error, fallback),
+        action: {
+          label: 'Retry',
+          onClick: () => movePage.mutate(variables),
+        },
+      });
+    },
+    onSettled: (_data, _error, variables) => {
+      setPendingMovePageIds((prev) => {
+        if (!prev.has(variables.pageId)) return prev;
+        const next = new Set(prev);
+        next.delete(variables.pageId);
+        return next;
+      });
     },
   });
 
   /* ── DnD handlers ── */
   function handleDragStart(event: DragStartEvent) {
+    setDragError(null);
     const id = String(event.active.id);
     setActiveId(id);
     const data = event.active.data.current;
@@ -135,6 +351,12 @@ export function Sidebar({
 
   function handleDragOver(event: DragOverEvent) {
     setOverId(event.over ? String(event.over.id) : null);
+  }
+
+  function handleDragCancel() {
+    setActiveId(null);
+    setActivePageTitle(null);
+    setOverId(null);
   }
 
   function handleDragEnd(event: DragEndEvent) {
@@ -147,12 +369,25 @@ export function Sidebar({
 
     const droppedOverId = String(over.id);
     const pageId = String(active.id);
+    const draggedTitle = active.data.current?.title;
+    if (typeof draggedTitle === 'string' && draggedTitle.trim()) {
+      pendingMoveTitlesRef.current.set(pageId, draggedTitle);
+    }
 
     if (droppedOverId.startsWith('space:')) {
       const spaceId = droppedOverId.replace('space:', '');
       movePage.mutate({ workspaceId, pageId, spaceId, parentPageId: null });
     } else {
-      movePage.mutate({ workspaceId, pageId, parentPageId: droppedOverId });
+      const targetSpaceId =
+        typeof over.data.current?.spaceId === 'string'
+          ? over.data.current.spaceId
+          : undefined;
+      movePage.mutate({
+        workspaceId,
+        pageId,
+        spaceId: targetSpaceId,
+        parentPageId: droppedOverId,
+      });
     }
   }
 
@@ -164,6 +399,7 @@ export function Sidebar({
 
   const isCollapsed = forceExpanded ? false : collapsed;
   const isGuest = workspace?.role === 'guest';
+  const isAdmin = workspace?.role === 'owner' || workspace?.role === 'admin';
   const currentUser = workspace?.currentUser;
 
   /* ---- Collapsed: narrow strip with expand button ---- */
@@ -185,7 +421,7 @@ export function Sidebar({
             onClick={() => updateCollapsed(false)}
             aria-label="Expand sidebar"
             aria-expanded={false}
-            className="flex items-center justify-center focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--accent)]"
+            className="flex items-center justify-center focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--accent-text)]"
             style={{
               width: 28,
               height: 28,
@@ -235,7 +471,7 @@ export function Sidebar({
                 type="button"
                 aria-label="Switch workspace"
                 aria-expanded={switcherOpen}
-                className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-1 py-1 text-left transition-colors hover:bg-[var(--bg-primary)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--accent)]"
+                className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-1 py-1 text-left transition-colors hover:bg-[var(--bg-primary)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--accent-text)]"
                 style={{
                   background: switcherOpen
                     ? 'var(--bg-primary)'
@@ -295,6 +531,18 @@ export function Sidebar({
                   Workspaces
                 </div>
 
+                {userWorkspacesError && (
+                  <div className="px-1.5 py-1">
+                    <QueryErrorState
+                      variant="inline"
+                      error={userWorkspacesError}
+                      resource="workspaces"
+                      onRetry={refetchUserWorkspaces}
+                      isRetrying={userWorkspacesFetching}
+                    />
+                  </div>
+                )}
+
                 {userWorkspaces?.map((ws) => {
                   const isCurrent = ws.slug === workspaceSlug;
                   return (
@@ -315,7 +563,7 @@ export function Sidebar({
                         {isCurrent && (
                           <Check
                             className="h-3.5 w-3.5 shrink-0"
-                            style={{ color: 'var(--accent)' }}
+                            style={{ color: 'var(--accent-text)' }}
                           />
                         )}
                       </Link>
@@ -376,7 +624,7 @@ export function Sidebar({
               onClick={() => updateCollapsed(true)}
               aria-label="Collapse sidebar"
               aria-expanded={true}
-              className="flex shrink-0 items-center justify-center focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--accent)]"
+              className="flex shrink-0 items-center justify-center focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--accent-text)]"
               style={{
                 width: 24,
                 height: 24,
@@ -399,13 +647,16 @@ export function Sidebar({
           )}
         </div>
 
-        {/* ── Quick search button ── */}
-        <div style={{ margin: '4px 10px 6px' }}>
+        {/* ── Quick search + full search row ── */}
+        <div
+          className="flex items-center gap-1.5"
+          style={{ margin: '4px 10px 6px' }}
+        >
           <button
             type="button"
             onClick={() => openCommandPalette({ mode: 'search' })}
             aria-label="Quick search"
-            className="flex w-full items-center gap-2 text-left transition-colors hover:border-[var(--border-mid)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--accent)]"
+            className="flex min-w-0 flex-1 items-center gap-2 text-left transition-colors hover:border-[var(--border-mid)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--accent-text)]"
             style={{
               background: 'var(--bg-primary)',
               border: '0.5px solid var(--border-weak)',
@@ -429,6 +680,34 @@ export function Sidebar({
               ⌘K
             </kbd>
           </button>
+          <Link
+            href={`/${workspaceSlug}/search`}
+            aria-label="Full search"
+            aria-current={
+              pathname === `/${workspaceSlug}/search` ? 'page' : undefined
+            }
+            title="Full search"
+            className="flex shrink-0 items-center justify-center transition-colors hover:border-[var(--border-mid)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--accent)]"
+            style={{
+              width: 28,
+              height: 28,
+              borderRadius: 'var(--radius-sm)',
+              background:
+                pathname === `/${workspaceSlug}/search`
+                  ? 'var(--accent-light)'
+                  : 'var(--bg-primary)',
+              border:
+                pathname === `/${workspaceSlug}/search`
+                  ? '0.5px solid var(--accent)'
+                  : '0.5px solid var(--border-weak)',
+              color:
+                pathname === `/${workspaceSlug}/search`
+                  ? 'var(--accent)'
+                  : 'var(--text-tertiary)',
+            }}
+          >
+            <TextSearch className="h-3.5 w-3.5" />
+          </Link>
         </div>
 
         {/* ── Scrollable area ── */}
@@ -436,7 +715,54 @@ export function Sidebar({
           className="flex-1 overflow-y-auto"
           style={{ padding: '0 8px 8px' }}
         >
-          {spacesLoading ? (
+          {dragError && (
+            <div
+              role="alert"
+              className="mb-2 flex items-start gap-1.5 rounded-md border px-2 py-1.5 text-[11px] text-[var(--error-text)]"
+              style={{
+                background: 'var(--bg-primary)',
+                borderColor: 'var(--border-mid)',
+              }}
+            >
+              <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              <span className="flex-1">{dragError}</span>
+              <button
+                type="button"
+                onClick={() => setDragError(null)}
+                aria-label="Dismiss move error"
+                className="shrink-0 rounded p-0.5"
+                style={{
+                  background: 'transparent',
+                  border: 'none',
+                  color: 'var(--text-tertiary)',
+                  cursor: 'pointer',
+                }}
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </div>
+          )}
+          {wsError ? (
+            <div className="py-2">
+              <QueryErrorState
+                variant="inline"
+                error={wsError}
+                resource="workspace"
+                onRetry={refetchWorkspace}
+                isRetrying={wsFetching}
+              />
+            </div>
+          ) : spacesError ? (
+            <div className="py-2">
+              <QueryErrorState
+                variant="inline"
+                error={spacesError}
+                resource="spaces"
+                onRetry={refetchSpaces}
+                isRetrying={spacesFetching}
+              />
+            </div>
+          ) : spacesLoading ? (
             <div className="flex justify-center py-4">
               <Loader2
                 className="h-4 w-4 animate-spin"
@@ -446,19 +772,27 @@ export function Sidebar({
           ) : (
             <DndContext
               sensors={sensors}
+              accessibility={{
+                announcements: dndAnnouncements,
+                screenReaderInstructions: DND_SCREEN_READER_INSTRUCTIONS,
+              }}
               onDragStart={handleDragStart}
               onDragOver={handleDragOver}
               onDragEnd={handleDragEnd}
+              onDragCancel={handleDragCancel}
             >
               <nav aria-label="Spaces">
                 {spaces?.map((space) => (
                   <SpaceWithPages
                     key={space.id}
                     space={space}
+                    pages={pagesBySpaceId?.[space.id] ?? EMPTY_PAGES}
                     workspaceSlug={workspaceSlug}
                     workspaceId={workspaceId}
                     isGuest={isGuest}
+                    isAdmin={isAdmin}
                     pathname={pathname}
+                    pendingMovePageIds={pendingMovePageIds}
                   />
                 ))}
               </nav>
@@ -494,90 +828,132 @@ export function Sidebar({
           </div>
         </div>
 
-        {/* ── Footer: Signed-in User Identity + Settings (non-guests) + Sign out ── */}
+        {/* ── Footer: Account Menu (with Sign out) + Settings (non-guests) ── */}
         <div
           style={{
             borderTop: '0.5px solid var(--border-weak)',
-            padding: '8px 12px',
+            padding: '8px 10px',
           }}
-          className="flex items-center justify-between gap-2"
+          className="flex items-center justify-between gap-1.5"
         >
-          <div className="min-w-0 flex-1">
-            {currentUser && (
-              <>
-                <p
-                  className="truncate text-xs font-medium"
-                  style={{ color: 'var(--text-primary)' }}
-                  title={currentUser.email}
-                >
-                  {currentUser.name || currentUser.email}
-                </p>
-                {currentUser.name && currentUser.email && (
-                  <p
-                    className="truncate text-[11px]"
-                    style={{ color: 'var(--text-tertiary)' }}
-                    title={currentUser.email}
-                  >
-                    {currentUser.email}
-                  </p>
-                )}
-              </>
-            )}
-          </div>
-
-          <div className="flex shrink-0 items-center gap-1">
-            {!isGuest && (
-              <Link
-                href={`/${workspaceSlug}/settings`}
-                aria-label="Workspace settings"
-                className="flex items-center justify-center focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--accent)]"
+          <DropdownMenu.Root
+            open={accountMenuOpen}
+            onOpenChange={setAccountMenuOpen}
+          >
+            <DropdownMenu.Trigger asChild>
+              <button
+                type="button"
+                aria-label="Account menu"
+                aria-expanded={accountMenuOpen}
+                className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-1.5 py-1 text-left transition-colors hover:bg-[var(--bg-primary)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--accent-text)]"
                 style={{
-                  width: 26,
-                  height: 26,
-                  borderRadius: 'var(--radius-sm)',
-                  color: 'var(--text-tertiary)',
-                  background: 'transparent',
+                  background: accountMenuOpen
+                    ? 'var(--bg-primary)'
+                    : 'transparent',
                   border: 'none',
                   cursor: 'pointer',
-                  transition: 'background 120ms',
                 }}
-                onMouseEnter={(e) =>
-                  (e.currentTarget.style.background = 'var(--bg-primary)')
-                }
-                onMouseLeave={(e) =>
-                  (e.currentTarget.style.background = 'transparent')
-                }
-                title="Settings"
               >
-                <Settings style={{ width: 14, height: 14 }} />
-              </Link>
-            )}
-            <button
-              type="button"
-              onClick={() => signOut({ callbackUrl: '/login' })}
-              aria-label="Sign out"
-              className="flex items-center justify-center focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--accent)]"
+                <span
+                  aria-hidden="true"
+                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[11px] font-medium"
+                  style={{
+                    background: 'var(--bg-tertiary)',
+                    color: 'var(--text-primary)',
+                  }}
+                >
+                  {getUserInitials(currentUser?.name, currentUser?.email)}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span
+                    className="block truncate text-xs font-medium"
+                    style={{ color: 'var(--text-primary)' }}
+                    title={currentUser?.email ?? undefined}
+                  >
+                    {currentUser?.name || currentUser?.email || 'Account'}
+                  </span>
+                  {currentUser?.name && currentUser?.email && (
+                    <span
+                      className="block truncate text-[11px]"
+                      style={{ color: 'var(--text-tertiary)' }}
+                      title={currentUser.email}
+                    >
+                      {currentUser.email}
+                    </span>
+                  )}
+                </span>
+              </button>
+            </DropdownMenu.Trigger>
+
+            <DropdownMenu.Portal>
+              <DropdownMenu.Content
+                side="top"
+                align="start"
+                sideOffset={8}
+                className="z-50 min-w-[200px] rounded-lg border p-1.5 shadow-md"
+                style={{
+                  background: 'var(--bg-primary)',
+                  borderColor: 'var(--border-mid)',
+                }}
+              >
+                {(currentUser?.email || currentUser?.name) && (
+                  <>
+                    <div
+                      className="truncate px-2.5 py-1.5 text-xs"
+                      style={{ color: 'var(--text-secondary)' }}
+                    >
+                      Signed in as{' '}
+                      <span
+                        className="font-medium"
+                        style={{ color: 'var(--text-primary)' }}
+                      >
+                        {currentUser.email || currentUser.name}
+                      </span>
+                    </div>
+                    <DropdownMenu.Separator
+                      className="my-1"
+                      style={{
+                        height: 1,
+                        background: 'var(--border-weak)',
+                      }}
+                    />
+                  </>
+                )}
+                <DropdownMenu.Item
+                  onSelect={() => signOut({ callbackUrl: '/login' })}
+                  className="flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 text-xs font-medium outline-none transition-colors data-[highlighted]:bg-[var(--bg-secondary)]"
+                  style={{ color: 'var(--text-primary)' }}
+                >
+                  <LogOut
+                    className="h-3.5 w-3.5 shrink-0"
+                    style={{ color: 'var(--text-secondary)' }}
+                  />
+                  <span>Sign out</span>
+                </DropdownMenu.Item>
+              </DropdownMenu.Content>
+            </DropdownMenu.Portal>
+          </DropdownMenu.Root>
+
+          {!isGuest && (
+            <Link
+              href={`/${workspaceSlug}/settings`}
+              aria-label="Workspace settings"
+              className="flex shrink-0 items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-primary)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--accent-text)]"
               style={{
-                width: 26,
-                height: 26,
-                borderRadius: 'var(--radius-sm)',
-                color: 'var(--text-tertiary)',
-                background: 'transparent',
-                border: 'none',
-                cursor: 'pointer',
-                transition: 'background 120ms',
+                width: 28,
+                height: 28,
+                color: pathname?.startsWith(`/${workspaceSlug}/settings`)
+                  ? 'var(--text-primary)'
+                  : 'var(--text-tertiary)',
+                background: pathname?.startsWith(`/${workspaceSlug}/settings`)
+                  ? 'var(--bg-primary)'
+                  : 'transparent',
               }}
-              onMouseEnter={(e) =>
-                (e.currentTarget.style.background = 'var(--bg-primary)')
-              }
-              onMouseLeave={(e) =>
-                (e.currentTarget.style.background = 'transparent')
-              }
-              title="Sign out"
+              title="Settings"
             >
-              <LogOut style={{ width: 14, height: 14 }} />
-            </button>
-          </div>
+              <Settings style={{ width: 15, height: 15 }} />
+            </Link>
+          )}
         </div>
       </aside>
     </>
@@ -590,10 +966,13 @@ export function Sidebar({
 
 function SpaceWithPages({
   space,
+  pages,
   workspaceSlug,
   workspaceId,
   isGuest,
+  isAdmin,
   pathname,
+  pendingMovePageIds,
 }: {
   space: {
     id: string;
@@ -603,36 +982,98 @@ function SpaceWithPages({
     visibility?: string;
     canEdit?: boolean;
   };
+  pages: SidebarPageItem[];
   workspaceSlug: string;
   workspaceId: string;
   isGuest: boolean;
+  isAdmin: boolean;
   pathname: string;
+  pendingMovePageIds: ReadonlySet<string>;
 }) {
   const [expanded, setExpanded] = useState(true);
   const [hovered, setHovered] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [renaming, setRenaming] = useState(false);
+  const [renameValue, setRenameValue] = useState(space.name);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const renameInputRef = useRef<HTMLInputElement>(null);
   const isActive = pathname.startsWith(`/${workspaceSlug}/${space.slug}`);
   const router = useRouter();
   const utils = trpc.useUtils();
   const canEdit = Boolean(space.canEdit);
+  const showOverflowMenu = isAdmin || (!isGuest && canEdit);
+
+  useEffect(() => {
+    if (renaming) {
+      const id = window.requestAnimationFrame(() => {
+        renameInputRef.current?.focus();
+        renameInputRef.current?.select();
+      });
+      return () => window.cancelAnimationFrame(id);
+    }
+  }, [renaming]);
 
   const { setNodeRef: setDropRef, isOver } = useDroppable({
     id: `space:${space.id}`,
-    data: { type: 'space', spaceId: space.id },
+    data: { type: 'space', spaceId: space.id, title: space.name },
     disabled: !canEdit,
   });
 
-  const { data: pages } = trpc.page.list.useQuery(
-    { workspaceId, spaceId: space.id },
-    { enabled: !!workspaceId }
-  );
-
   const createPage = trpc.page.create.useMutation({
+    meta: { suppressGlobalErrorToast: true },
     onSuccess: (newPage) => {
       utils.page.list.invalidate();
+      utils.workspace.bootstrap.invalidate({ workspaceId });
       const pagePath = newPage.filePath
         .replace(`${space.slug}/`, '')
         .replace(/\.md$/, '');
       router.push(`/${workspaceSlug}/${space.slug}/${pagePath}`);
+    },
+    onError: (error, variables) => {
+      toast.error({
+        title: 'Could not create page',
+        description: formatTrpcError(
+          error,
+          `A new page could not be created in ${space.name}. Check your connection and try again.`
+        ),
+        action: {
+          label: 'Retry',
+          onClick: () => createPage.mutate(variables),
+        },
+      });
+    },
+  });
+
+  const updateSpace = trpc.space.update.useMutation({
+    onSuccess: () => {
+      setActionError(null);
+      setRenaming(false);
+      utils.space.list.invalidate();
+      utils.workspace.bootstrap.invalidate({ workspaceId });
+      utils.space.getBySlug.invalidate({ workspaceId, slug: space.slug });
+    },
+    onError: (err) => {
+      setActionError(formatTrpcError(err, 'Failed to rename space'));
+      setRenaming(false);
+    },
+  });
+
+  const deleteSpace = trpc.space.delete.useMutation({
+    onSuccess: () => {
+      setActionError(null);
+      setConfirmingDelete(false);
+      setMenuOpen(false);
+      utils.space.list.invalidate();
+      utils.workspace.bootstrap.invalidate({ workspaceId });
+      if (isActive) {
+        router.push(`/${workspaceSlug}`);
+      }
+    },
+    onError: (err) => {
+      setActionError(formatTrpcError(err, 'Failed to delete space'));
+      setConfirmingDelete(false);
+      setMenuOpen(false);
     },
   });
 
@@ -645,6 +1086,44 @@ function SpaceWithPages({
       title: 'Untitled',
       content: '',
     });
+  }
+
+  function handleRenameSubmit() {
+    if (!renaming) return;
+    const trimmed = renameValue.trim();
+    if (!trimmed || trimmed === space.name) {
+      setRenaming(false);
+      setRenameValue(space.name);
+      return;
+    }
+    setActionError(null);
+    updateSpace.mutate({
+      workspaceId,
+      spaceId: space.id,
+      name: trimmed,
+    });
+  }
+
+  function handleRenameKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      handleRenameSubmit();
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      setRenaming(false);
+      setRenameValue(space.name);
+    }
+  }
+
+  function handleDeleteSelect(e: Event) {
+    if (!confirmingDelete) {
+      e.preventDefault();
+      setConfirmingDelete(true);
+      return;
+    }
+    e.preventDefault();
+    if (deleteSpace.isPending) return;
+    deleteSpace.mutate({ workspaceId, spaceId: space.id });
   }
 
   const hasPages = Boolean(pages && pages.length > 0);
@@ -662,10 +1141,10 @@ function SpaceWithPages({
           transition: 'background 120ms',
           background: isOver
             ? 'var(--accent-light)'
-            : hovered
+            : hovered || menuOpen
               ? 'var(--bg-primary)'
               : 'transparent',
-          outline: isOver ? '2px solid var(--accent)' : 'none',
+          outline: isOver ? '2px solid var(--accent-text)' : 'none',
           outlineOffset: -2,
         }}
         onMouseEnter={() => setHovered(true)}
@@ -691,12 +1170,15 @@ function SpaceWithPages({
               border: 'none',
               padding: 0,
               cursor: 'pointer',
-              fontSize: 8,
               color: 'var(--text-tertiary)',
               marginRight: 4,
             }}
           >
-            {expanded ? '\u25BC' : '\u25B6'}
+            {expanded ? (
+              <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+            ) : (
+              <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+            )}
           </button>
         ) : (
           <span
@@ -710,95 +1192,104 @@ function SpaceWithPages({
           />
         )}
 
-        {/* Space color dot */}
-        <span
-          aria-hidden="true"
-          style={{
-            width: 12,
-            height: 12,
-            borderRadius: 3,
-            background: spaceColor(space.id),
-            flexShrink: 0,
-            marginRight: 8,
-          }}
-        />
-
-        {/* Space name as link */}
-        <Link
-          href={`/${workspaceSlug}/${space.slug}`}
-          className="flex items-center gap-1"
-          style={{
-            flex: 1,
-            minWidth: 0,
-            overflow: 'hidden',
-            textOverflow: 'ellipsis',
-            whiteSpace: 'nowrap',
-            fontSize: 13,
-            fontWeight: isActive ? 500 : 400,
-            color: isActive ? 'var(--text-primary)' : 'var(--text-secondary)',
-            textDecoration: 'none',
-          }}
-        >
-          <span className="truncate">{space.name}</span>
-          {space.visibility === 'private' && (
-            <span title="Private space" className="inline-flex shrink-0">
-              <Lock
-                aria-label="Private space"
-                style={{
-                  width: 11,
-                  height: 11,
-                  color: 'var(--text-tertiary)',
-                }}
-              />
-            </span>
-          )}
-        </Link>
-
-        {/* Export space as ZIP (visible on hover/focus-within/mobile for non-guest editors) */}
-        {!isGuest && canEdit && (
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              window.open(`/api/export/space/${space.id}`, '_blank');
-            }}
-            aria-label={`Export ${space.name} as ZIP`}
-            title="Export as ZIP"
-            className="opacity-0 group-hover/space:opacity-100 group-focus-within/space:opacity-100 max-md:opacity-100 transition-opacity"
+        {/* Space icon or deterministic color dot */}
+        {space.icon ? (
+          <span
+            aria-hidden="true"
             style={{
-              width: 20,
-              height: 20,
+              width: 14,
+              height: 14,
               display: 'inline-flex',
               alignItems: 'center',
               justifyContent: 'center',
+              fontSize: 12,
+              lineHeight: 1,
               flexShrink: 0,
-              background: 'transparent',
-              border: 'none',
-              padding: 0,
-              cursor: 'pointer',
-              color: 'var(--text-tertiary)',
-              borderRadius: 4,
+              marginRight: 6,
             }}
-            onMouseEnter={(e) =>
-              (e.currentTarget.style.background = 'var(--bg-tertiary)')
-            }
-            onMouseLeave={(e) =>
-              (e.currentTarget.style.background = 'transparent')
-            }
           >
-            <Download style={{ width: 12, height: 12 }} />
-          </button>
+            {space.icon}
+          </span>
+        ) : (
+          <span
+            aria-hidden="true"
+            style={{
+              width: 12,
+              height: 12,
+              borderRadius: 3,
+              background: spaceColor(space.id),
+              flexShrink: 0,
+              marginRight: 8,
+            }}
+          />
+        )}
+
+        {/* Space name (inline rename input or link) */}
+        {renaming ? (
+          <input
+            ref={renameInputRef}
+            type="text"
+            value={renameValue}
+            onChange={(e) => setRenameValue(e.target.value)}
+            onKeyDown={handleRenameKeyDown}
+            onBlur={handleRenameSubmit}
+            disabled={updateSpace.isPending}
+            aria-label="Space name"
+            style={{
+              flex: 1,
+              minWidth: 0,
+              fontSize: 13,
+              fontWeight: isActive ? 500 : 400,
+              color: 'var(--text-primary)',
+              background: 'var(--bg-primary)',
+              border: '1px solid var(--accent)',
+              borderRadius: 'var(--radius-sm)',
+              padding: '0 4px',
+              outline: 'none',
+              lineHeight: 1.4,
+            }}
+          />
+        ) : (
+          <Link
+            href={`/${workspaceSlug}/${space.slug}`}
+            className="flex items-center gap-1"
+            style={{
+              flex: 1,
+              minWidth: 0,
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
+              fontSize: 13,
+              fontWeight: isActive ? 500 : 400,
+              color: isActive ? 'var(--text-primary)' : 'var(--text-secondary)',
+              textDecoration: 'none',
+            }}
+          >
+            <span className="truncate">{space.name}</span>
+            {space.visibility === 'private' && (
+              <span title="Private space" className="inline-flex shrink-0">
+                <Lock
+                  aria-label="Private space"
+                  style={{
+                    width: 11,
+                    height: 11,
+                    color: 'var(--text-tertiary)',
+                  }}
+                />
+              </span>
+            )}
+          </Link>
         )}
 
         {/* + New page button (visible on hover/focus-within/mobile when user can edit space) */}
-        {canEdit && (
+        {canEdit && !renaming && (
           <button
             type="button"
             onClick={handleCreatePage}
             disabled={createPage.isPending}
             aria-label={`New page in ${space.name}`}
             title="New page"
-            className="opacity-0 group-hover/space:opacity-100 group-focus-within/space:opacity-100 max-md:opacity-100 transition-opacity"
+            className={`${createPage.isPending ? 'opacity-100' : 'opacity-0 group-hover/space:opacity-100 group-focus-within/space:opacity-100 max-md:opacity-100'} transition-opacity`}
             style={{
               width: 20,
               height: 20,
@@ -809,9 +1300,10 @@ function SpaceWithPages({
               background: 'transparent',
               border: 'none',
               padding: 0,
-              cursor: 'pointer',
+              cursor: createPage.isPending ? 'default' : 'pointer',
               color: 'var(--text-tertiary)',
               borderRadius: 4,
+              ...(menuOpen ? { opacity: 1 } : {}),
             }}
             onMouseEnter={(e) =>
               (e.currentTarget.style.background = 'var(--bg-tertiary)')
@@ -830,7 +1322,170 @@ function SpaceWithPages({
             )}
           </button>
         )}
+
+        {/* Space overflow menu (admins: manage + export; non-admin editors: export only) */}
+        {showOverflowMenu && !renaming && (
+          <DropdownMenu.Root
+            open={menuOpen}
+            onOpenChange={(open) => {
+              setMenuOpen(open);
+              if (!open) {
+                setConfirmingDelete(false);
+              }
+            }}
+          >
+            <DropdownMenu.Trigger asChild>
+              <button
+                type="button"
+                onClick={(e) => e.stopPropagation()}
+                aria-label={`Space actions for ${space.name}`}
+                title="Space actions"
+                className="opacity-0 group-hover/space:opacity-100 group-focus-within/space:opacity-100 max-md:opacity-100 transition-opacity"
+                style={{
+                  width: 20,
+                  height: 20,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  flexShrink: 0,
+                  background: menuOpen ? 'var(--bg-tertiary)' : 'transparent',
+                  border: 'none',
+                  padding: 0,
+                  cursor: 'pointer',
+                  color: menuOpen
+                    ? 'var(--text-primary)'
+                    : 'var(--text-tertiary)',
+                  borderRadius: 4,
+                  marginLeft: 2,
+                  ...(menuOpen ? { opacity: 1 } : {}),
+                }}
+                onMouseEnter={(e) =>
+                  (e.currentTarget.style.background = 'var(--bg-tertiary)')
+                }
+                onMouseLeave={(e) => {
+                  if (!menuOpen) {
+                    e.currentTarget.style.background = 'transparent';
+                  }
+                }}
+              >
+                <MoreHorizontal style={{ width: 14, height: 14 }} />
+              </button>
+            </DropdownMenu.Trigger>
+
+            <DropdownMenu.Portal>
+              <DropdownMenu.Content
+                align="end"
+                sideOffset={4}
+                style={{
+                  width: 184,
+                  background: 'var(--bg-primary)',
+                  border: '0.5px solid var(--border-mid)',
+                  borderRadius: 'var(--radius-lg)',
+                  boxShadow:
+                    '0 4px 12px rgba(0, 0, 0, 0.08), 0 1px 3px rgba(0, 0, 0, 0.04)',
+                  padding: 4,
+                  zIndex: 50,
+                }}
+              >
+                {isAdmin && (
+                  <>
+                    <DropdownMenu.Item
+                      onSelect={() => {
+                        setActionError(null);
+                        setRenameValue(space.name);
+                        setRenaming(true);
+                      }}
+                      className="flex items-center gap-2 rounded-md px-2.5 py-1.5 text-[13px] outline-none transition-colors hover:bg-[var(--bg-secondary)] focus:bg-[var(--bg-secondary)]"
+                      style={{
+                        color: 'var(--text-secondary)',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <Pencil
+                        className="h-3.5 w-3.5 shrink-0"
+                        style={{ color: 'var(--text-tertiary)' }}
+                      />
+                      <span>Rename space</span>
+                    </DropdownMenu.Item>
+
+                    <DropdownMenu.Item
+                      onSelect={() => {
+                        router.push(
+                          `/${workspaceSlug}/settings/spaces?space=${space.id}`
+                        );
+                      }}
+                      className="flex items-center gap-2 rounded-md px-2.5 py-1.5 text-[13px] outline-none transition-colors hover:bg-[var(--bg-secondary)] focus:bg-[var(--bg-secondary)]"
+                      style={{
+                        color: 'var(--text-secondary)',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <SlidersHorizontal
+                        className="h-3.5 w-3.5 shrink-0"
+                        style={{ color: 'var(--text-tertiary)' }}
+                      />
+                      <span>Space settings</span>
+                    </DropdownMenu.Item>
+                  </>
+                )}
+
+                <DropdownMenu.Item
+                  onSelect={() => {
+                    window.open(`/api/export/space/${space.id}`, '_blank');
+                  }}
+                  className="flex items-center gap-2 rounded-md px-2.5 py-1.5 text-[13px] outline-none transition-colors hover:bg-[var(--bg-secondary)] focus:bg-[var(--bg-secondary)]"
+                  style={{
+                    color: 'var(--text-secondary)',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <Download
+                    className="h-3.5 w-3.5 shrink-0"
+                    style={{ color: 'var(--text-tertiary)' }}
+                  />
+                  <span>Export as ZIP</span>
+                </DropdownMenu.Item>
+
+                {isAdmin && (
+                  <>
+                    <DropdownMenu.Separator
+                      style={{
+                        height: 0.5,
+                        background: 'var(--border-mid)',
+                        margin: '4px 6px',
+                      }}
+                    />
+
+                    <DropdownMenu.Item
+                      onSelect={handleDeleteSelect}
+                      className="flex items-center gap-2 rounded-md px-2.5 py-1.5 text-[13px] text-[var(--danger-text)] outline-none transition-colors hover:bg-[var(--danger-bg-subtle)] focus:bg-[var(--danger-bg-subtle)]"
+                      style={{ cursor: 'pointer' }}
+                    >
+                      {deleteSpace.isPending ? (
+                        <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
+                      ) : (
+                        <Trash2 className="h-3.5 w-3.5 shrink-0" />
+                      )}
+                      <span>
+                        {confirmingDelete ? 'Confirm delete?' : 'Delete space'}
+                      </span>
+                    </DropdownMenu.Item>
+                  </>
+                )}
+              </DropdownMenu.Content>
+            </DropdownMenu.Portal>
+          </DropdownMenu.Root>
+        )}
       </div>
+
+      {actionError && (
+        <p
+          role="alert"
+          className="px-2 py-0.5 text-[11px] text-[var(--error-text)]"
+        >
+          {actionError}
+        </p>
+      )}
 
       {/* Pages underneath */}
       {expanded && hasPages && pages && (
@@ -842,6 +1497,7 @@ function SpaceWithPages({
             spaceSlug={space.slug}
             spaceId={space.id}
             canEdit={canEdit}
+            pendingPageIds={pendingMovePageIds}
           />
         </div>
       )}
@@ -867,8 +1523,10 @@ function CreateSpaceButton({ workspaceId }: { workspaceId: string }) {
   }, [showForm]);
 
   const createSpace = trpc.space.create.useMutation({
+    meta: { suppressGlobalErrorToast: true },
     onSuccess: () => {
       utils.space.list.invalidate();
+      utils.workspace.bootstrap.invalidate({ workspaceId });
       setName('');
       setIsPrivate(false);
       setShowForm(false);
@@ -974,10 +1632,11 @@ function CreateSpaceButton({ workspaceId }: { workspaceId: string }) {
           type="submit"
           disabled={createSpace.isPending || !name.trim()}
           title={!name.trim() ? 'Enter a space name to create' : undefined}
+          className="transition-colors hover:bg-[var(--accent-hover)]"
           style={{
             borderRadius: 'var(--radius-sm)',
-            background: 'var(--text-primary)',
-            color: 'var(--bg-primary)',
+            background: 'var(--accent)',
+            color: '#ffffff',
             padding: '2px 8px',
             fontSize: 11,
             fontWeight: 500,
@@ -1008,7 +1667,7 @@ function CreateSpaceButton({ workspaceId }: { workspaceId: string }) {
         </button>
       </div>
       {createSpace.error && (
-        <p className="mt-1 text-xs text-red-600">
+        <p className="mt-1 text-xs text-[var(--error-text)]">
           {formatTrpcError(createSpace.error)}
         </p>
       )}

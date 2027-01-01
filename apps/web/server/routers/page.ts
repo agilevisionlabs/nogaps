@@ -15,7 +15,11 @@ import {
   users,
 } from '@nogaps/db';
 import type { StorageBackend, TreeNode } from '@nogaps/storage';
-import { parsePage, serializePage } from '@nogaps/markdown';
+import {
+  parsePage,
+  serializePage,
+  stripMarkdownForExcerpt,
+} from '@nogaps/markdown';
 import { createPageSchema, updatePageSchema } from '@nogaps/shared';
 import type { SpaceRole, WorkspaceRole } from '@nogaps/shared';
 import {
@@ -596,8 +600,10 @@ export const pageRouter = router({
             id: pages.id,
             title: pages.title,
             filePath: pages.filePath,
+            spaceName: spaces.name,
           })
           .from(pages)
+          .innerJoin(spaces, eq(pages.spaceId, spaces.id))
           .where(and(...conditions))
           .orderBy(pages.title)
           .limit(input.limit);
@@ -699,6 +705,7 @@ export const pageRouter = router({
             lastModifiedAt: new Date(),
             lastModifiedBy: actor.id,
             contentTsv: sql`to_tsvector('english', ${input.title} || ' ' || ${input.content})`,
+            contentPlain: stripMarkdownForExcerpt(input.content),
           })
           .returning();
         if (!Array.isArray(createdRows)) {
@@ -855,6 +862,7 @@ export const pageRouter = router({
             lastModifiedAt: new Date(),
             lastModifiedBy: actor.id,
             contentTsv: sql`to_tsvector('english', ${newTitle} || ' ' || ${input.content})`,
+            contentPlain: stripMarkdownForExcerpt(input.content),
           })
           .where(
             and(
@@ -915,6 +923,22 @@ export const pageRouter = router({
             )
           )
           .returning();
+
+        if (!result) {
+          return undefined;
+        }
+
+        await db
+          .update(pages)
+          .set({ parentPageId: result.parentPageId })
+          .where(
+            and(
+              eq(pages.workspaceId, ctx.workspace.id),
+              eq(pages.parentPageId, result.id),
+              isNull(pages.deletedAt)
+            )
+          );
+
         return result;
       });
 
@@ -1278,7 +1302,12 @@ export const pageRouter = router({
 
   history: workspaceProcedure
     .input(
-      z.object({ workspaceId: z.string().uuid(), pageId: z.string().uuid() })
+      z.object({
+        workspaceId: z.string().uuid(),
+        pageId: z.string().uuid(),
+        limit: z.number().int().min(1).max(100).optional(),
+        offset: z.number().int().min(0).optional(),
+      })
     )
     .query(async ({ ctx, input }) => {
       const userRole = ctx.membership.role as WorkspaceRole;
@@ -1291,7 +1320,11 @@ export const pageRouter = router({
       });
 
       const backend = getBackend(ctx.workspace);
-      return backend.listRevisions(page.filePath);
+      const pagination =
+        input.limit !== undefined || input.offset !== undefined
+          ? { limit: input.limit, offset: input.offset }
+          : undefined;
+      return backend.listRevisions(page.filePath, pagination);
     }),
 
   historyContent: workspaceProcedure
@@ -1378,6 +1411,7 @@ export const pageRouter = router({
             lastModifiedAt: new Date(),
             lastModifiedBy: actor.id,
             contentTsv: sql`to_tsvector('english', ${parsed.frontmatter.title} || ' ' || ${parsed.content})`,
+            contentPlain: stripMarkdownForExcerpt(parsed.content),
           })
           .where(
             and(

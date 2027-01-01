@@ -1,7 +1,9 @@
 'use client';
 
 import { useState, useMemo } from 'react';
+import Link from 'next/link';
 import * as Dialog from '@radix-ui/react-dialog';
+import type { WorkspaceRole } from '@nogaps/shared';
 import { trpc } from '@/lib/trpc';
 import { formatTrpcError } from '@/lib/format-error';
 import { FormField } from '@/components/ui/form-field';
@@ -18,6 +20,7 @@ import {
   ChevronDown,
   Lock,
   Clock,
+  Mail,
 } from 'lucide-react';
 
 interface ShareDialogProps {
@@ -27,6 +30,7 @@ interface ShareDialogProps {
   spaceSlug: string;
   workspaceSlug: string;
   canPublish?: boolean;
+  currentUserRole: WorkspaceRole;
 }
 
 type Tab = 'share' | 'public';
@@ -35,6 +39,13 @@ type ExpirationPreset = '' | '24h' | '7d' | '30d';
 function getBaseUrl(): string {
   if (typeof window !== 'undefined') return window.location.origin;
   return '';
+}
+
+function formatShortDate(value: Date | string): string {
+  return new Date(value).toLocaleDateString(undefined, {
+    month: 'short',
+    day: 'numeric',
+  });
 }
 
 async function copyTextToClipboard(text: string): Promise<boolean> {
@@ -83,6 +94,7 @@ export function ShareDialog({
   spaceSlug,
   workspaceSlug,
   canPublish = false,
+  currentUserRole,
 }: ShareDialogProps) {
   const [open, setOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<Tab>('share');
@@ -94,12 +106,16 @@ export function ShareDialog({
       <Dialog.Trigger asChild>
         <button
           type="button"
-          className="flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm transition-colors hover:bg-[var(--bg-secondary)] hover:text-[var(--text-primary)]"
+          className="inline-flex h-7 items-center gap-1.5 whitespace-nowrap px-2.5 text-xs font-medium transition-colors hover:bg-[var(--bg-secondary)] hover:text-[var(--text-primary)]"
           style={{
             color: 'var(--text-secondary)',
+            background: 'transparent',
+            border: '0.5px solid var(--border-mid)',
+            borderRadius: 'var(--radius-md)',
+            cursor: 'pointer',
           }}
         >
-          <Share2 className="h-4 w-4" />
+          <Share2 className="h-3.5 w-3.5" />
           Share
         </button>
       </Dialog.Trigger>
@@ -197,7 +213,9 @@ export function ShareDialog({
               <div className="space-y-5">
                 <InvitePeopleSection
                   workspaceId={workspaceId}
+                  workspaceSlug={workspaceSlug}
                   pageId={pageId}
+                  currentUserRole={currentUserRole}
                 />
 
                 <div
@@ -227,11 +245,17 @@ export function ShareDialog({
 
 function InvitePeopleSection({
   workspaceId,
+  workspaceSlug,
   pageId,
+  currentUserRole,
 }: {
   workspaceId: string;
+  workspaceSlug: string;
   pageId: string;
+  currentUserRole: WorkspaceRole;
 }) {
+  const isAdmin = currentUserRole === 'owner' || currentUserRole === 'admin';
+
   const [selectedUserId, setSelectedUserId] = useState('');
   const [selectedRole, setSelectedRole] = useState<'editor' | 'viewer'>(
     'viewer'
@@ -240,11 +264,35 @@ function InvitePeopleSection({
     null
   );
 
+  // Inline email invite state (admins/owners only)
+  const [inviteEmail, setInviteEmail] = useState('');
+  const [inviteLevel, setInviteLevel] = useState<'editor' | 'viewer'>('viewer');
+  const [showEmailForm, setShowEmailForm] = useState(false);
+  const [copiedInviteId, setCopiedInviteId] = useState<string | null>(null);
+  const [confirmingRevokeId, setConfirmingRevokeId] = useState<string | null>(
+    null
+  );
+  const [createdInviteLink, setCreatedInviteLink] = useState<string | null>(
+    null
+  );
+  const [copiedCreatedLink, setCopiedCreatedLink] = useState(false);
+  const [pendingConflict, setPendingConflict] = useState<{
+    email: string;
+    level: 'editor' | 'viewer';
+    message: string;
+  } | null>(null);
+
   const utils = trpc.useUtils();
 
-  const { data: members } = trpc.workspace.members.useQuery({ workspaceId });
+  const { data: members, isLoading: membersLoading } =
+    trpc.workspace.members.useQuery({ workspaceId });
   const { data: permissions, isLoading: permissionsLoading } =
     trpc.sharing.listPagePermissions.useQuery({ workspaceId, pageId });
+  const { data: pendingInvitations } =
+    trpc.sharing.listPageInvitations.useQuery(
+      { workspaceId, pageId },
+      { enabled: isAdmin }
+    );
 
   const addPermission = trpc.sharing.addPagePermission.useMutation({
     onSuccess: () => {
@@ -260,6 +308,44 @@ function InvitePeopleSection({
     },
   });
 
+  const inviteToPage = trpc.sharing.inviteToPage.useMutation({
+    onSuccess: async (data) => {
+      utils.sharing.listPageInvitations.invalidate({ workspaceId, pageId });
+      utils.workspace.listInvitations.invalidate({ workspaceId });
+      setInviteEmail('');
+      setPendingConflict(null);
+      const link = `${getBaseUrl()}/invite/${data.token}`;
+      setCreatedInviteLink(link);
+      if (await copyTextToClipboard(link)) {
+        setCopiedCreatedLink(true);
+        setTimeout(() => setCopiedCreatedLink(false), 2000);
+      }
+    },
+    onError: (err, variables) => {
+      if (
+        err.data?.code === 'CONFLICT' &&
+        !variables.replaceExisting &&
+        /pending invitation/i.test(err.message)
+      ) {
+        setPendingConflict({
+          email: variables.email,
+          level: variables.level,
+          message: err.message,
+        });
+      } else {
+        setPendingConflict(null);
+      }
+    },
+  });
+
+  const revokeInvitation = trpc.workspace.revokeInvitation.useMutation({
+    onSuccess: () => {
+      setConfirmingRevokeId(null);
+      utils.sharing.listPageInvitations.invalidate({ workspaceId, pageId });
+      utils.workspace.listInvitations.invalidate({ workspaceId });
+    },
+  });
+
   // Filter out members who already have page-level access
   const existingUserIds = useMemo(
     () => new Set(permissions?.map((p) => p.userId) ?? []),
@@ -271,6 +357,16 @@ function InvitePeopleSection({
     [members, existingUserIds]
   );
 
+  const isSoloWorkspace = (members?.length ?? 0) <= 1;
+  const hasNoAvailableMembers =
+    !membersLoading && availableMembers.length === 0;
+  const shouldShowEmailForm =
+    isAdmin && (hasNoAvailableMembers || showEmailForm);
+  const visiblePendingInvitations = isAdmin ? (pendingInvitations ?? []) : [];
+  const hasCollaboratorRows =
+    (permissions && permissions.length > 0) ||
+    visiblePendingInvitations.length > 0;
+
   function handleAdd() {
     if (!selectedUserId) return;
     addPermission.mutate({
@@ -279,6 +375,41 @@ function InvitePeopleSection({
       userId: selectedUserId,
       level: selectedRole,
     });
+  }
+
+  function handleInviteSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    const trimmed = inviteEmail.trim();
+    if (!trimmed) return;
+    setPendingConflict(null);
+    setCreatedInviteLink(null);
+    inviteToPage.mutate({
+      workspaceId,
+      pageId,
+      email: trimmed,
+      level: inviteLevel,
+      replaceExisting: false,
+    });
+  }
+
+  async function handleCopyInviteLink(invitationId: string, token: string) {
+    const url = `${getBaseUrl()}/invite/${token}`;
+    if (await copyTextToClipboard(url)) {
+      setCopiedInviteId(invitationId);
+      setTimeout(() => {
+        setCopiedInviteId((current) =>
+          current === invitationId ? null : current
+        );
+      }, 2000);
+    }
+  }
+
+  async function handleCopyCreatedLink() {
+    if (!createdInviteLink) return;
+    if (await copyTextToClipboard(createdInviteLink)) {
+      setCopiedCreatedLink(true);
+      setTimeout(() => setCopiedCreatedLink(false), 2000);
+    }
   }
 
   return (
@@ -291,7 +422,23 @@ function InvitePeopleSection({
         Invite people
       </h4>
 
-      {/* Add member form */}
+      {/* Empty-state explanation when no unadded workspace members remain */}
+      {hasNoAvailableMembers && (
+        <p
+          className="mt-1.5 text-xs leading-relaxed"
+          style={{ color: 'var(--text-secondary)' }}
+        >
+          {isAdmin
+            ? isSoloWorkspace
+              ? "You're the only member in this workspace. Invite a new collaborator by email."
+              : 'All current workspace members already have access. Invite a new collaborator by email.'
+            : isSoloWorkspace
+              ? "You're the only member in this workspace. Workspace admins manage new member invitations — use Share link below for external read-only sharing."
+              : 'All workspace members already have access. Workspace admins manage new member invitations — use Share link below for external read-only sharing.'}
+        </p>
+      )}
+
+      {/* Existing workspace member picker */}
       {availableMembers.length > 0 && (
         <div className="mt-2.5 flex flex-wrap items-center gap-2">
           <div className="relative min-w-[140px] flex-1">
@@ -366,12 +513,178 @@ function InvitePeopleSection({
       )}
 
       {addPermission.error && (
-        <p className="mt-1 text-xs text-red-600">
+        <p className="mt-1 text-xs text-[var(--error-text)]">
           {formatTrpcError(addPermission.error)}
         </p>
       )}
 
-      {/* Existing permissions */}
+      {/* Toggle to invite someone outside the workspace when members are still available */}
+      {isAdmin && availableMembers.length > 0 && !showEmailForm && (
+        <button
+          type="button"
+          onClick={() => setShowEmailForm(true)}
+          className="mt-2 inline-flex items-center gap-1 text-xs font-medium transition-colors hover:underline"
+          style={{ color: 'var(--accent)' }}
+        >
+          <Mail className="h-3.5 w-3.5" />
+          Invite someone new by email
+        </button>
+      )}
+
+      {/* Inline email invitation form (admins/owners only) */}
+      {shouldShowEmailForm && (
+        <form onSubmit={handleInviteSubmit} className="mt-2.5 space-y-2">
+          <div className="flex flex-wrap items-center gap-2 sm:flex-nowrap">
+            <input
+              type="email"
+              autoComplete="email"
+              value={inviteEmail}
+              onChange={(e) => {
+                setInviteEmail(e.target.value);
+                setPendingConflict(null);
+              }}
+              placeholder="name@company.com"
+              aria-label="Collaborator email"
+              className="min-w-[140px] flex-1 px-3 py-1.5 text-sm focus:outline-none focus:ring-1 sm:min-w-0"
+              style={{
+                border: '1px solid var(--border-mid)',
+                borderRadius: 'var(--radius-md)',
+                backgroundColor: 'var(--bg-primary)',
+                color: 'var(--text-primary)',
+              }}
+            />
+
+            <div className="relative shrink-0">
+              <select
+                value={inviteLevel}
+                onChange={(e) =>
+                  setInviteLevel(e.target.value as 'editor' | 'viewer')
+                }
+                aria-label="Invited collaborator role"
+                className="max-w-[165px] appearance-none truncate px-2.5 py-1.5 pr-7 text-sm focus:outline-none focus:ring-1"
+                style={{
+                  border: '1px solid var(--border-mid)',
+                  borderRadius: 'var(--radius-md)',
+                  backgroundColor: 'var(--bg-primary)',
+                  color: 'var(--text-primary)',
+                }}
+              >
+                <option value="viewer">Viewer (read &amp; comment)</option>
+                <option value="editor">Editor</option>
+              </select>
+              <ChevronDown
+                className="pointer-events-none absolute right-1.5 top-1/2 h-3 w-3 -translate-y-1/2"
+                style={{ color: 'var(--text-tertiary)' }}
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={!inviteEmail.trim() || inviteToPage.isPending}
+              className="inline-flex shrink-0 items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-white transition-colors disabled:opacity-50"
+              style={{
+                backgroundColor: 'var(--accent)',
+                borderRadius: 'var(--radius-md)',
+              }}
+            >
+              {inviteToPage.isPending ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                'Send invite'
+              )}
+            </button>
+          </div>
+
+          {inviteToPage.error && !pendingConflict && (
+            <p className="text-xs text-[var(--text-danger)]" role="alert">
+              {formatTrpcError(inviteToPage.error)}
+            </p>
+          )}
+
+          {pendingConflict && (
+            <div
+              role="alert"
+              className="rounded-md border border-amber-300 bg-[var(--amber-bg)] p-2.5 text-xs text-[var(--amber-text)]"
+            >
+              <p className="font-medium">
+                {pendingConflict.message} ({pendingConflict.email}).
+              </p>
+              <p className="mt-1 opacity-90">
+                Replacing it will generate a new invite link and attach this
+                page&apos;s access level, or manage invitations in{' '}
+                <Link
+                  href={`/${workspaceSlug}/settings`}
+                  className="underline hover:opacity-80"
+                >
+                  workspace settings
+                </Link>
+                .
+              </p>
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    inviteToPage.mutate({
+                      workspaceId,
+                      pageId,
+                      email: pendingConflict.email,
+                      level: pendingConflict.level,
+                      replaceExisting: true,
+                    })
+                  }
+                  disabled={inviteToPage.isPending}
+                  className="rounded-md px-2.5 py-1 text-xs font-medium text-white disabled:opacity-50"
+                  style={{ backgroundColor: 'var(--accent)' }}
+                >
+                  Replace existing invite
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPendingConflict(null);
+                    inviteToPage.reset();
+                  }}
+                  className="rounded-md border px-2.5 py-1 text-xs font-medium"
+                  style={{
+                    borderColor: 'var(--border-mid)',
+                    backgroundColor: 'var(--bg-primary)',
+                    color: 'var(--text-primary)',
+                  }}
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
+
+          {createdInviteLink && (
+            <div className="flex items-center justify-between gap-2 rounded-md border border-green-300 bg-green-50 px-3 py-2 text-xs text-green-800 dark:border-green-900/60 dark:bg-green-950/30 dark:text-green-300">
+              <span className="truncate">
+                Invite created. Share the link with your collaborator.
+              </span>
+              <button
+                type="button"
+                onClick={handleCopyCreatedLink}
+                className="inline-flex shrink-0 items-center gap-1 rounded border border-green-300 px-2 py-0.5 font-medium hover:bg-green-100 dark:border-green-800 dark:hover:bg-green-900/40"
+              >
+                {copiedCreatedLink ? (
+                  <>
+                    <Check className="h-3 w-3" />
+                    Copied
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3 w-3" />
+                    Copy link
+                  </>
+                )}
+              </button>
+            </div>
+          )}
+        </form>
+      )}
+
+      {/* Existing permissions & pending invitations */}
       {permissionsLoading && (
         <div className="flex justify-center py-3">
           <Loader2
@@ -381,29 +694,29 @@ function InvitePeopleSection({
         </div>
       )}
 
-      {permissions && permissions.length > 0 && (
-        <div className="mt-3 space-y-1.5">
-          {permissions.map((perm) => {
+      {hasCollaboratorRows && (
+        <div
+          className="mt-3 divide-y rounded-lg border"
+          style={{ borderColor: 'var(--border-weak)' }}
+        >
+          {permissions?.map((perm) => {
             const label = perm.name || perm.email;
             const isConfirming = confirmingRemoveId === perm.id;
             return (
               <div
                 key={perm.id}
-                className="flex flex-wrap items-center gap-2 px-3 py-1.5"
-                style={{
-                  border: '1px solid var(--border-weak)',
-                  borderRadius: 'var(--radius-md)',
-                }}
+                className="flex flex-wrap items-center gap-2.5 px-3 py-2"
+                style={{ borderColor: 'var(--border-weak)' }}
               >
                 {perm.avatarUrl ? (
                   <img
                     src={perm.avatarUrl}
                     alt=""
-                    className="h-5 w-5 rounded-full"
+                    className="h-6 w-6 shrink-0 rounded-full"
                   />
                 ) : (
                   <div
-                    className="flex h-5 w-5 items-center justify-center rounded-full text-[10px] font-medium"
+                    className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-medium"
                     style={{
                       backgroundColor: 'var(--bg-tertiary)',
                       color: 'var(--text-secondary)',
@@ -413,7 +726,7 @@ function InvitePeopleSection({
                   </div>
                 )}
                 <span
-                  className="min-w-0 flex-1 truncate text-sm"
+                  className="min-w-0 flex-1 truncate text-sm font-medium"
                   style={{ color: 'var(--text-primary)' }}
                 >
                   {label}
@@ -459,7 +772,7 @@ function InvitePeopleSection({
                         })
                       }
                       disabled={removePermission.isPending}
-                      className="rounded px-2 py-1 text-xs font-medium text-red-600 hover:bg-red-50 disabled:opacity-50"
+                      className="rounded px-2 py-1 text-xs font-medium text-[var(--danger-text)] hover:bg-[var(--danger-bg-subtle)] disabled:opacity-50"
                     >
                       {removePermission.isPending ? 'Removing...' : 'Confirm'}
                     </button>
@@ -478,7 +791,7 @@ function InvitePeopleSection({
                     type="button"
                     onClick={() => setConfirmingRemoveId(perm.id)}
                     disabled={removePermission.isPending}
-                    className="rounded-md p-1 transition-colors hover:bg-red-50 hover:text-red-600 disabled:opacity-50"
+                    className="rounded-md p-1 transition-colors hover:bg-[var(--danger-bg-subtle)] hover:text-[var(--danger-text)] disabled:opacity-50"
                     style={{ color: 'var(--text-tertiary)' }}
                     title="Remove access"
                     aria-label={`Remove access for ${label}`}
@@ -489,7 +802,122 @@ function InvitePeopleSection({
               </div>
             );
           })}
+
+          {visiblePendingInvitations.map((inv) => {
+            const isConfirmingRevoke = confirmingRevokeId === inv.id;
+            const isCopied = copiedInviteId === inv.id;
+            return (
+              <div
+                key={inv.id}
+                className="flex flex-wrap items-center gap-2.5 px-3 py-2"
+                style={{ borderColor: 'var(--border-weak)' }}
+              >
+                <div
+                  className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border"
+                  style={{
+                    backgroundColor: 'var(--bg-secondary)',
+                    borderColor: 'var(--border-weak)',
+                    color: 'var(--text-tertiary)',
+                  }}
+                >
+                  <Mail className="h-3.5 w-3.5" />
+                </div>
+
+                <div className="flex min-w-0 flex-1 items-center gap-2">
+                  <span
+                    className="truncate text-sm"
+                    style={{ color: 'var(--text-primary)' }}
+                  >
+                    {inv.email}
+                  </span>
+                  <span
+                    className="shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-medium"
+                    style={{
+                      backgroundColor: 'var(--bg-secondary)',
+                      borderColor: 'var(--border-weak)',
+                      color: 'var(--text-secondary)',
+                    }}
+                  >
+                    Pending
+                  </span>
+                </div>
+
+                <span
+                  className="shrink-0 px-1 text-xs"
+                  style={{ color: 'var(--text-secondary)' }}
+                >
+                  {inv.level === 'editor' ? 'Editor' : 'Viewer'}
+                </span>
+
+                {inv.token && (
+                  <button
+                    type="button"
+                    onClick={() => handleCopyInviteLink(inv.id, inv.token!)}
+                    className="rounded-md p-1 transition-colors hover:bg-[var(--bg-secondary)]"
+                    style={{
+                      color: isCopied
+                        ? 'var(--teal-text)'
+                        : 'var(--text-tertiary)',
+                    }}
+                    title={isCopied ? 'Copied!' : 'Copy invite link'}
+                    aria-label={`Copy invite link for ${inv.email}`}
+                  >
+                    {isCopied ? (
+                      <Check className="h-3.5 w-3.5" />
+                    ) : (
+                      <Link2 className="h-3.5 w-3.5" />
+                    )}
+                  </button>
+                )}
+
+                {isConfirmingRevoke ? (
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        revokeInvitation.mutate({
+                          workspaceId,
+                          invitationId: inv.id,
+                        })
+                      }
+                      disabled={revokeInvitation.isPending}
+                      className="rounded px-2 py-1 text-xs font-medium text-[var(--text-danger)] hover:bg-red-50 disabled:opacity-50 dark:hover:bg-red-950/30"
+                    >
+                      {revokeInvitation.isPending ? 'Revoking...' : 'Confirm'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmingRevokeId(null)}
+                      disabled={revokeInvitation.isPending}
+                      className="rounded px-2 py-1 text-xs"
+                      style={{ color: 'var(--text-tertiary)' }}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmingRevokeId(inv.id)}
+                    disabled={revokeInvitation.isPending}
+                    className="rounded-md p-1 transition-colors hover:bg-red-50 hover:text-[var(--text-danger)] disabled:opacity-50 dark:hover:bg-red-950/30"
+                    style={{ color: 'var(--text-tertiary)' }}
+                    title="Revoke invite"
+                    aria-label={`Revoke invite for ${inv.email}`}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+            );
+          })}
         </div>
+      )}
+
+      {revokeInvitation.error && (
+        <p className="mt-1.5 text-xs text-[var(--text-danger)]" role="alert">
+          {formatTrpcError(revokeInvitation.error)}
+        </p>
       )}
     </div>
   );
@@ -712,7 +1140,7 @@ function CopyLinkSection({
       )}
 
       {createLink.error && (
-        <p className="mt-1.5 text-xs text-red-600">
+        <p className="mt-1.5 text-xs text-[var(--error-text)]">
           {formatTrpcError(createLink.error)}
         </p>
       )}
@@ -743,35 +1171,39 @@ function CopyLinkSection({
               >
                 <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
                   <span
-                    className="truncate font-mono text-[11px]"
-                    style={{ color: 'var(--text-secondary)' }}
+                    className="truncate text-xs font-medium"
+                    style={{ color: 'var(--text-primary)' }}
                   >
-                    /pub/link/{link.token.slice(0, 10)}…
+                    {link.createdAt
+                      ? `Share link · Created ${formatShortDate(link.createdAt)}`
+                      : 'Share link'}
                   </span>
                   {link.hasPassword && (
                     <span
-                      className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] font-medium"
+                      className="inline-flex shrink-0 items-center gap-0.5 rounded-full px-2 py-0.5 text-[11px] font-medium"
                       style={{
                         backgroundColor: 'var(--purple-bg)',
                         color: 'var(--purple-text)',
                       }}
                     >
-                      <Lock className="h-2.5 w-2.5" />
+                      <Lock className="h-2.5 w-2.5" aria-hidden="true" />
                       Password
                     </span>
                   )}
                   {link.expiresAt && (
                     <span
-                      className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px]"
+                      className="inline-flex shrink-0 items-center gap-0.5 rounded-full px-2 py-0.5 text-[11px]"
                       style={{
                         backgroundColor: 'var(--bg-primary)',
-                        color: expired ? '#d85a30' : 'var(--text-tertiary)',
+                        color: expired
+                          ? 'var(--danger-text)'
+                          : 'var(--text-tertiary)',
                       }}
                     >
-                      <Clock className="h-2.5 w-2.5" />
+                      <Clock className="h-2.5 w-2.5" aria-hidden="true" />
                       {expired
                         ? 'Expired'
-                        : `Exp ${new Date(link.expiresAt).toLocaleDateString()}`}
+                        : `Expires ${formatShortDate(link.expiresAt)}`}
                     </span>
                   )}
                 </div>
@@ -810,7 +1242,7 @@ function CopyLinkSection({
                           })
                         }
                         disabled={deleteLink.isPending}
-                        className="rounded px-1.5 py-0.5 text-[11px] font-medium text-red-600 hover:bg-red-50 disabled:opacity-50"
+                        className="rounded px-1.5 py-0.5 text-[11px] font-medium text-[var(--danger-text)] hover:bg-[var(--danger-bg-subtle)] disabled:opacity-50"
                       >
                         {deleteLink.isPending ? 'Removing...' : 'Confirm'}
                       </button>
@@ -829,7 +1261,7 @@ function CopyLinkSection({
                       onClick={() => setConfirmDeleteLinkId(link.id)}
                       aria-label="Delete share link"
                       title="Delete share link"
-                      className="rounded p-1 hover:bg-red-50 hover:text-red-600"
+                      className="rounded p-1 hover:bg-[var(--danger-bg-subtle)] hover:text-[var(--danger-text)]"
                       style={{ color: 'var(--text-tertiary)' }}
                     >
                       <Trash2 className="h-3.5 w-3.5" />
@@ -958,7 +1390,7 @@ function MakePublicSection({
               aria-label="Copy public URL"
             >
               {copied ? (
-                <Check className="h-3.5 w-3.5 text-green-600" />
+                <Check className="h-3.5 w-3.5 text-[var(--success-text)]" />
               ) : (
                 <Copy className="h-3.5 w-3.5" />
               )}
@@ -971,8 +1403,7 @@ function MakePublicSection({
                 type="button"
                 onClick={handleUnpublish}
                 disabled={deleteLink.isPending}
-                className="flex-1 rounded-md px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
-                style={{ backgroundColor: '#dc2626' }}
+                className="flex-1 rounded-md bg-[var(--danger)] px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-[var(--danger-hover)] disabled:opacity-50"
               >
                 {deleteLink.isPending ? 'Unpublishing...' : 'Confirm unpublish'}
               </button>
@@ -994,9 +1425,9 @@ function MakePublicSection({
               type="button"
               onClick={() => setConfirmUnpublish(true)}
               disabled={deleteLink.isPending}
-              className="mt-4 w-full px-4 py-2 text-sm font-medium text-red-600 hover:bg-red-50 disabled:opacity-50"
+              className="mt-4 w-full px-4 py-2 text-sm font-medium text-[var(--danger-text)] transition-colors hover:bg-[var(--danger-bg-subtle)] disabled:opacity-50"
               style={{
-                border: '1px solid var(--border-mid)',
+                border: '1px solid var(--danger-border)',
                 borderRadius: 'var(--radius-md)',
               }}
             >
@@ -1048,7 +1479,7 @@ function MakePublicSection({
           </button>
 
           {createLink.error && (
-            <p className="mt-1 text-xs text-red-600">
+            <p className="mt-1 text-xs text-[var(--error-text)]">
               {formatTrpcError(createLink.error)}
             </p>
           )}
