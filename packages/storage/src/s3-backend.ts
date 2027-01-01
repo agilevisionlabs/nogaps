@@ -28,6 +28,7 @@ export interface S3BackendOptions {
   accessKey: string;
   secretKey: string;
   region: string;
+  client?: S3Client;
 }
 
 interface StoredRevisionMeta {
@@ -39,6 +40,103 @@ interface StoredRevisionMeta {
 }
 
 const REVISION_ID_RE = /^[a-f0-9]+$/;
+
+const MAX_SHARED_S3_CLIENTS = 16;
+const GLOBAL_S3_CLIENT_POOL_KEY = '__nogapsSharedS3Clients__' as const;
+
+type GlobalWithS3ClientPool = typeof globalThis & {
+  [GLOBAL_S3_CLIENT_POOL_KEY]?: Map<string, S3Client>;
+};
+
+const moduleClientPool = new Map<string, S3Client>();
+
+function getSharedS3ClientPool(): Map<string, S3Client> {
+  if (process.env.NODE_ENV !== 'production') {
+    const g = globalThis as GlobalWithS3ClientPool;
+    if (!g[GLOBAL_S3_CLIENT_POOL_KEY]) {
+      g[GLOBAL_S3_CLIENT_POOL_KEY] = new Map<string, S3Client>();
+    }
+    return g[GLOBAL_S3_CLIENT_POOL_KEY];
+  }
+  return moduleClientPool;
+}
+
+function buildS3ClientPoolKey(
+  region: string,
+  endpoint: string,
+  accessKey: string,
+  secretKey: string
+): string {
+  const hasCredentials = Boolean(accessKey && secretKey);
+  const normalizedAccessKey = hasCredentials ? accessKey : '';
+  const secretHash = hasCredentials
+    ? createHash('sha256').update(secretKey).digest('hex')
+    : '';
+  return JSON.stringify([region, endpoint, normalizedAccessKey, secretHash]);
+}
+
+function getSharedS3Client(
+  region: string,
+  opts: Pick<S3BackendOptions, 'endpoint' | 'accessKey' | 'secretKey'>
+): S3Client {
+  const endpoint = opts.endpoint || '';
+  const pool = getSharedS3ClientPool();
+  const key = buildS3ClientPoolKey(
+    region,
+    endpoint,
+    opts.accessKey,
+    opts.secretKey
+  );
+
+  const existing = pool.get(key);
+  if (existing) {
+    // Refresh insertion order so eviction removes the least-recently-used client
+    pool.delete(key);
+    pool.set(key, existing);
+    return existing;
+  }
+
+  if (pool.size >= MAX_SHARED_S3_CLIENTS) {
+    const oldestKey = pool.keys().next().value;
+    if (oldestKey !== undefined) {
+      const evicted = pool.get(oldestKey);
+      pool.delete(oldestKey);
+      evicted?.destroy();
+    }
+  }
+
+  const client = new S3Client({
+    region,
+    ...(endpoint ? { endpoint, forcePathStyle: true } : {}),
+    ...(opts.accessKey && opts.secretKey
+      ? {
+          credentials: {
+            accessKeyId: opts.accessKey,
+            secretAccessKey: opts.secretKey,
+          },
+        }
+      : {}),
+  });
+
+  pool.set(key, client);
+  return client;
+}
+
+function clearClientPool(pool: Map<string, S3Client>): void {
+  const clients = [...pool.values()];
+  pool.clear();
+  for (const client of clients) {
+    client.destroy();
+  }
+}
+
+export function destroySharedS3Clients(): void {
+  clearClientPool(moduleClientPool);
+  const g = globalThis as GlobalWithS3ClientPool;
+  if (g[GLOBAL_S3_CLIENT_POOL_KEY]) {
+    clearClientPool(g[GLOBAL_S3_CLIENT_POOL_KEY]);
+  }
+}
 
 export class S3Backend implements StorageBackend {
   private readonly opts: S3BackendOptions;
@@ -52,21 +150,7 @@ export class S3Backend implements StorageBackend {
     this.bucket = opts.bucket;
     this.region = opts.region || 'us-east-1';
     this.basePrefix = normalizePrefix(opts.prefix);
-
-    this.client = new S3Client({
-      region: this.region,
-      ...(opts.endpoint
-        ? { endpoint: opts.endpoint, forcePathStyle: true }
-        : {}),
-      ...(opts.accessKey && opts.secretKey
-        ? {
-            credentials: {
-              accessKeyId: opts.accessKey,
-              secretAccessKey: opts.secretKey,
-            },
-          }
-        : {}),
-    });
+    this.client = opts.client ?? getSharedS3Client(this.region, opts);
   }
 
   async initialize(): Promise<void> {

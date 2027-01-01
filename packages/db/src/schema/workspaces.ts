@@ -59,6 +59,7 @@ export const workspaceMembers = pgTable(
   },
   (table) => [
     primaryKey({ columns: [table.workspaceId, table.userId] }),
+    index('workspace_members_user_id_idx').on(table.userId),
     check(
       'workspace_members_role_check',
       sql`${table.role} IN ('owner', 'admin', 'member', 'guest')`
@@ -98,6 +99,8 @@ export const workspaceInvitations = pgTable(
     invitedBy: uuid('invited_by').references(() => users.id, {
       onDelete: 'set null',
     }),
+    targetPageId: uuid('target_page_id'),
+    targetPageLevel: text('target_page_level'),
     expiresAt: timestamp('expires_at', {
       withTimezone: true,
       mode: 'date',
@@ -113,9 +116,21 @@ export const workspaceInvitations = pgTable(
   (table) => [
     index('workspace_invitations_workspace_id_idx').on(table.workspaceId),
     index('workspace_invitations_email_idx').on(table.email),
+    index('workspace_invitations_target_page_id_idx').on(
+      table.workspaceId,
+      table.targetPageId
+    ),
     check(
       'workspace_invitations_role_check',
       sql`${table.role} IN ('admin', 'member', 'guest')`
+    ),
+    check(
+      'workspace_invitations_target_page_level_check',
+      sql`${table.targetPageLevel} IS NULL OR ${table.targetPageLevel} IN ('editor', 'viewer')`
+    ),
+    check(
+      'workspace_invitations_target_page_pair_check',
+      sql`${table.targetPageId} IS NULL OR ${table.targetPageLevel} IS NOT NULL`
     ),
   ]
 );

@@ -85,6 +85,11 @@ export const webhookDeliveries = pgTable(
     index('webhook_deliveries_workspace_id_idx').on(table.workspaceId),
     index('webhook_deliveries_endpoint_id_idx').on(table.webhookEndpointId),
     index('webhook_deliveries_event_id_idx').on(table.eventId),
+    index('webhook_deliveries_workspace_id_endpoint_id_delivered_at_idx').on(
+      table.workspaceId,
+      table.webhookEndpointId,
+      table.deliveredAt.desc().nullsFirst()
+    ),
     foreignKey({
       name: 'webhook_deliveries_workspace_endpoint_fk',
       columns: [table.workspaceId, table.webhookEndpointId],

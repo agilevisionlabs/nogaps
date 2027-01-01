@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useRef, useState } from 'react';
 import { trpc } from '@/lib/trpc';
+import { formatTrpcError } from '@/lib/format-error';
 import { cn } from '@/lib/cn';
 import { FormField } from '@/components/ui/form-field';
 import {
@@ -263,7 +264,11 @@ export function CommentThread({
               <FormField
                 label="Edit comment"
                 layout="compact"
-                error={updateComment.error?.message}
+                error={
+                  updateComment.error
+                    ? formatTrpcError(updateComment.error)
+                    : undefined
+                }
               >
                 {(controlProps) => (
                   <textarea
@@ -339,7 +344,7 @@ export function CommentThread({
                     ? 'var(--accent-light)'
                     : 'transparent',
                   color: thumbsReaction?.reactedByMe
-                    ? 'var(--accent)'
+                    ? 'var(--accent-text)'
                     : 'var(--text-tertiary)',
                 }}
               >
@@ -363,7 +368,7 @@ export function CommentThread({
                       ? 'var(--accent-light)'
                       : 'var(--bg-secondary)',
                     color: r.reactedByMe
-                      ? 'var(--accent)'
+                      ? 'var(--accent-text)'
                       : 'var(--text-secondary)',
                   }}
                 >
@@ -448,7 +453,7 @@ export function CommentThread({
                         })
                       }
                       disabled={deleteComment.isPending}
-                      className="rounded px-1.5 py-0.5 text-xs font-medium text-red-600 hover:bg-red-50 disabled:opacity-50"
+                      className="rounded px-1.5 py-0.5 text-xs font-medium text-[var(--danger-text)] hover:bg-[var(--danger-bg-subtle)] disabled:opacity-50"
                     >
                       {deleteComment.isPending
                         ? 'Deleting...'
@@ -470,7 +475,7 @@ export function CommentThread({
                     onClick={() => setConfirmingDelete(true)}
                     disabled={deleteComment.isPending}
                     aria-label="Delete comment"
-                    className="flex items-center gap-1 text-xs hover:text-red-600"
+                    className="flex items-center gap-1 text-xs hover:text-[var(--danger-text)]"
                     style={{ color: 'var(--text-tertiary)' }}
                   >
                     <Trash2 className="h-3 w-3" />
@@ -488,7 +493,11 @@ export function CommentThread({
           <FormField
             label="Reply"
             layout="compact"
-            error={createComment.error?.message}
+            error={
+              createComment.error
+                ? formatTrpcError(createComment.error)
+                : undefined
+            }
           >
             {(controlProps) => (
               <textarea

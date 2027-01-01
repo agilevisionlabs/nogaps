@@ -3,6 +3,7 @@ import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { pages } from '@nogaps/db';
+import { stripMarkdownForExcerpt } from '@nogaps/markdown';
 
 import {
   buildAccessiblePagesFilter,
@@ -16,6 +17,7 @@ import {
   errorText,
   jsonText,
   runWithWorkspace,
+  runWithWorkspaceSession,
   slugifyTitle,
 } from '../runtime';
 
@@ -104,24 +106,39 @@ export function registerPageTools(server: McpServer) {
       annotations: { readOnlyHint: true },
     },
     async ({ id }, { authInfo }) =>
-      runWithWorkspace(
+      runWithWorkspaceSession(
         authInfo,
-        async ({ workspaceId, userId, userRole, storage }) => {
-          let page;
-          try {
-            ({ page } = await requirePageAccessById({
-              workspaceId,
-              userId,
-              userRole,
-              pageId: id,
-              action: 'view_page',
-            }));
-          } catch (error) {
-            return errorText(formatAccessError(error, 'Page not found'));
-          }
+        async ({
+          workspaceId,
+          userId,
+          userRole,
+          withDb,
+          getWorkspace,
+          storage,
+        }) => {
+          const lookup = await withDb(async (db) => {
+            const workspace = await getWorkspace(db);
+            try {
+              const { page } = await requirePageAccessById({
+                workspaceId,
+                userId,
+                userRole,
+                pageId: id,
+                action: 'view_page',
+              });
+              return { ok: true as const, page, workspace };
+            } catch (error) {
+              return {
+                ok: false as const,
+                error: errorText(formatAccessError(error, 'Page not found')),
+              };
+            }
+          });
+          if (!lookup.ok) return lookup.error;
 
+          const { page, workspace } = lookup;
           const { parsePage } = await import('@nogaps/markdown');
-          const raw = await storage().readFile(page.filePath);
+          const raw = await storage(workspace).readFile(page.filePath);
           const parsed = parsePage(raw.toString('utf-8'));
 
           return jsonText({
@@ -154,64 +171,80 @@ export function registerPageTools(server: McpServer) {
       },
     },
     async ({ title, spaceId, parentPageId, content }, { authInfo }) =>
-      runWithWorkspace(
+      runWithWorkspaceSession(
         authInfo,
         async ({
-          db,
           workspaceId,
           userId,
           userName,
           userEmail,
           userRole,
+          withDb,
+          getWorkspace,
           storage,
           emit,
         }) => {
-          let space;
-          try {
-            if (parentPageId) {
-              const parent = await requirePageAccessById({
-                workspaceId,
-                userId,
-                userRole,
-                pageId: parentPageId,
-                action: 'edit_page',
-              });
-              if (parent.space.id !== spaceId) {
-                return errorText('Parent page must belong to the same space');
+          const prep = await withDb(async (db) => {
+            const workspace = await getWorkspace(db);
+            let space;
+            try {
+              if (parentPageId) {
+                const parent = await requirePageAccessById({
+                  workspaceId,
+                  userId,
+                  userRole,
+                  pageId: parentPageId,
+                  action: 'edit_page',
+                });
+                if (parent.space.id !== spaceId) {
+                  return {
+                    ok: false as const,
+                    error: errorText(
+                      'Parent page must belong to the same space'
+                    ),
+                  };
+                }
+                space = parent.space;
+              } else {
+                ({ space } = await requireSpaceAccess({
+                  workspaceId,
+                  userId,
+                  userRole,
+                  spaceId,
+                  action: 'edit_page',
+                }));
               }
-              space = parent.space;
-            } else {
-              ({ space } = await requireSpaceAccess({
-                workspaceId,
-                userId,
-                userRole,
-                spaceId,
-                action: 'edit_page',
-              }));
+            } catch (error) {
+              return {
+                ok: false as const,
+                error: errorText(
+                  formatAccessError(error, 'Unable to authorize page creation')
+                ),
+              };
             }
-          } catch (error) {
-            return errorText(
-              formatAccessError(error, 'Unable to authorize page creation')
-            );
-          }
 
-          const baseSlug = slugifyTitle(title);
-          let filePath = `${space.gitPath}/${baseSlug}.md`;
-          const existingRows = await db
-            .select({ filePath: pages.filePath })
-            .from(pages)
-            .where(eq(pages.workspaceId, workspaceId));
-          const existingPaths = new Set(existingRows.map((r) => r.filePath));
-          if (existingPaths.has(filePath)) {
-            let counter = 2;
-            while (
-              existingPaths.has(`${space.gitPath}/${baseSlug}-${counter}.md`)
-            ) {
-              counter++;
+            const baseSlug = slugifyTitle(title);
+            let filePath = `${space.gitPath}/${baseSlug}.md`;
+            const existingRows = await db
+              .select({ filePath: pages.filePath })
+              .from(pages)
+              .where(eq(pages.workspaceId, workspaceId));
+            const existingPaths = new Set(existingRows.map((r) => r.filePath));
+            if (existingPaths.has(filePath)) {
+              let counter = 2;
+              while (
+                existingPaths.has(`${space.gitPath}/${baseSlug}-${counter}.md`)
+              ) {
+                counter++;
+              }
+              filePath = `${space.gitPath}/${baseSlug}-${counter}.md`;
             }
-            filePath = `${space.gitPath}/${baseSlug}-${counter}.md`;
-          }
 
+            return { ok: true as const, filePath, workspace };
+          });
+          if (!prep.ok) return prep.error;
+
+          const { filePath, workspace } = prep;
           const authorName = userName || 'MCP';
           const { serializePage } = await import('@nogaps/markdown');
           const serialized = serializePage(
@@ -219,7 +252,7 @@ export function registerPageTools(server: McpServer) {
             content
           );
 
-          const revision = await storage().writeFile(
+          const revision = await storage(workspace).writeFile(
             filePath,
             Buffer.from(serialized, 'utf-8'),
             {
@@ -230,20 +263,24 @@ export function registerPageTools(server: McpServer) {
             }
           );
 
-          const [page] = await db
-            .insert(pages)
-            .values({
-              workspaceId,
-              spaceId,
-              parentPageId: parentPageId ?? null,
-              filePath,
-              title,
-              lastRevisionId: revision.id,
-              lastModifiedAt: new Date(),
-              lastModifiedBy: userId,
-              contentTsv: sql`to_tsvector('english', ${title} || ' ' || ${content})`,
-            })
-            .returning();
+          const page = await withDb(async (db) => {
+            const [row] = await db
+              .insert(pages)
+              .values({
+                workspaceId,
+                spaceId,
+                parentPageId: parentPageId ?? null,
+                filePath,
+                title,
+                lastRevisionId: revision.id,
+                lastModifiedAt: new Date(),
+                lastModifiedBy: userId,
+                contentTsv: sql`to_tsvector('english', ${title} || ' ' || ${content})`,
+                contentPlain: stripMarkdownForExcerpt(content),
+              })
+              .returning();
+            return row;
+          });
 
           emit({
             type: 'page.created',
@@ -272,35 +309,44 @@ export function registerPageTools(server: McpServer) {
       },
     },
     async ({ id, title, content }, { authInfo }) =>
-      runWithWorkspace(
+      runWithWorkspaceSession(
         authInfo,
         async ({
-          db,
           workspaceId,
           userId,
           userName,
           userEmail,
           userRole,
+          withDb,
+          getWorkspace,
           storage,
           emit,
         }) => {
-          let page;
-          try {
-            ({ page } = await requirePageAccessById({
-              workspaceId,
-              userId,
-              userRole,
-              pageId: id,
-              action: 'edit_page',
-            }));
-          } catch (error) {
-            return errorText(
-              formatAccessError(error, 'Unable to authorize page update')
-            );
-          }
+          const lookup = await withDb(async (db) => {
+            const workspace = await getWorkspace(db);
+            try {
+              const { page } = await requirePageAccessById({
+                workspaceId,
+                userId,
+                userRole,
+                pageId: id,
+                action: 'edit_page',
+              });
+              return { ok: true as const, page, workspace };
+            } catch (error) {
+              return {
+                ok: false as const,
+                error: errorText(
+                  formatAccessError(error, 'Unable to authorize page update')
+                ),
+              };
+            }
+          });
+          if (!lookup.ok) return lookup.error;
 
+          const { page, workspace } = lookup;
           const { parsePage, serializePage } = await import('@nogaps/markdown');
-          const existingRaw = await storage().readFile(page.filePath);
+          const existingRaw = await storage(workspace).readFile(page.filePath);
           const existingParsed = parsePage(existingRaw.toString('utf-8'));
 
           const authorName = userName || 'MCP';
@@ -319,7 +365,7 @@ export function registerPageTools(server: McpServer) {
             newContent
           );
 
-          const revision = await storage().writeFile(
+          const revision = await storage(workspace).writeFile(
             page.filePath,
             Buffer.from(serialized, 'utf-8'),
             {
@@ -330,17 +376,21 @@ export function registerPageTools(server: McpServer) {
             }
           );
 
-          const [updated] = await db
-            .update(pages)
-            .set({
-              title: newTitle,
-              lastRevisionId: revision.id,
-              lastModifiedAt: new Date(),
-              lastModifiedBy: userId,
-              contentTsv: sql`to_tsvector('english', ${newTitle} || ' ' || ${newContent})`,
-            })
-            .where(and(eq(pages.id, id), eq(pages.workspaceId, workspaceId)))
-            .returning();
+          const updated = await withDb(async (db) => {
+            const [row] = await db
+              .update(pages)
+              .set({
+                title: newTitle,
+                lastRevisionId: revision.id,
+                lastModifiedAt: new Date(),
+                lastModifiedBy: userId,
+                contentTsv: sql`to_tsvector('english', ${newTitle} || ' ' || ${newContent})`,
+                contentPlain: stripMarkdownForExcerpt(newContent),
+              })
+              .where(and(eq(pages.id, id), eq(pages.workspaceId, workspaceId)))
+              .returning();
+            return row;
+          });
 
           await notifyCollabDocReset(workspaceId, page.filePath);
           await revalidatePublishedSlugsForPage(id);
@@ -392,35 +442,44 @@ export function registerPageTools(server: McpServer) {
       },
     },
     async ({ id, edits, title }, { authInfo }) =>
-      runWithWorkspace(
+      runWithWorkspaceSession(
         authInfo,
         async ({
-          db,
           workspaceId,
           userId,
           userName,
           userEmail,
           userRole,
+          withDb,
+          getWorkspace,
           storage,
           emit,
         }) => {
-          let page;
-          try {
-            ({ page } = await requirePageAccessById({
-              workspaceId,
-              userId,
-              userRole,
-              pageId: id,
-              action: 'edit_page',
-            }));
-          } catch (error) {
-            return errorText(
-              formatAccessError(error, 'Unable to authorize page patch')
-            );
-          }
+          const lookup = await withDb(async (db) => {
+            const workspace = await getWorkspace(db);
+            try {
+              const { page } = await requirePageAccessById({
+                workspaceId,
+                userId,
+                userRole,
+                pageId: id,
+                action: 'edit_page',
+              });
+              return { ok: true as const, page, workspace };
+            } catch (error) {
+              return {
+                ok: false as const,
+                error: errorText(
+                  formatAccessError(error, 'Unable to authorize page patch')
+                ),
+              };
+            }
+          });
+          if (!lookup.ok) return lookup.error;
 
+          const { page, workspace } = lookup;
           const { parsePage, serializePage } = await import('@nogaps/markdown');
-          const existingRaw = await storage().readFile(page.filePath);
+          const existingRaw = await storage(workspace).readFile(page.filePath);
           const existingParsed = parsePage(existingRaw.toString('utf-8'));
 
           const patched = applyPagePatches(existingParsed.content, edits);
@@ -443,7 +502,7 @@ export function registerPageTools(server: McpServer) {
             patched.content
           );
 
-          const revision = await storage().writeFile(
+          const revision = await storage(workspace).writeFile(
             page.filePath,
             Buffer.from(serialized, 'utf-8'),
             {
@@ -454,17 +513,21 @@ export function registerPageTools(server: McpServer) {
             }
           );
 
-          const [updated] = await db
-            .update(pages)
-            .set({
-              title: newTitle,
-              lastRevisionId: revision.id,
-              lastModifiedAt: new Date(),
-              lastModifiedBy: userId,
-              contentTsv: sql`to_tsvector('english', ${newTitle} || ' ' || ${patched.content})`,
-            })
-            .where(and(eq(pages.id, id), eq(pages.workspaceId, workspaceId)))
-            .returning();
+          const updated = await withDb(async (db) => {
+            const [row] = await db
+              .update(pages)
+              .set({
+                title: newTitle,
+                lastRevisionId: revision.id,
+                lastModifiedAt: new Date(),
+                lastModifiedBy: userId,
+                contentTsv: sql`to_tsvector('english', ${newTitle} || ' ' || ${patched.content})`,
+                contentPlain: stripMarkdownForExcerpt(patched.content),
+              })
+              .where(and(eq(pages.id, id), eq(pages.workspaceId, workspaceId)))
+              .returning();
+            return row;
+          });
 
           await notifyCollabDocReset(workspaceId, page.filePath);
           await revalidatePublishedSlugsForPage(id);
@@ -496,43 +559,59 @@ export function registerPageTools(server: McpServer) {
       annotations: { destructiveHint: true },
     },
     async ({ id }, { authInfo }) =>
-      runWithWorkspace(
+      runWithWorkspaceSession(
         authInfo,
-        async ({ db, workspaceId, userId, userRole, emit }) => {
-          let page;
-          try {
-            ({ page } = await requirePageAccessById({
-              workspaceId,
-              userId,
-              userRole,
-              pageId: id,
-              action: 'delete_page',
-            }));
-          } catch (error) {
-            return errorText(
-              formatAccessError(error, 'Unable to authorize page deletion')
-            );
-          }
+        async ({
+          workspaceId,
+          userId,
+          userRole,
+          withDb,
+          getWorkspace,
+          emit,
+        }) => {
+          const deletion = await withDb(async (db) => {
+            await getWorkspace(db);
+            let page;
+            try {
+              ({ page } = await requirePageAccessById({
+                workspaceId,
+                userId,
+                userRole,
+                pageId: id,
+                action: 'delete_page',
+              }));
+            } catch (error) {
+              return {
+                ok: false as const,
+                error: errorText(
+                  formatAccessError(error, 'Unable to authorize page deletion')
+                ),
+              };
+            }
 
-          await db
-            .update(pages)
-            .set({ deletedAt: new Date() })
-            .where(
-              and(
-                eq(pages.id, id),
-                eq(pages.workspaceId, workspaceId),
-                isNull(pages.deletedAt)
-              )
-            );
+            await db
+              .update(pages)
+              .set({ deletedAt: new Date() })
+              .where(
+                and(
+                  eq(pages.id, id),
+                  eq(pages.workspaceId, workspaceId),
+                  isNull(pages.deletedAt)
+                )
+              );
+
+            return { ok: true as const, page };
+          });
+          if (!deletion.ok) return deletion.error;
 
           await revalidatePublishedSlugsForPage(id);
 
           emit({
             type: 'page.deleted',
-            data: { id: page.id, title: page.title },
+            data: { id: deletion.page.id, title: deletion.page.title },
           });
 
-          return jsonText({ success: true, id: page.id });
+          return jsonText({ success: true, id: deletion.page.id });
         }
       )
   );

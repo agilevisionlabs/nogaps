@@ -633,7 +633,7 @@ function SpaceMembersPanel({
                     <button
                       type="button"
                       onClick={() => setConfirmRevokeId(member.userId)}
-                      className="rounded p-1 text-[var(--text-tertiary)] hover:bg-[var(--bg-tertiary)] hover:text-red-600"
+                      className="rounded p-1 text-[var(--text-tertiary)] hover:bg-[var(--danger-bg-subtle)] hover:text-[var(--danger-text)]"
                       title="Revoke space access"
                       aria-label={`Revoke space access for ${label}`}
                     >
@@ -865,7 +865,7 @@ function MembersSection({
                       <button
                         type="button"
                         onClick={() => setConfirmRemoveMemberId(member.id)}
-                        className="rounded p-1 text-[var(--text-tertiary)] hover:bg-[var(--bg-secondary)] hover:text-red-600"
+                        className="rounded p-1 text-[var(--text-tertiary)] hover:bg-[var(--danger-bg-subtle)] hover:text-[var(--danger-text)]"
                         title="Remove member"
                         aria-label={`Remove ${displayName}`}
                       >
@@ -1173,7 +1173,7 @@ function InviteMemberForm({
         {pendingConflict && (
           <div
             role="alert"
-            className="mt-3 rounded-md border border-amber-300 bg-[var(--amber-bg)] p-3 text-xs text-[var(--amber-text)]"
+            className="mt-3 rounded-md border border-[var(--warning-border)] bg-[var(--warning-bg)] p-3 text-xs text-[var(--warning-text)]"
           >
             <p className="font-medium">
               {pendingConflict.message} ({pendingConflict.email}).

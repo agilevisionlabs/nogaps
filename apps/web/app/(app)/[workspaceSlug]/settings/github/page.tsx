@@ -127,14 +127,15 @@ export default function GithubIntegrationSettingsPage() {
 
 function UnsupportedStorageNotice() {
   return (
-    <div className="mt-6 rounded-lg border border-amber-300 bg-[var(--amber-bg)] p-5">
-      <h2 className="flex items-center gap-2 text-sm font-medium text-[var(--amber-text)]">
+    <div className="mt-6 rounded-lg border border-[var(--warning-border)] bg-[var(--warning-bg)] p-5">
+      <h2 className="flex items-center gap-2 text-sm font-medium text-[var(--warning-text)]">
         <AlertCircle className="h-4 w-4" />
         Not available for this workspace
       </h2>
-      <p className="mt-2 text-sm text-[var(--amber-text)] opacity-90">
-        GitHub sync requires a git-backed workspace. This workspace uses S3
-        storage. Contact support to migrate.
+      <p className="mt-2 text-sm text-[var(--warning-text)] opacity-90">
+        GitHub sync isn&apos;t available with this workspace&apos;s current
+        configuration. Contact your workspace administrator for help enabling
+        it.
       </p>
     </div>
   );
@@ -316,7 +317,7 @@ function ConnectForm({ workspaceId }: { workspaceId: string }) {
           <p
             id={connectErrorId}
             role="alert"
-            className="mt-2 text-xs text-red-600 dark:text-red-400"
+            className="mt-2 text-xs text-[var(--error-text)]"
           >
             {formatTrpcError(connect.error)}
           </p>
@@ -501,14 +502,14 @@ function StatusCard({
 
           {confirmDisconnect ? (
             <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs text-red-600 dark:text-red-400">
+              <span className="text-xs text-[var(--danger-text)]">
                 Disconnect?
               </span>
               <button
                 type="button"
                 onClick={() => disconnect.mutate({ workspaceId })}
                 disabled={disconnect.isPending}
-                className="inline-flex items-center gap-1.5 rounded-md bg-red-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-red-700 disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 rounded-md bg-[var(--danger)] px-3 py-1.5 text-xs font-medium text-white hover:bg-[var(--danger-hover)] disabled:opacity-50"
               >
                 {disconnect.isPending ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -529,7 +530,7 @@ function StatusCard({
             <button
               type="button"
               onClick={() => setConfirmDisconnect(true)}
-              className="inline-flex items-center gap-1.5 rounded-md border border-red-300 px-3 py-1.5 text-xs font-medium text-red-600 hover:bg-red-50 dark:border-red-900/60 dark:text-red-400 dark:hover:bg-red-950/30"
+              className="inline-flex items-center gap-1.5 rounded-md border border-[var(--danger-border)] px-3 py-1.5 text-xs font-medium text-[var(--danger-text)] hover:bg-[var(--danger-bg-subtle)]"
             >
               <Trash2 className="h-3.5 w-3.5" />
               Disconnect
@@ -538,19 +539,19 @@ function StatusCard({
         </div>
 
         {(update.error || syncNow.error || disconnect.error) && (
-          <p className="mt-3 text-xs text-red-600 dark:text-red-400">
+          <p className="mt-3 text-xs text-[var(--error-text)]">
             {formatTrpcError(update.error ?? syncNow.error ?? disconnect.error)}
           </p>
         )}
 
         {integration.lastSyncStatus === 'failed' &&
           integration.lastSyncError && (
-            <div className="mt-4 rounded-md border border-red-300 bg-red-50 p-3 dark:border-red-900/60 dark:bg-red-950/40">
-              <p className="text-xs font-medium text-red-800 dark:text-red-300">
+            <div className="mt-4 rounded-md border border-[var(--error-border)] bg-[var(--error-bg)] p-3">
+              <p className="text-xs font-medium text-[var(--error-text)]">
                 Last sync failed
               </p>
               <div className="mt-1 w-full min-w-0 overflow-x-auto">
-                <pre className="whitespace-pre-wrap break-all text-xs text-red-700 dark:text-red-300">
+                <pre className="whitespace-pre-wrap break-all text-xs text-[var(--error-text)]">
                   {integration.lastSyncError}
                 </pre>
               </div>
@@ -600,7 +601,7 @@ function StatusBadge({
   }
   if (status === 'failed') {
     return (
-      <span className="inline-flex items-center gap-1 rounded-full bg-red-50 px-2 py-0.5 text-xs font-medium text-red-700 dark:bg-red-950/40 dark:text-red-300">
+      <span className="inline-flex items-center gap-1 rounded-full bg-[var(--error-bg)] px-2 py-0.5 text-xs font-medium text-[var(--error-text)]">
         <AlertCircle className="h-3 w-3" /> Failed
       </span>
     );
@@ -676,7 +677,7 @@ function RotateTokenForm({
         </button>
       </div>
       {rotate.error && (
-        <p className="mt-2 text-xs text-red-600 dark:text-red-400">
+        <p className="mt-2 text-xs text-[var(--error-text)]">
           {formatTrpcError(rotate.error)}
         </p>
       )}
@@ -705,9 +706,9 @@ function RecentRuns({ workspaceId }: { workspaceId: string }) {
           >
             <div className="flex flex-wrap items-center gap-2">
               {run.status === 'success' ? (
-                <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-green-600 dark:text-green-400" />
+                <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[var(--success-text)]" />
               ) : (
-                <AlertCircle className="h-3.5 w-3.5 shrink-0 text-red-600 dark:text-red-400" />
+                <AlertCircle className="h-3.5 w-3.5 shrink-0 text-[var(--error-text)]" />
               )}
               <span className="font-medium text-[var(--text-primary)]">
                 {run.status === 'success' ? 'Success' : 'Failed'}

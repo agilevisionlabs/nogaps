@@ -20,6 +20,8 @@ import {
   LogOut,
   Lock,
   ChevronsUpDown,
+  ChevronDown,
+  ChevronRight,
   Check,
   LayoutGrid,
 } from 'lucide-react';
@@ -202,7 +204,7 @@ export function Sidebar({
             onClick={() => updateCollapsed(false)}
             aria-label="Expand sidebar"
             aria-expanded={false}
-            className="flex items-center justify-center focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--accent)]"
+            className="flex items-center justify-center focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--accent-text)]"
             style={{
               width: 28,
               height: 28,
@@ -252,7 +254,7 @@ export function Sidebar({
                 type="button"
                 aria-label="Switch workspace"
                 aria-expanded={switcherOpen}
-                className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-1 py-1 text-left transition-colors hover:bg-[var(--bg-primary)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--accent)]"
+                className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-1 py-1 text-left transition-colors hover:bg-[var(--bg-primary)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--accent-text)]"
                 style={{
                   background: switcherOpen
                     ? 'var(--bg-primary)'
@@ -344,7 +346,7 @@ export function Sidebar({
                         {isCurrent && (
                           <Check
                             className="h-3.5 w-3.5 shrink-0"
-                            style={{ color: 'var(--accent)' }}
+                            style={{ color: 'var(--accent-text)' }}
                           />
                         )}
                       </Link>
@@ -405,7 +407,7 @@ export function Sidebar({
               onClick={() => updateCollapsed(true)}
               aria-label="Collapse sidebar"
               aria-expanded={true}
-              className="flex shrink-0 items-center justify-center focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--accent)]"
+              className="flex shrink-0 items-center justify-center focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--accent-text)]"
               style={{
                 width: 24,
                 height: 24,
@@ -434,7 +436,7 @@ export function Sidebar({
             type="button"
             onClick={() => openCommandPalette({ mode: 'search' })}
             aria-label="Quick search"
-            className="flex w-full items-center gap-2 text-left transition-colors hover:border-[var(--border-mid)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--accent)]"
+            className="flex w-full items-center gap-2 text-left transition-colors hover:border-[var(--border-mid)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--accent-text)]"
             style={{
               background: 'var(--bg-primary)',
               border: '0.5px solid var(--border-weak)',
@@ -579,7 +581,7 @@ export function Sidebar({
               <Link
                 href={`/${workspaceSlug}/settings`}
                 aria-label="Workspace settings"
-                className="flex items-center justify-center focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--accent)]"
+                className="flex items-center justify-center focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--accent-text)]"
                 style={{
                   width: 26,
                   height: 26,
@@ -605,7 +607,7 @@ export function Sidebar({
               type="button"
               onClick={() => signOut({ callbackUrl: '/login' })}
               aria-label="Sign out"
-              className="flex items-center justify-center focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--accent)]"
+              className="flex items-center justify-center focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--accent-text)]"
               style={{
                 width: 26,
                 height: 26,
@@ -719,7 +721,7 @@ function SpaceWithPages({
             : hovered
               ? 'var(--bg-primary)'
               : 'transparent',
-          outline: isOver ? '2px solid var(--accent)' : 'none',
+          outline: isOver ? '2px solid var(--accent-text)' : 'none',
           outlineOffset: -2,
         }}
         onMouseEnter={() => setHovered(true)}
@@ -745,12 +747,15 @@ function SpaceWithPages({
               border: 'none',
               padding: 0,
               cursor: 'pointer',
-              fontSize: 8,
               color: 'var(--text-tertiary)',
               marginRight: 4,
             }}
           >
-            {expanded ? '\u25BC' : '\u25B6'}
+            {expanded ? (
+              <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+            ) : (
+              <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+            )}
           </button>
         ) : (
           <span
@@ -1041,10 +1046,11 @@ function CreateSpaceButton({ workspaceId }: { workspaceId: string }) {
           type="submit"
           disabled={createSpace.isPending || !name.trim()}
           title={!name.trim() ? 'Enter a space name to create' : undefined}
+          className="transition-colors hover:bg-[var(--accent-hover)]"
           style={{
             borderRadius: 'var(--radius-sm)',
-            background: 'var(--text-primary)',
-            color: 'var(--bg-primary)',
+            background: 'var(--accent)',
+            color: '#ffffff',
             padding: '2px 8px',
             fontSize: 11,
             fontWeight: 500,
@@ -1075,7 +1081,7 @@ function CreateSpaceButton({ workspaceId }: { workspaceId: string }) {
         </button>
       </div>
       {createSpace.error && (
-        <p className="mt-1 text-xs text-red-600">
+        <p className="mt-1 text-xs text-[var(--error-text)]">
           {formatTrpcError(createSpace.error)}
         </p>
       )}

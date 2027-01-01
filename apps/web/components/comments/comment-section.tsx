@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { trpc } from '@/lib/trpc';
+import { formatTrpcError } from '@/lib/format-error';
 import { CommentThread } from './comment-thread';
 import { MessageSquare, Loader2 } from 'lucide-react';
 
@@ -88,7 +89,11 @@ export function CommentSection({
         </div>
       )}
 
-      {error && <p className="mt-4 text-sm text-red-600">{error.message}</p>}
+      {error && (
+        <p className="mt-4 text-sm text-[var(--error-text)]">
+          {formatTrpcError(error)}
+        </p>
+      )}
 
       {/* Comment threads */}
       {!isLoading && rootComments.length > 0 && (
@@ -145,8 +150,8 @@ export function CommentSection({
           </button>
         </div>
         {createComment.error && (
-          <p className="mt-1 text-xs text-red-600">
-            {createComment.error.message}
+          <p className="mt-1 text-xs text-[var(--error-text)]">
+            {formatTrpcError(createComment.error)}
           </p>
         )}
       </form>

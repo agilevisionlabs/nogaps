@@ -422,7 +422,7 @@ export function SearchDialog({
           {(isOverLimit || searchError || moveError) && (
             <div
               role="alert"
-              className="flex items-center gap-2 border-b px-4 py-2 text-xs text-red-600"
+              className="flex items-center gap-2 border-b px-4 py-2 text-xs text-[var(--error-text)]"
               style={{
                 borderColor: 'var(--border-weak)',
                 backgroundColor: 'var(--bg-secondary)',
@@ -558,7 +558,7 @@ export function SearchDialog({
                               activeIndex === flatIdx
                                 ? {
                                     backgroundColor: 'var(--accent-light)',
-                                    color: 'var(--accent)',
+                                    color: 'var(--accent-text)',
                                   }
                                 : { color: 'var(--text-primary)' }
                             }
@@ -568,7 +568,7 @@ export function SearchDialog({
                               style={{
                                 color:
                                   activeIndex === flatIdx
-                                    ? 'var(--accent)'
+                                    ? 'var(--accent-text)'
                                     : 'var(--text-tertiary)',
                               }}
                             />
@@ -592,7 +592,7 @@ export function SearchDialog({
                             {activeIndex === flatIdx && (
                               <CornerDownLeft
                                 className="h-3.5 w-3.5 flex-shrink-0"
-                                style={{ color: 'var(--accent)' }}
+                                style={{ color: 'var(--accent-text)' }}
                               />
                             )}
                           </button>
@@ -726,7 +726,7 @@ function SpaceResultItem({
           isActive
             ? {
                 backgroundColor: 'var(--accent-light)',
-                color: 'var(--accent)',
+                color: 'var(--accent-text)',
               }
             : { color: 'var(--text-primary)' }
         }
@@ -739,7 +739,7 @@ function SpaceResultItem({
           <Hash
             className="h-4 w-4 flex-shrink-0"
             style={{
-              color: isActive ? 'var(--accent)' : 'var(--text-tertiary)',
+              color: isActive ? 'var(--accent-text)' : 'var(--text-tertiary)',
             }}
           />
         )}
@@ -765,7 +765,7 @@ function SpaceResultItem({
         {isActive && (
           <CornerDownLeft
             className="h-3.5 w-3.5 flex-shrink-0"
-            style={{ color: 'var(--accent)' }}
+            style={{ color: 'var(--accent-text)' }}
           />
         )}
       </button>

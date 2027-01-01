@@ -1392,4 +1392,224 @@ describe('M1 UX Audit Remediation Contracts', () => {
       )
     );
   });
+
+  // ─── Inline Email Invitations with Pending Page Access ───────────────────
+
+  it('grants pending page permission on acceptInvite and acceptInviteById, enforces admin guard, handles conflicts, and skips deleted pages', async () => {
+    const owner = await createTestUser('page-inv-owner');
+    const member = await createTestUser('page-inv-member');
+    const inviteeByToken = await createTestUser('page-inv-token');
+    const inviteeById = await createTestUser('page-inv-byid');
+    const inviteeDeletedPage = await createTestUser('page-inv-deleted');
+    const inviteeRevoked = await createTestUser('page-inv-revoked');
+
+    const ws = await createTestWorkspace('page-inv', owner.id);
+    await adminDb.insert(workspaceMembers).values({
+      workspaceId: ws.id,
+      userId: member.id,
+      role: 'member',
+    });
+
+    const ownerCaller = makeCaller(owner);
+    const memberCaller = makeCaller(member);
+
+    const space = await ownerCaller.space.create({
+      workspaceId: ws.id,
+      name: 'Docs',
+      slug: 'docs',
+      visibility: 'open',
+    });
+    const page1 = await ownerCaller.page.create({
+      workspaceId: ws.id,
+      spaceId: space.id,
+      title: 'Roadmap',
+      content: '# Roadmap',
+    });
+    const pageDeleted = await ownerCaller.page.create({
+      workspaceId: ws.id,
+      spaceId: space.id,
+      title: 'Temp Page',
+      content: '# Temp',
+    });
+
+    // Non-admin member cannot call inviteToPage or listPageInvitations -> FORBIDDEN
+    await assert.rejects(
+      memberCaller.sharing.inviteToPage({
+        workspaceId: ws.id,
+        pageId: page1.id,
+        email: inviteeByToken.email,
+        level: 'viewer',
+      }),
+      (err: { code?: string }) => err.code === 'FORBIDDEN'
+    );
+    await assert.rejects(
+      memberCaller.sharing.listPageInvitations({
+        workspaceId: ws.id,
+        pageId: page1.id,
+      }),
+      (err: { code?: string }) => err.code === 'FORBIDDEN'
+    );
+
+    // Existing workspace member rejected with CONFLICT
+    await assert.rejects(
+      ownerCaller.sharing.inviteToPage({
+        workspaceId: ws.id,
+        pageId: page1.id,
+        email: member.email,
+        level: 'editor',
+      }),
+      (err: { code?: string }) => err.code === 'CONFLICT'
+    );
+
+    // Admin/owner creates page-scoped invite (always workspace role='member')
+    const created = await ownerCaller.sharing.inviteToPage({
+      workspaceId: ws.id,
+      pageId: page1.id,
+      email: inviteeByToken.email,
+      level: 'viewer',
+    });
+    assert.equal(created.role, 'member');
+    assert.equal(created.level, 'viewer');
+    assert.equal(created.pageId, page1.id);
+    assert.ok(created.token.length >= 20);
+
+    // Duplicate invite without replaceExisting -> CONFLICT
+    await assert.rejects(
+      ownerCaller.sharing.inviteToPage({
+        workspaceId: ws.id,
+        pageId: page1.id,
+        email: inviteeByToken.email.toUpperCase(),
+        level: 'editor',
+      }),
+      (err: { code?: string }) => err.code === 'CONFLICT'
+    );
+
+    // replaceExisting: true supersedes with new level and token
+    const replaced = await ownerCaller.sharing.inviteToPage({
+      workspaceId: ws.id,
+      pageId: page1.id,
+      email: inviteeByToken.email,
+      level: 'editor',
+      replaceExisting: true,
+    });
+    assert.notEqual(replaced.id, created.id);
+    assert.notEqual(replaced.token, created.token);
+    assert.equal(replaced.level, 'editor');
+
+    // listPageInvitations returns pending invite with decrypted token
+    const pendingList = await ownerCaller.sharing.listPageInvitations({
+      workspaceId: ws.id,
+      pageId: page1.id,
+    });
+    assert.equal(pendingList.length, 1);
+    assert.equal(pendingList[0]!.id, replaced.id);
+    assert.equal(pendingList[0]!.level, 'editor');
+    assert.equal(pendingList[0]!.token, replaced.token);
+
+    // Accepting via acceptInvite grants workspace membership + page permission
+    const accepted1 = await makeCaller(inviteeByToken).workspace.acceptInvite({
+      token: replaced.token,
+    });
+    assert.equal(accepted1.workspaceId, ws.id);
+    assert.equal(accepted1.role, 'member');
+
+    const [perm1] = await adminDb
+      .select()
+      .from(pagePermissions)
+      .where(
+        and(
+          eq(pagePermissions.workspaceId, ws.id),
+          eq(pagePermissions.pageId, page1.id),
+          eq(pagePermissions.principalId, inviteeByToken.id)
+        )
+      );
+    assert.ok(perm1, 'pagePermissions row should be created on acceptInvite');
+    assert.equal(perm1.level, 'editor');
+
+    // Accepting via acceptInviteById also grants page permission
+    const inv2 = await ownerCaller.sharing.inviteToPage({
+      workspaceId: ws.id,
+      pageId: page1.id,
+      email: inviteeById.email,
+      level: 'viewer',
+    });
+    const accepted2 = await makeCaller(inviteeById).workspace.acceptInviteById({
+      invitationId: inv2.id,
+    });
+    assert.equal(accepted2.workspaceId, ws.id);
+
+    const [perm2] = await adminDb
+      .select()
+      .from(pagePermissions)
+      .where(
+        and(
+          eq(pagePermissions.workspaceId, ws.id),
+          eq(pagePermissions.pageId, page1.id),
+          eq(pagePermissions.principalId, inviteeById.id)
+        )
+      );
+    assert.ok(
+      perm2,
+      'pagePermissions row should be created on acceptInviteById'
+    );
+    assert.equal(perm2.level, 'viewer');
+
+    // Deleted target page is skipped cleanly during acceptance
+    const invDeleted = await ownerCaller.sharing.inviteToPage({
+      workspaceId: ws.id,
+      pageId: pageDeleted.id,
+      email: inviteeDeletedPage.email,
+      level: 'editor',
+    });
+    await ownerCaller.page.delete({
+      workspaceId: ws.id,
+      pageId: pageDeleted.id,
+    });
+    const acceptedDeleted = await makeCaller(
+      inviteeDeletedPage
+    ).workspace.acceptInvite({ token: invDeleted.token });
+    assert.equal(acceptedDeleted.workspaceId, ws.id);
+
+    const permsForDeleted = await adminDb
+      .select()
+      .from(pagePermissions)
+      .where(
+        and(
+          eq(pagePermissions.workspaceId, ws.id),
+          eq(pagePermissions.pageId, pageDeleted.id),
+          eq(pagePermissions.principalId, inviteeDeletedPage.id)
+        )
+      );
+    assert.equal(
+      permsForDeleted.length,
+      0,
+      'Deleted target page must not receive a pagePermissions row'
+    );
+
+    // Revoking pending page invite removes it from listPageInvitations and blocks acceptance
+    const invRevoked = await ownerCaller.sharing.inviteToPage({
+      workspaceId: ws.id,
+      pageId: page1.id,
+      email: inviteeRevoked.email,
+      level: 'viewer',
+    });
+    await ownerCaller.workspace.revokeInvitation({
+      workspaceId: ws.id,
+      invitationId: invRevoked.id,
+    });
+    const afterRevoke = await ownerCaller.sharing.listPageInvitations({
+      workspaceId: ws.id,
+      pageId: page1.id,
+    });
+    assert.equal(
+      afterRevoke.some((i) => i.id === invRevoked.id),
+      false
+    );
+    await assert.rejects(
+      makeCaller(inviteeRevoked).workspace.acceptInvite({
+        token: invRevoked.token,
+      }),
+      (err: { code?: string }) => err.code === 'NOT_FOUND'
+    );
+  });
 });

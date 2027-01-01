@@ -3,7 +3,7 @@
 import { memo, useState, useRef, useEffect, useCallback } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { MoreHorizontal } from 'lucide-react';
+import { ChevronDown, ChevronRight, MoreHorizontal } from 'lucide-react';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { useDraggable, useDroppable } from '@dnd-kit/core';
 import { trpc } from '@/lib/trpc';
@@ -317,7 +317,7 @@ const PageTreeNode = memo(function PageTreeNode({
         opacity: isDragging ? 0.3 : 1,
         background: isOver ? 'var(--accent-light)' : 'transparent',
         borderLeft: isOver
-          ? '2px solid var(--accent)'
+          ? '2px solid var(--accent-text)'
           : '2px solid transparent',
         borderRadius: 'var(--radius-sm)',
       }}
@@ -361,8 +361,8 @@ const PageTreeNode = memo(function PageTreeNode({
             }
             aria-expanded={expanded}
             style={{
-              width: 12,
-              height: 12,
+              width: 14,
+              height: 14,
               display: 'inline-flex',
               alignItems: 'center',
               justifyContent: 'center',
@@ -371,14 +371,16 @@ const PageTreeNode = memo(function PageTreeNode({
               border: 'none',
               padding: 0,
               cursor: 'pointer',
-              fontSize: 8,
-              lineHeight: 1,
               color: 'var(--text-tertiary)',
               marginRight: 4,
             }}
             tabIndex={0}
           >
-            {expanded ? '\u25BC' : '\u25B6'}
+            {expanded ? (
+              <ChevronDown className="h-3 w-3" aria-hidden="true" />
+            ) : (
+              <ChevronRight className="h-3 w-3" aria-hidden="true" />
+            )}
           </button>
         ) : (
           <span
@@ -611,13 +613,14 @@ const PageTreeNode = memo(function PageTreeNode({
                   style={{
                     fontSize: 13,
                     padding: '6px 12px',
-                    color: '#d85a30',
+                    color: 'var(--danger-text)',
                     borderRadius: 'var(--radius-sm)',
                     cursor: 'pointer',
                     outline: 'none',
                   }}
                   onMouseEnter={(e) => {
-                    e.currentTarget.style.background = 'var(--bg-secondary)';
+                    e.currentTarget.style.background =
+                      'var(--danger-bg-subtle)';
                   }}
                   onMouseLeave={(e) => {
                     e.currentTarget.style.background = 'transparent';
@@ -634,7 +637,7 @@ const PageTreeNode = memo(function PageTreeNode({
       {renameError && (
         <p
           role="alert"
-          className="px-2 py-0.5 text-[11px] text-red-600"
+          className="px-2 py-0.5 text-[11px] text-[var(--error-text)]"
           style={{ paddingLeft: `${paddingLeft + 16}px` }}
         >
           {renameError}
