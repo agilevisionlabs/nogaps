@@ -16,7 +16,7 @@
     "@hocuspocus/extension-redis": "^4.11.0",
     "dotenv": "^18.0.10",
     "yjs": "^13.6.0",
-    "zod": "^3.24.0",
+    "zod": "^4.6.7",
     "jose": "^6.3.1",
     "@nogaps/db": "workspace:*",
     "@nogaps/permissions": "workspace:*",
