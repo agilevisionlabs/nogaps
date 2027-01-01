@@ -134,7 +134,7 @@ export default function ApiKeysSettingsPage() {
         API Keys
       </h1>
       <p className="mt-2 text-sm text-[var(--text-secondary)]">
-        Create API keys to access the nogaps REST API. Keys are shown once at
+        Create API keys to access the NoGaps REST API. Keys are shown once at
         creation.
       </p>
 

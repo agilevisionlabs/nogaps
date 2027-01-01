@@ -12,6 +12,7 @@ import {
 import { useParams, useSearchParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { trpc } from '@/lib/trpc';
+import { formatTrpcError } from '@/lib/format-error';
 import { useCollabUrl } from '@/components/runtime-config';
 import { useDocumentTitle } from '@/lib/use-document-title';
 import { openMobileNav, registerCustomMobileHeader } from '@/lib/mobile-nav';
@@ -2462,7 +2463,7 @@ function PageHistory({
             </div>
             {restoreMutation.error && (
               <p className="mb-3 text-xs text-[var(--error-text)]">
-                {restoreMutation.error.message}
+                {formatTrpcError(restoreMutation.error)}
               </p>
             )}
             {effectiveViewMode === 'diff' ? (

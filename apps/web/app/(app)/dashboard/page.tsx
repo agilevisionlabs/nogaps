@@ -262,7 +262,7 @@ function CreateWorkspaceForm({ onCancel }: { onCancel?: () => void }) {
     if (!SLUG_PATTERN.test(trimmedSlug)) {
       setShowSlugInput(true);
       setValidationError(
-        'Slug must be lowercase alphanumeric with hyphens (a-z, 0-9, -)'
+        'Workspace URL can only use lowercase letters, numbers, and hyphens.'
       );
       return;
     }
@@ -351,7 +351,7 @@ function CreateWorkspaceForm({ onCancel }: { onCancel?: () => void }) {
             </button>
           </div>
           {errorMessage && (
-            <p role="alert" className="text-xs text-red-600 dark:text-red-400">
+            <p role="alert" className="text-xs text-[var(--error-text)]">
               {errorMessage}
             </p>
           )}
@@ -370,9 +370,9 @@ function CreateWorkspaceForm({ onCancel }: { onCancel?: () => void }) {
           </div>
           <FormField
             id="ws-slug"
-            label="Slug"
+            label="Workspace URL"
             required
-            hint="URL-safe identifier. Use lowercase letters, numbers, and hyphens."
+            hint="Used in your workspace link. Use lowercase letters, numbers, and hyphens."
             error={errorMessage}
           >
             {(controlProps) => (

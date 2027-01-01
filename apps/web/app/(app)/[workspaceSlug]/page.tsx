@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { trpc } from '@/lib/trpc';
+import { formatTrpcError } from '@/lib/format-error';
 import { Loader2, Plus } from 'lucide-react';
 import { FormField } from '@/components/ui/form-field';
 
@@ -127,6 +128,7 @@ function EmptyWorkspace({
 }) {
   const router = useRouter();
   const [name, setName] = useState('');
+  const [validationError, setValidationError] = useState<string | null>(null);
   const utils = trpc.useUtils();
 
   const createSpace = trpc.space.create.useMutation({
@@ -148,13 +150,26 @@ function EmptyWorkspace({
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!name.trim()) return;
+    const trimmedName = name.trim();
+    if (!trimmedName) return;
+    const derivedSlug = slugify(trimmedName);
+    if (!derivedSlug) {
+      setValidationError(
+        'Space name must include at least one letter or number.'
+      );
+      return;
+    }
+    setValidationError(null);
     createSpace.mutate({
       workspaceId,
-      name: name.trim(),
-      slug: slugify(name.trim()),
+      name: trimmedName,
+      slug: derivedSlug,
     });
   }
+
+  const errorMessage =
+    validationError ??
+    (createSpace.error ? formatTrpcError(createSpace.error) : undefined);
 
   return (
     <div className="flex h-full items-center justify-center">
@@ -170,17 +185,17 @@ function EmptyWorkspace({
         </p>
 
         <form onSubmit={handleSubmit} className="mt-6 text-left">
-          <FormField
-            label="Space name"
-            required
-            error={createSpace.error?.message}
-          >
+          <FormField label="Space name" required error={errorMessage}>
             {(controlProps) => (
               <input
                 {...controlProps}
                 type="text"
                 value={name}
-                onChange={(e) => setName(e.target.value)}
+                onChange={(e) => {
+                  setName(e.target.value);
+                  if (validationError) setValidationError(null);
+                  if (createSpace.error) createSpace.reset();
+                }}
                 placeholder="e.g. Engineering, Product, Design"
                 className="block w-full rounded-md px-3 py-2 text-sm shadow-sm focus:outline-none focus:ring-1"
                 style={{

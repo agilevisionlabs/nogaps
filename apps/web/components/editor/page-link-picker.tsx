@@ -236,15 +236,21 @@ export function PageLinkPicker({
                     </span>
                   )}
                 </span>
-                <span
-                  style={{
-                    fontSize: 11,
-                    color: 'var(--text-tertiary)',
-                    fontFamily: 'var(--font-mono)',
-                  }}
-                >
-                  {page.filePath.replace(/\.md$/, '')}
-                </span>
+                {page.spaceName && (
+                  <span
+                    style={{
+                      fontSize: 12,
+                      color: 'var(--text-tertiary)',
+                      flexShrink: 0,
+                      maxWidth: '40%',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {page.spaceName}
+                  </span>
+                )}
               </button>
             ))
           )}
