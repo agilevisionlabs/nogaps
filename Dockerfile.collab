@@ -2,7 +2,7 @@
 
 # ── Base ────────────────────────────────────────────────────────────
 FROM node:26-slim AS base
-RUN corepack enable pnpm
+RUN npm install -g pnpm@9.15.0
 WORKDIR /app
 
 # ── Prune ── turbo prune creates a minimal workspace for @nogaps/collab
