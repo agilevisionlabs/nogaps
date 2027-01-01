@@ -262,12 +262,12 @@ test.describe('UX Audit Remediation E2E Suite (F-01 through F-30)', () => {
       await page.keyboard.press('Escape');
       await expect(searchDialog).toBeHidden();
 
-      // Move Untitled page to Archive via PageTree "Move to space…"
+      // Move Untitled page to Archive via PageTree "Move…"
       await page.goto(`/${wsSlug}/docs/untitled`);
       await page
         .getByRole('button', { name: 'Page actions for Untitled' })
         .click();
-      await page.getByRole('menuitem', { name: /Move to space/i }).click();
+      await page.getByRole('menuitem', { name: /^Move…$/ }).click();
       const moveDialog = page.getByRole('dialog');
       await expect(moveDialog).toBeVisible();
       await expect(moveDialog).toHaveAttribute('aria-modal', 'true');

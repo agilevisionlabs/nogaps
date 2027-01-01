@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useParams, usePathname, useRouter } from 'next/navigation';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
@@ -29,22 +29,94 @@ import {
   ChevronRight,
   Check,
   LayoutGrid,
+  AlertCircle,
+  X,
 } from 'lucide-react';
 import { signOut } from 'next-auth/react';
 import { SearchDialog, openCommandPalette } from '@/components/search-dialog';
 import {
   DndContext,
   DragOverlay,
+  KeyboardCode,
+  KeyboardSensor,
   PointerSensor,
   useSensor,
   useSensors,
-  DragStartEvent,
-  DragEndEvent,
-  DragOverEvent,
+  type Announcements,
+  type DragStartEvent,
+  type DragEndEvent,
+  type DragOverEvent,
+  type KeyboardCoordinateGetter,
+  type ScreenReaderInstructions,
   useDroppable,
 } from '@dnd-kit/core';
 
 const SIDEBAR_COLLAPSED_STORAGE_KEY = 'nogaps:sidebar-collapsed';
+
+const DND_SCREEN_READER_INSTRUCTIONS: ScreenReaderInstructions = {
+  draggable:
+    'To pick up a page, press Space or Enter. While dragging, use the up and down arrow keys to choose a destination space or parent page. Press Space or Enter again to drop the page, or press Escape to cancel.',
+};
+
+const treeKeyboardCoordinateGetter: KeyboardCoordinateGetter = (
+  event,
+  { context: { active, collisionRect, droppableRects, droppableContainers } }
+) => {
+  if (event.code !== KeyboardCode.Down && event.code !== KeyboardCode.Up) {
+    return undefined;
+  }
+
+  event.preventDefault();
+
+  if (!active || !collisionRect) {
+    return undefined;
+  }
+
+  const candidates: Array<{ id: string | number; top: number; left: number }> =
+    [];
+  for (const container of droppableContainers.getEnabled()) {
+    if (!container || container.disabled) continue;
+    const rect = droppableRects.get(container.id);
+    if (!rect) continue;
+    candidates.push({ id: container.id, top: rect.top, left: rect.left });
+  }
+
+  candidates.sort((a, b) => a.top - b.top || a.left - b.left);
+
+  if (event.code === KeyboardCode.Down) {
+    const next = candidates.find((c) => c.top > collisionRect.top + 1);
+    return next ? { x: next.left, y: next.top } : undefined;
+  }
+
+  for (let i = candidates.length - 1; i >= 0; i--) {
+    const candidate = candidates[i]!;
+    if (candidate.top < collisionRect.top - 1) {
+      return { x: candidate.left, y: candidate.top };
+    }
+  }
+
+  return undefined;
+};
+
+function getDragItemLabel(active: {
+  data: { current?: Record<string, unknown> };
+}): string {
+  const title = active.data.current?.title;
+  return typeof title === 'string' && title.trim() ? title : 'page';
+}
+
+function getDropTargetLabel(
+  over: { data: { current?: Record<string, unknown> } } | null
+): string | null {
+  if (!over) return null;
+  const data = over.data.current;
+  const title =
+    typeof data?.title === 'string' && data.title.trim() ? data.title : null;
+  if (data?.type === 'space') {
+    return title ? `space ${title}` : 'space root';
+  }
+  return title ? `page ${title}` : 'target page';
+}
 
 /** Deterministic palette for space dots (when no icon/emoji is set). */
 const SPACE_COLORS = [
@@ -77,8 +149,14 @@ export function Sidebar({
   forceExpanded?: boolean;
   renderSearchDialog?: boolean;
 } = {}) {
-  const { workspaceSlug } = useParams<{ workspaceSlug: string }>();
+  const params = useParams<{
+    workspaceSlug: string;
+    spaceSlug?: string;
+    pagePath?: string[];
+  }>();
+  const { workspaceSlug } = params;
   const pathname = usePathname();
+  const router = useRouter();
   const [collapsed, setCollapsed] = useState(false);
   const [switcherOpen, setSwitcherOpen] = useState(false);
 
@@ -111,9 +189,53 @@ export function Sidebar({
     () => new Set()
   );
   const pendingMoveTitlesRef = useRef<Map<string, string>>(new Map());
+  const [dragError, setDragError] = useState<string | null>(null);
+  const hasMovedOverTargetRef = useRef(false);
 
   const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 8 } })
+    useSensor(PointerSensor, { activationConstraint: { distance: 8 } }),
+    useSensor(KeyboardSensor, {
+      coordinateGetter: treeKeyboardCoordinateGetter,
+    })
+  );
+
+  const dndAnnouncements = useMemo<Announcements>(
+    () => ({
+      onDragStart({ active }) {
+        hasMovedOverTargetRef.current = false;
+        const label = getDragItemLabel(active);
+        return `Picked up page ${label}. Use up and down arrow keys to choose a destination, Space or Enter to drop, or Escape to cancel.`;
+      },
+      onDragOver({ active, over }) {
+        const label = getDragItemLabel(active);
+        if (!over) {
+          hasMovedOverTargetRef.current = true;
+          return `Page ${label} is no longer over a drop target.`;
+        }
+        if (over.id === active.id) {
+          if (!hasMovedOverTargetRef.current) {
+            return undefined;
+          }
+          return `Page ${label} is over its current position.`;
+        }
+        hasMovedOverTargetRef.current = true;
+        const target = getDropTargetLabel(over);
+        return `Page ${label} is over ${target}.`;
+      },
+      onDragEnd({ active, over }) {
+        const label = getDragItemLabel(active);
+        if (!over || over.id === active.id) {
+          return `Page ${label} was dropped without moving.`;
+        }
+        const target = getDropTargetLabel(over);
+        return `Dropped page ${label} onto ${target}.`;
+      },
+      onDragCancel({ active }) {
+        const label = getDragItemLabel(active);
+        return `Dragging was cancelled. Page ${label} was not moved.`;
+      },
+    }),
+    []
   );
 
   const {
@@ -166,16 +288,36 @@ export function Sidebar({
         return next;
       });
     },
-    onSuccess: () => {
+    onSuccess: (updated, variables) => {
+      setDragError(null);
       utils.page.list.invalidate();
       utils.workspace.bootstrap.invalidate({ workspaceId });
       utils.page.getByPath.invalidate();
+
+      const currentFilePath =
+        params.spaceSlug && params.pagePath
+          ? `${params.spaceSlug}/${params.pagePath.join('/')}.md`
+          : null;
+      const currentCachedPage = currentFilePath
+        ? utils.page.getByPath.getData({
+            workspaceId,
+            filePath: currentFilePath,
+          })
+        : undefined;
+
+      if (currentCachedPage?.id === variables.pageId && updated?.filePath) {
+        const nextHref = `/${workspaceSlug}/${updated.filePath.replace(/\.md$/, '')}`;
+        if (nextHref !== pathname) {
+          router.replace(nextHref);
+        }
+      }
     },
     onError: (error, variables) => {
       const movedTitle = pendingMoveTitlesRef.current.get(variables.pageId);
       const fallback = movedTitle
         ? `${movedTitle} could not be moved. Check your connection and try again.`
         : 'The page could not be moved. Check your connection and try again.';
+      setDragError(formatTrpcError(error, 'Failed to move page'));
       toast.error({
         title: 'Could not move page',
         description: formatTrpcError(error, fallback),
@@ -197,6 +339,7 @@ export function Sidebar({
 
   /* ── DnD handlers ── */
   function handleDragStart(event: DragStartEvent) {
+    setDragError(null);
     const id = String(event.active.id);
     setActiveId(id);
     const data = event.active.data.current;
@@ -205,6 +348,12 @@ export function Sidebar({
 
   function handleDragOver(event: DragOverEvent) {
     setOverId(event.over ? String(event.over.id) : null);
+  }
+
+  function handleDragCancel() {
+    setActiveId(null);
+    setActivePageTitle(null);
+    setOverId(null);
   }
 
   function handleDragEnd(event: DragEndEvent) {
@@ -226,7 +375,16 @@ export function Sidebar({
       const spaceId = droppedOverId.replace('space:', '');
       movePage.mutate({ workspaceId, pageId, spaceId, parentPageId: null });
     } else {
-      movePage.mutate({ workspaceId, pageId, parentPageId: droppedOverId });
+      const targetSpaceId =
+        typeof over.data.current?.spaceId === 'string'
+          ? over.data.current.spaceId
+          : undefined;
+      movePage.mutate({
+        workspaceId,
+        pageId,
+        spaceId: targetSpaceId,
+        parentPageId: droppedOverId,
+      });
     }
   }
 
@@ -522,6 +680,33 @@ export function Sidebar({
           className="flex-1 overflow-y-auto"
           style={{ padding: '0 8px 8px' }}
         >
+          {dragError && (
+            <div
+              role="alert"
+              className="mb-2 flex items-start gap-1.5 rounded-md border px-2 py-1.5 text-[11px] text-[var(--error-text)]"
+              style={{
+                background: 'var(--bg-primary)',
+                borderColor: 'var(--border-mid)',
+              }}
+            >
+              <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              <span className="flex-1">{dragError}</span>
+              <button
+                type="button"
+                onClick={() => setDragError(null)}
+                aria-label="Dismiss move error"
+                className="shrink-0 rounded p-0.5"
+                style={{
+                  background: 'transparent',
+                  border: 'none',
+                  color: 'var(--text-tertiary)',
+                  cursor: 'pointer',
+                }}
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </div>
+          )}
           {wsError ? (
             <div className="py-2">
               <QueryErrorState
@@ -552,9 +737,14 @@ export function Sidebar({
           ) : (
             <DndContext
               sensors={sensors}
+              accessibility={{
+                announcements: dndAnnouncements,
+                screenReaderInstructions: DND_SCREEN_READER_INSTRUCTIONS,
+              }}
               onDragStart={handleDragStart}
               onDragOver={handleDragOver}
               onDragEnd={handleDragEnd}
+              onDragCancel={handleDragCancel}
             >
               <nav aria-label="Spaces">
                 {spaces?.map((space) => (
@@ -729,7 +919,7 @@ function SpaceWithPages({
 
   const { setNodeRef: setDropRef, isOver } = useDroppable({
     id: `space:${space.id}`,
-    data: { type: 'space', spaceId: space.id },
+    data: { type: 'space', spaceId: space.id, title: space.name },
     disabled: !canEdit,
   });
 

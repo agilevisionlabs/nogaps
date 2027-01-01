@@ -6,6 +6,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import {
   ChevronDown,
   ChevronRight,
+  GripVertical,
   Loader2,
   MoreHorizontal,
 } from 'lucide-react';
@@ -286,6 +287,7 @@ const PageTreeNode = memo(function PageTreeNode({
     attributes,
     listeners,
     setNodeRef: setDragRef,
+    setActivatorNodeRef,
     isDragging,
   } = useDraggable({
     id: page.id,
@@ -301,19 +303,13 @@ const PageTreeNode = memo(function PageTreeNode({
   const { setNodeRef: setDropRef, isOver } = useDroppable({
     id: page.id,
     disabled: !canEdit,
-    data: { type: 'page', pageId: page.id },
+    data: { type: 'page', pageId: page.id, spaceId, title: page.title },
   });
 
-  const {
-    role: _dndRole,
-    tabIndex: _dndTabIndex,
-    ...liDndAttributes
-  } = attributes;
-
-  // Combine drag and drop refs with a stable callback so @dnd-kit does not
-  // detach and re-register every page node on every sidebar render.
+  // Combine drag and drop refs with a stable callback on the row container so
+  // each draggable/droppable rect represents a single non-overlapping row.
   const combinedRef = useCallback(
-    (el: HTMLLIElement | null) => {
+    (el: HTMLDivElement | null) => {
       setDragRef(el);
       setDropRef(el);
     },
@@ -440,10 +436,20 @@ const PageTreeNode = memo(function PageTreeNode({
 
   const movePage = trpc.page.move.useMutation({
     meta: { suppressGlobalErrorToast: true },
-    onSuccess: () => {
+    onSuccess: (updated) => {
       utils.page.list.invalidate();
       utils.workspace.bootstrap.invalidate({ workspaceId });
       utils.page.getByPath.invalidate();
+      if (isActive && updated?.filePath) {
+        const nextHref = buildPageHref(
+          workspaceSlug,
+          spaceSlug,
+          updated.filePath
+        );
+        if (nextHref !== href) {
+          router.replace(nextHref);
+        }
+      }
     },
     onError: (error, variables) => {
       toast.error({
@@ -566,22 +572,21 @@ const PageTreeNode = memo(function PageTreeNode({
 
   return (
     <li
-      ref={combinedRef}
-      {...(canEdit ? liDndAttributes : {})}
-      tabIndex={-1}
       style={{
         opacity: isDragging ? 0.3 : 1,
-        background: isOver ? 'var(--accent-light)' : 'transparent',
-        borderLeft: isOver
-          ? '2px solid var(--accent-text)'
-          : '2px solid transparent',
-        borderRadius: 'var(--radius-sm)',
       }}
     >
       <div
+        ref={combinedRef}
         className="group flex items-center"
         aria-busy={isItemPending || undefined}
-        {...(canEdit ? listeners : {})}
+        onPointerDown={
+          canEdit && !renaming
+            ? (e) => {
+                listeners?.onPointerDown?.(e);
+              }
+            : undefined
+        }
         style={{
           padding: `5px 6px 5px ${paddingLeft}px`,
           borderRadius: 'var(--radius-sm)',
@@ -592,23 +597,66 @@ const PageTreeNode = memo(function PageTreeNode({
               ? 'var(--text-primary)'
               : 'var(--text-secondary)',
           fontWeight: isActive ? 500 : 400,
-          background: isActive ? 'var(--bg-primary)' : 'transparent',
+          background: isOver
+            ? 'var(--accent-light)'
+            : isActive
+              ? 'var(--bg-primary)'
+              : 'transparent',
+          borderLeft: isOver
+            ? '2px solid var(--accent)'
+            : '2px solid transparent',
           transition: 'background 120ms, color 120ms',
           cursor: 'default',
         }}
         onMouseEnter={(e) => {
-          if (!isActive) {
+          if (!isActive && !isOver) {
             e.currentTarget.style.background = 'var(--bg-primary)';
             e.currentTarget.style.color = 'var(--text-primary)';
           }
         }}
         onMouseLeave={(e) => {
-          if (!isActive) {
+          if (!isActive && !isOver) {
             e.currentTarget.style.background = 'transparent';
             e.currentTarget.style.color = 'var(--text-secondary)';
           }
         }}
       >
+        {/* Keyboard-focusable drag handle (editors/admins only) */}
+        {canEdit && !renaming && (
+          <button
+            ref={setActivatorNodeRef}
+            type="button"
+            {...attributes}
+            {...listeners}
+            onClick={(e) => e.stopPropagation()}
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              listeners?.onPointerDown?.(e);
+            }}
+            aria-label={`Drag ${page.title} to move`}
+            title="Drag to move"
+            className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 max-md:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--accent)]"
+            style={{
+              width: 16,
+              height: 18,
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              flexShrink: 0,
+              background: 'transparent',
+              border: 'none',
+              borderRadius: 'var(--radius-sm)',
+              padding: 0,
+              cursor: isDragging ? 'grabbing' : 'grab',
+              color: 'var(--text-tertiary)',
+              marginRight: 2,
+              transition: 'opacity 150ms, background 120ms',
+              ...(isDragging ? { opacity: 1 } : {}),
+            }}
+          >
+            <GripVertical style={{ width: 12, height: 12 }} />
+          </button>
+        )}
         {/* Toggle indicator or leaf dot */}
         {hasChildren ? (
           <button
@@ -822,6 +870,8 @@ const PageTreeNode = memo(function PageTreeNode({
                         pageId: page.id,
                         pageTitle: page.title,
                         currentSpaceId: spaceId,
+                        currentParentPageId: page.parentPageId,
+                        sourceHref: href,
                       },
                     });
                   }}
@@ -840,7 +890,7 @@ const PageTreeNode = memo(function PageTreeNode({
                     e.currentTarget.style.background = 'transparent';
                   }}
                 >
-                  Move to space&hellip;
+                  Move&hellip;
                 </DropdownMenu.Item>
 
                 {page.parentPageId && (

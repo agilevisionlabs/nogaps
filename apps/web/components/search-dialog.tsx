@@ -153,6 +153,22 @@ export function SearchDialog({
     { enabled: open && !!workspaceId }
   );
 
+  const editableSpaces = useMemo(
+    () => (spaces ? spaces.filter((s) => s.canEdit) : []),
+    [spaces]
+  );
+
+  const movePageQueries = trpc.useQueries((t) =>
+    mode === 'move' && open && !!workspaceId
+      ? editableSpaces.map((space) =>
+          t.page.list({ workspaceId, spaceId: space.id })
+        )
+      : []
+  );
+
+  const isMovePagesLoading =
+    mode === 'move' && movePageQueries.some((q) => q.isLoading);
+
   const movePage = trpc.page.move.useMutation({
     onSuccess: (updated) => {
       utils.page.list.invalidate();
@@ -188,17 +204,100 @@ export function SearchDialog({
     },
   });
 
-  // ── Filter spaces client-side ───────────────────────────────────────────
+  // ── Filter spaces and eligible parent pages client-side ─────────────────
+
+  const moveFilterQuery = inputValue.trim();
+  const effectiveQuery = mode === 'move' ? moveFilterQuery : debouncedQuery;
+  const movingPageId =
+    typeof context?.pageId === 'string' ? context.pageId : null;
+  const currentParentPageId =
+    typeof context?.currentParentPageId === 'string'
+      ? context.currentParentPageId
+      : null;
 
   const filteredSpaces = useMemo(() => {
-    if (!spaces) return [];
-    if (!debouncedQuery) {
-      // In move mode with no query, show all spaces; in search mode show none
-      return mode === 'move' ? spaces : [];
+    const candidateSpaces = mode === 'move' ? editableSpaces : (spaces ?? []);
+    if (!effectiveQuery) {
+      // In move mode with no query, show all editable spaces; in search mode show none
+      return mode === 'move' ? candidateSpaces : [];
     }
-    const q = debouncedQuery.toLowerCase();
-    return spaces.filter((s) => s.name.toLowerCase().includes(q));
-  }, [spaces, debouncedQuery, mode]);
+    const q = effectiveQuery.toLowerCase();
+    return candidateSpaces.filter((s) => s.name.toLowerCase().includes(q));
+  }, [spaces, editableSpaces, effectiveQuery, mode]);
+
+  const eligibleMovePages = useMemo(() => {
+    if (mode !== 'move' || !open) return [];
+
+    const allPages: Array<{
+      id: string;
+      title: string;
+      filePath: string;
+      parentPageId: string | null;
+      spaceId: string;
+      spaceName: string;
+    }> = [];
+
+    const childrenByParentId = new Map<string, string[]>();
+
+    editableSpaces.forEach((space, index) => {
+      const spacePages = movePageQueries[index]?.data;
+      if (!spacePages) return;
+      for (const p of spacePages) {
+        allPages.push({
+          id: p.id,
+          title: p.title,
+          filePath: p.filePath,
+          parentPageId: p.parentPageId,
+          spaceId: space.id,
+          spaceName: space.name,
+        });
+        if (p.parentPageId) {
+          const list = childrenByParentId.get(p.parentPageId);
+          if (list) {
+            list.push(p.id);
+          } else {
+            childrenByParentId.set(p.parentPageId, [p.id]);
+          }
+        }
+      }
+    });
+
+    // Exclude the moving page and all of its descendants to prevent nesting cycles
+    const excludedPageIds = new Set<string>();
+    if (movingPageId) {
+      const queue = [movingPageId];
+      excludedPageIds.add(movingPageId);
+      while (queue.length > 0) {
+        const current = queue.shift()!;
+        const children = childrenByParentId.get(current);
+        if (children) {
+          for (const childId of children) {
+            if (!excludedPageIds.has(childId)) {
+              excludedPageIds.add(childId);
+              queue.push(childId);
+            }
+          }
+        }
+      }
+    }
+
+    const q = moveFilterQuery.toLowerCase();
+    return allPages.filter((p) => {
+      if (excludedPageIds.has(p.id)) return false;
+      if (!q) return true;
+      return (
+        p.title.toLowerCase().includes(q) ||
+        p.spaceName.toLowerCase().includes(q)
+      );
+    });
+  }, [
+    mode,
+    open,
+    editableSpaces,
+    movePageQueries,
+    movingPageId,
+    moveFilterQuery,
+  ]);
 
   // ── Build a flat list for keyboard navigation ───────────────────────────
 
@@ -215,7 +314,19 @@ export function SearchDialog({
       });
     }
 
-    if (mode === 'search' && searchResults) {
+    if (mode === 'move') {
+      for (const p of eligibleMovePages) {
+        items.push({
+          kind: 'page',
+          id: p.id,
+          title: p.title,
+          filePath: p.filePath,
+          spaceId: p.spaceId,
+          spaceName: p.spaceName,
+          excerpt: null,
+        });
+      }
+    } else if (searchResults) {
       for (const r of searchResults) {
         items.push({
           kind: 'page',
@@ -230,20 +341,19 @@ export function SearchDialog({
     }
 
     return items;
-  }, [filteredSpaces, searchResults, mode, workspaceSlug]);
+  }, [filteredSpaces, eligibleMovePages, searchResults, mode, workspaceSlug]);
 
   // ── Reset active index when results change ──────────────────────────────
 
   useEffect(() => {
     setActiveIndex(0);
-  }, [flatItems.length, debouncedQuery]);
+  }, [flatItems.length, effectiveQuery]);
 
   // ── Navigation / move helpers ───────────────────────────────────────────
 
   const selectItem = useCallback(
     (item: ResultItem) => {
       if (mode === 'move') {
-        if (item.kind !== 'space') return;
         const pageId =
           typeof context?.pageId === 'string' ? context.pageId : null;
         if (!pageId) {
@@ -251,12 +361,21 @@ export function SearchDialog({
           return;
         }
         setMoveError(null);
-        movePage.mutate({
-          workspaceId,
-          pageId,
-          spaceId: item.id,
-          parentPageId: null,
-        });
+        if (item.kind === 'space') {
+          movePage.mutate({
+            workspaceId,
+            pageId,
+            spaceId: item.id,
+            parentPageId: null,
+          });
+        } else {
+          movePage.mutate({
+            workspaceId,
+            pageId,
+            spaceId: item.spaceId,
+            parentPageId: item.id,
+          });
+        }
         return;
       }
 
@@ -309,8 +428,9 @@ export function SearchDialog({
 
   // ── Derive rendering helpers ────────────────────────────────────────────
 
-  const hasQuery = debouncedQuery.length > 0;
-  const isLoading = queryValid && isSearchLoading;
+  const hasQuery = effectiveQuery.length > 0;
+  const isLoading =
+    (queryValid && isSearchLoading) || (mode === 'move' && isMovePagesLoading);
   const hasResults = flatItems.length > 0;
   const currentSpaceId =
     typeof context?.currentSpaceId === 'string' ? context.currentSpaceId : null;
@@ -319,7 +439,15 @@ export function SearchDialog({
 
   // Compute the index boundaries so we know when to render section headers
   const spaceCount = filteredSpaces.length;
-  const pageCount = mode === 'search' ? (searchResults?.length ?? 0) : 0;
+  const pageItems = useMemo(
+    () =>
+      flatItems.filter(
+        (item): item is Extract<ResultItem, { kind: 'page' }> =>
+          item.kind === 'page'
+      ),
+    [flatItems]
+  );
+  const pageCount = pageItems.length;
 
   // ── Render ──────────────────────────────────────────────────────────────
 
@@ -340,11 +468,11 @@ export function SearchDialog({
           }}
         >
           <Dialog.Title className="sr-only">
-            {mode === 'move' ? 'Move page to space' : 'Search workspace'}
+            {mode === 'move' ? 'Move page' : 'Search workspace'}
           </Dialog.Title>
           <Dialog.Description className="sr-only">
             {mode === 'move'
-              ? 'Select a destination space for this page.'
+              ? 'Select a destination space or parent page.'
               : 'Search spaces and pages in this workspace.'}
           </Dialog.Description>
 
@@ -387,10 +515,14 @@ export function SearchDialog({
               onChange={(e) => setInputValue(e.target.value)}
               onKeyDown={handleInputKeyDown}
               placeholder={
-                mode === 'move' ? 'Move to\u2026' : 'Search pages\u2026'
+                mode === 'move'
+                  ? 'Move to space or page\u2026'
+                  : 'Search pages\u2026'
               }
               aria-label={
-                mode === 'move' ? 'Filter destination spaces' : 'Search pages'
+                mode === 'move'
+                  ? 'Filter destination spaces and pages'
+                  : 'Search pages'
               }
               className="flex-1 border-none bg-transparent px-3 py-3 text-sm placeholder:text-[var(--text-tertiary)] outline-none"
               style={{ color: 'var(--text-primary)' }}
@@ -455,37 +587,8 @@ export function SearchDialog({
               </div>
             )}
 
-            {/* ── Move mode empty query: show all spaces ────────────── */}
-            {!hasQuery && mode === 'move' && filteredSpaces.length > 0 && (
-              <ul className="py-2">
-                <SectionHeader label="Spaces" />
-                {filteredSpaces.map((space, idx) => {
-                  const flatIdx = idx;
-                  return (
-                    <SpaceResultItem
-                      key={space.id}
-                      space={space}
-                      isActive={activeIndex === flatIdx}
-                      isCurrentSpace={space.id === currentSpaceId}
-                      dataIndex={flatIdx}
-                      onSelect={() =>
-                        selectItem({
-                          kind: 'space',
-                          id: space.id,
-                          name: space.name,
-                          slug: space.slug,
-                          icon: space.icon,
-                        })
-                      }
-                      onHover={() => setActiveIndex(flatIdx)}
-                    />
-                  );
-                })}
-              </ul>
-            )}
-
             {/* ── Loading state ─────────────────────────────────────── */}
-            {hasQuery && isLoading && !hasResults && (
+            {(hasQuery || mode === 'move') && isLoading && !hasResults && (
               <div className="flex items-center justify-center py-8">
                 <Loader2
                   className="h-5 w-5 animate-spin"
@@ -494,8 +597,8 @@ export function SearchDialog({
               </div>
             )}
 
-            {/* ── Results ───────────────────────────────────────────── */}
-            {hasQuery && hasResults && (
+            {/* ── Results (search mode with query, or move mode) ────── */}
+            {(hasQuery || mode === 'move') && hasResults && (
               <ul className="py-2">
                 {/* Spaces section */}
                 {spaceCount > 0 && (
@@ -529,30 +632,18 @@ export function SearchDialog({
                 )}
 
                 {/* Pages section */}
-                {pageCount > 0 && searchResults && (
+                {pageCount > 0 && (
                   <>
                     <SectionHeader label="Pages" />
-                    {searchResults.map((result, idx) => {
+                    {pageItems.map((pageItem, idx) => {
                       const flatIdx = spaceCount + idx;
-                      const resolvedSpaceName =
-                        result.spaceName ||
-                        result.filePath.split('/')[0] ||
-                        workspaceSlug;
+                      const isCurrentParent =
+                        mode === 'move' && pageItem.id === currentParentPageId;
                       return (
-                        <li key={result.id} data-index={flatIdx}>
+                        <li key={pageItem.id} data-index={flatIdx}>
                           <button
                             type="button"
-                            onClick={() =>
-                              selectItem({
-                                kind: 'page',
-                                id: result.id,
-                                title: result.title,
-                                filePath: result.filePath,
-                                spaceId: result.spaceId,
-                                spaceName: resolvedSpaceName,
-                                excerpt: result.excerpt ?? null,
-                              })
-                            }
+                            onClick={() => selectItem(pageItem)}
                             onMouseEnter={() => setActiveIndex(flatIdx)}
                             className="flex w-full items-center gap-3 px-4 py-2.5 text-left transition-colors"
                             style={
@@ -574,19 +665,32 @@ export function SearchDialog({
                               }}
                             />
                             <div className="min-w-0 flex-1">
-                              <p
-                                className="truncate text-sm font-medium"
-                                style={{ color: 'var(--text-primary)' }}
-                              >
-                                {result.title}
-                              </p>
+                              <div className="flex items-center gap-2">
+                                <p
+                                  className="truncate text-sm font-medium"
+                                  style={{ color: 'var(--text-primary)' }}
+                                >
+                                  {pageItem.title}
+                                </p>
+                                {isCurrentParent && (
+                                  <span
+                                    className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium"
+                                    style={{
+                                      backgroundColor: 'var(--bg-secondary)',
+                                      color: 'var(--text-tertiary)',
+                                    }}
+                                  >
+                                    Current parent
+                                  </span>
+                                )}
+                              </div>
                               <p
                                 className="truncate text-xs"
                                 style={{ color: 'var(--text-secondary)' }}
                               >
-                                {resolvedSpaceName}
-                                {result.excerpt
-                                  ? ` \u2013 ${result.excerpt}`
+                                {pageItem.spaceName}
+                                {pageItem.excerpt
+                                  ? ` \u2013 ${pageItem.excerpt}`
                                   : ''}
                               </p>
                             </div>
@@ -615,9 +719,19 @@ export function SearchDialog({
                   className="px-4 py-8 text-center text-sm"
                   style={{ color: 'var(--text-tertiary)' }}
                 >
-                  No results found for &ldquo;{debouncedQuery}&rdquo;
+                  No results found for &ldquo;{effectiveQuery}&rdquo;
                 </div>
               )}
+
+            {/* ── Move mode empty destinations ──────────────────────── */}
+            {!hasQuery && mode === 'move' && !isLoading && !hasResults && (
+              <div
+                className="px-4 py-8 text-center text-sm"
+                style={{ color: 'var(--text-tertiary)' }}
+              >
+                No editable destinations available
+              </div>
+            )}
           </div>
 
           {/* Footer with keyboard hints */}
