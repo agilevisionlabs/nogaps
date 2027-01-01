@@ -21,6 +21,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Search,
+  TextSearch,
   Download,
   Settings,
   LogOut,
@@ -646,13 +647,16 @@ export function Sidebar({
           )}
         </div>
 
-        {/* ── Quick search button ── */}
-        <div style={{ margin: '4px 10px 6px' }}>
+        {/* ── Quick search + full search row ── */}
+        <div
+          className="flex items-center gap-1.5"
+          style={{ margin: '4px 10px 6px' }}
+        >
           <button
             type="button"
             onClick={() => openCommandPalette({ mode: 'search' })}
             aria-label="Quick search"
-            className="flex w-full items-center gap-2 text-left transition-colors hover:border-[var(--border-mid)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--accent-text)]"
+            className="flex min-w-0 flex-1 items-center gap-2 text-left transition-colors hover:border-[var(--border-mid)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--accent-text)]"
             style={{
               background: 'var(--bg-primary)',
               border: '0.5px solid var(--border-weak)',
@@ -676,6 +680,34 @@ export function Sidebar({
               ⌘K
             </kbd>
           </button>
+          <Link
+            href={`/${workspaceSlug}/search`}
+            aria-label="Full search"
+            aria-current={
+              pathname === `/${workspaceSlug}/search` ? 'page' : undefined
+            }
+            title="Full search"
+            className="flex shrink-0 items-center justify-center transition-colors hover:border-[var(--border-mid)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--accent)]"
+            style={{
+              width: 28,
+              height: 28,
+              borderRadius: 'var(--radius-sm)',
+              background:
+                pathname === `/${workspaceSlug}/search`
+                  ? 'var(--accent-light)'
+                  : 'var(--bg-primary)',
+              border:
+                pathname === `/${workspaceSlug}/search`
+                  ? '0.5px solid var(--accent)'
+                  : '0.5px solid var(--border-weak)',
+              color:
+                pathname === `/${workspaceSlug}/search`
+                  ? 'var(--accent)'
+                  : 'var(--text-tertiary)',
+            }}
+          >
+            <TextSearch className="h-3.5 w-3.5" />
+          </Link>
         </div>
 
         {/* ── Scrollable area ── */}

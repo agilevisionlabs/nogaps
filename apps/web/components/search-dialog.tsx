@@ -5,6 +5,7 @@ import { useParams, usePathname, useRouter } from 'next/navigation';
 import * as Dialog from '@radix-ui/react-dialog';
 import { trpc } from '@/lib/trpc';
 import { formatTrpcError } from '@/lib/format-error';
+import { highlightSearchTerms } from '@/lib/highlight-search-terms';
 import {
   Search,
   FileText,
@@ -31,6 +32,7 @@ interface CommandPaletteEventDetail {
 }
 
 const MAX_SEARCH_QUERY_LENGTH = 200;
+const PALETTE_RESULT_LIMIT = 20;
 
 // ─── Flat result item for unified keyboard navigation ───────────────────────
 
@@ -50,6 +52,10 @@ type ResultItem =
       spaceId: string;
       spaceName: string;
       excerpt: string | null;
+    }
+  | {
+      kind: 'view-all';
+      query: string;
     };
 
 // ─── Component ──────────────────────────────────────────────────────────────
@@ -78,12 +84,18 @@ export function SearchDialog({
 
   // ── Debounce search input ───────────────────────────────────────────────
 
+  const trimmedInput = inputValue.trim();
+
   useEffect(() => {
+    if (!trimmedInput) {
+      setDebouncedQuery('');
+      return;
+    }
     const timer = setTimeout(() => {
-      setDebouncedQuery(inputValue.trim());
+      setDebouncedQuery(trimmedInput);
     }, 300);
     return () => clearTimeout(timer);
-  }, [inputValue]);
+  }, [trimmedInput]);
 
   // ── Reset state when dialog opens / closes ──────────────────────────────
 
@@ -133,7 +145,7 @@ export function SearchDialog({
 
   // ── Validation & queries ────────────────────────────────────────────────
 
-  const isOverLimit = inputValue.trim().length > MAX_SEARCH_QUERY_LENGTH;
+  const isOverLimit = trimmedInput.length > MAX_SEARCH_QUERY_LENGTH;
   const queryValid =
     mode === 'search' &&
     debouncedQuery.length > 0 &&
@@ -144,7 +156,7 @@ export function SearchDialog({
     isLoading: isSearchLoading,
     error: searchError,
   } = trpc.search.query.useQuery(
-    { workspaceId, query: debouncedQuery },
+    { workspaceId, query: debouncedQuery, limit: PALETTE_RESULT_LIMIT },
     { enabled: queryValid }
   );
 
@@ -217,13 +229,12 @@ export function SearchDialog({
 
   const filteredSpaces = useMemo(() => {
     const candidateSpaces = mode === 'move' ? editableSpaces : (spaces ?? []);
-    if (!effectiveQuery) {
-      // In move mode with no query, show all editable spaces; in search mode show none
-      return mode === 'move' ? candidateSpaces : [];
+    if (!trimmedInput) {
+      return candidateSpaces;
     }
-    const q = effectiveQuery.toLowerCase();
+    const q = trimmedInput.toLowerCase();
     return candidateSpaces.filter((s) => s.name.toLowerCase().includes(q));
-  }, [spaces, editableSpaces, effectiveQuery, mode]);
+  }, [spaces, editableSpaces, trimmedInput, mode]);
 
   const eligibleMovePages = useMemo(() => {
     if (mode !== 'move' || !open) return [];
@@ -299,6 +310,16 @@ export function SearchDialog({
     moveFilterQuery,
   ]);
 
+  const visiblePageResults = useMemo(() => {
+    if (mode !== 'search' || !trimmedInput || !queryValid || !searchResults) {
+      return [];
+    }
+    return searchResults;
+  }, [mode, trimmedInput, queryValid, searchResults]);
+
+  const canViewAll =
+    mode === 'search' && trimmedInput.length > 0 && !isOverLimit;
+
   // ── Build a flat list for keyboard navigation ───────────────────────────
 
   const flatItems: ResultItem[] = useMemo(() => {
@@ -326,8 +347,8 @@ export function SearchDialog({
           excerpt: null,
         });
       }
-    } else if (searchResults) {
-      for (const r of searchResults) {
+    } else {
+      for (const r of visiblePageResults) {
         items.push({
           kind: 'page',
           id: r.id,
@@ -338,16 +359,31 @@ export function SearchDialog({
           excerpt: r.excerpt ?? null,
         });
       }
+
+      if (canViewAll) {
+        items.push({
+          kind: 'view-all',
+          query: trimmedInput,
+        });
+      }
     }
 
     return items;
-  }, [filteredSpaces, eligibleMovePages, searchResults, mode, workspaceSlug]);
+  }, [
+    filteredSpaces,
+    eligibleMovePages,
+    visiblePageResults,
+    canViewAll,
+    trimmedInput,
+    mode,
+    workspaceSlug,
+  ]);
 
   // ── Reset active index when results change ──────────────────────────────
 
   useEffect(() => {
     setActiveIndex(0);
-  }, [flatItems.length, effectiveQuery]);
+  }, [flatItems.length, trimmedInput, debouncedQuery]);
 
   // ── Navigation / move helpers ───────────────────────────────────────────
 
@@ -368,7 +404,7 @@ export function SearchDialog({
             spaceId: item.id,
             parentPageId: null,
           });
-        } else {
+        } else if (item.kind === 'page') {
           movePage.mutate({
             workspaceId,
             pageId,
@@ -380,7 +416,11 @@ export function SearchDialog({
       }
 
       // Search mode: navigate
-      if (item.kind === 'space') {
+      if (item.kind === 'view-all') {
+        router.push(
+          `/${workspaceSlug}/search?q=${encodeURIComponent(item.query)}`
+        );
+      } else if (item.kind === 'space') {
         router.push(`/${workspaceSlug}/${item.slug}`);
       } else {
         const withoutExt = item.filePath.replace(/\.md$/, '');
@@ -405,7 +445,7 @@ export function SearchDialog({
         setActiveIndex((prev) => (prev > 0 ? prev - 1 : flatItems.length - 1));
       } else if (e.key === 'Enter') {
         e.preventDefault();
-        const selected = flatItems[activeIndex];
+        const selected = flatItems[activeIndex] ?? flatItems[0];
         if (selected) {
           selectItem(selected);
         }
@@ -429,6 +469,8 @@ export function SearchDialog({
   // ── Derive rendering helpers ────────────────────────────────────────────
 
   const hasQuery = effectiveQuery.length > 0;
+  const hasInput = trimmedInput.length > 0;
+  const isDebouncing = mode === 'search' && trimmedInput !== debouncedQuery;
   const isLoading =
     (queryValid && isSearchLoading) || (mode === 'move' && isMovePagesLoading);
   const hasResults = flatItems.length > 0;
@@ -448,6 +490,8 @@ export function SearchDialog({
     [flatItems]
   );
   const pageCount = pageItems.length;
+  const hasEntityResults = spaceCount > 0 || pageCount > 0;
+  const viewAllIndex = spaceCount + pageCount;
 
   // ── Render ──────────────────────────────────────────────────────────────
 
@@ -577,8 +621,37 @@ export function SearchDialog({
             ref={listRef}
             className="max-h-80 overflow-y-auto overscroll-contain"
           >
-            {/* ── Empty query state ─────────────────────────────────── */}
-            {!hasQuery && !hasResults && mode === 'search' && (
+            {/* ── Empty query state: show accessible spaces in search mode ── */}
+            {!hasInput && mode === 'search' && filteredSpaces.length > 0 && (
+              <ul className="py-2">
+                <SectionHeader label="Spaces" />
+                {filteredSpaces.map((space, idx) => {
+                  const flatIdx = idx;
+                  return (
+                    <SpaceResultItem
+                      key={space.id}
+                      space={space}
+                      isActive={activeIndex === flatIdx}
+                      isCurrentSpace={false}
+                      dataIndex={flatIdx}
+                      onSelect={() =>
+                        selectItem({
+                          kind: 'space',
+                          id: space.id,
+                          name: space.name,
+                          slug: space.slug,
+                          icon: space.icon,
+                        })
+                      }
+                      onHover={() => setActiveIndex(flatIdx)}
+                    />
+                  );
+                })}
+              </ul>
+            )}
+
+            {/* ── Empty query fallback when workspace has no accessible spaces ── */}
+            {!hasInput && filteredSpaces.length === 0 && mode === 'search' && (
               <div
                 className="px-4 py-8 text-center text-sm"
                 style={{ color: 'var(--text-tertiary)' }}
@@ -588,7 +661,12 @@ export function SearchDialog({
             )}
 
             {/* ── Loading state ─────────────────────────────────────── */}
-            {(hasQuery || mode === 'move') && isLoading && !hasResults && (
+            {((hasInput &&
+              mode === 'search' &&
+              (isLoading || isDebouncing) &&
+              !hasEntityResults &&
+              !isOverLimit) ||
+              (mode === 'move' && isLoading && !hasEntityResults)) && (
               <div className="flex items-center justify-center py-8">
                 <Loader2
                   className="h-5 w-5 animate-spin"
@@ -597,8 +675,8 @@ export function SearchDialog({
               </div>
             )}
 
-            {/* ── Results (search mode with query, or move mode) ────── */}
-            {(hasQuery || mode === 'move') && hasResults && (
+            {/* ── Results ───────────────────────────────────────────── */}
+            {(hasInput || mode === 'move') && hasEntityResults && (
               <ul className="py-2">
                 {/* Spaces section */}
                 {spaceCount > 0 && (
@@ -689,9 +767,15 @@ export function SearchDialog({
                                 style={{ color: 'var(--text-secondary)' }}
                               >
                                 {pageItem.spaceName}
-                                {pageItem.excerpt
-                                  ? ` \u2013 ${pageItem.excerpt}`
-                                  : ''}
+                                {pageItem.excerpt ? (
+                                  <>
+                                    {' \u2013 '}
+                                    {highlightSearchTerms(
+                                      pageItem.excerpt,
+                                      debouncedQuery
+                                    )}
+                                  </>
+                                ) : null}
                               </p>
                             </div>
                             {activeIndex === flatIdx && (
@@ -710,16 +794,17 @@ export function SearchDialog({
             )}
 
             {/* ── No results ────────────────────────────────────────── */}
-            {hasQuery &&
+            {hasInput &&
               !isLoading &&
-              !hasResults &&
+              !isDebouncing &&
+              !hasEntityResults &&
               !isOverLimit &&
               !searchError && (
                 <div
                   className="px-4 py-8 text-center text-sm"
                   style={{ color: 'var(--text-tertiary)' }}
                 >
-                  No results found for &ldquo;{effectiveQuery}&rdquo;
+                  No results found for &ldquo;{trimmedInput}&rdquo;
                 </div>
               )}
 
@@ -733,6 +818,65 @@ export function SearchDialog({
               </div>
             )}
           </div>
+
+          {/* View all results footer action (search mode with query) */}
+          {canViewAll && (
+            <div
+              className="border-t"
+              style={{ borderColor: 'var(--border-weak)' }}
+            >
+              <button
+                type="button"
+                data-index={viewAllIndex}
+                onClick={() =>
+                  selectItem({ kind: 'view-all', query: trimmedInput })
+                }
+                onMouseEnter={() => setActiveIndex(viewAllIndex)}
+                className="flex w-full items-center gap-3 px-4 py-2.5 text-left text-sm transition-colors"
+                style={
+                  activeIndex === viewAllIndex
+                    ? {
+                        backgroundColor: 'var(--accent-light)',
+                        color: 'var(--accent)',
+                      }
+                    : { color: 'var(--text-secondary)' }
+                }
+              >
+                <Search
+                  className="h-4 w-4 flex-shrink-0"
+                  style={{
+                    color:
+                      activeIndex === viewAllIndex
+                        ? 'var(--accent)'
+                        : 'var(--text-tertiary)',
+                  }}
+                />
+                <span className="min-w-0 flex-1 truncate">
+                  View all results for{' '}
+                  <span
+                    className="font-medium"
+                    style={{
+                      color:
+                        activeIndex === viewAllIndex
+                          ? 'var(--accent)'
+                          : 'var(--text-primary)',
+                    }}
+                  >
+                    &ldquo;{trimmedInput}&rdquo;
+                  </span>
+                </span>
+                <CornerDownLeft
+                  className="h-3.5 w-3.5 flex-shrink-0"
+                  style={{
+                    color:
+                      activeIndex === viewAllIndex
+                        ? 'var(--accent)'
+                        : 'var(--text-tertiary)',
+                  }}
+                />
+              </button>
+            </div>
+          )}
 
           {/* Footer with keyboard hints */}
           <div
