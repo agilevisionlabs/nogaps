@@ -53,8 +53,7 @@ function getNodeProcess(): NodeProcessLike {
 function getNodeCrypto(): NodeCryptoLike {
   const proc = getNodeProcess();
   const mod = proc.getBuiltinModule?.('node:crypto') as
-    | NodeCryptoLike
-    | undefined;
+    NodeCryptoLike | undefined;
   if (!mod) {
     throw new Error('node:crypto builtin module is unavailable.');
   }

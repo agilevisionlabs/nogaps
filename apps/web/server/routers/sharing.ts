@@ -881,8 +881,7 @@ export const sharingRouter = router({
           id: row.id,
           email: row.email,
           level: (row.targetPageLevel === 'editor' ? 'editor' : 'viewer') as
-            | 'editor'
-            | 'viewer',
+            'editor' | 'viewer',
           token: decryptInviteToken(
             row.encryptedToken,
             ctx.workspace.id,

@@ -157,8 +157,7 @@ function applyMarkdownImagePresentation(
 function rehypeMarkdownImagePresentation() {
   return async (tree: HastNode, file: VFileLike) => {
     const options = file.data?.[RENDER_OPTIONS_DATA_KEY] as
-      | RenderMarkdownOptions
-      | undefined;
+      RenderMarkdownOptions | undefined;
     const urlTargets: MarkdownUrlTarget[] = [];
     applyMarkdownImagePresentation(tree, urlTargets);
 

@@ -23,11 +23,7 @@ import type {
 } from '@nogaps/shared';
 
 type PageAction =
-  | 'view_page'
-  | 'comment'
-  | 'edit_page'
-  | 'delete_page'
-  | 'manage_sharing';
+  'view_page' | 'comment' | 'edit_page' | 'delete_page' | 'manage_sharing';
 
 export interface AuthorizedSpace {
   space: typeof spaces.$inferSelect;
