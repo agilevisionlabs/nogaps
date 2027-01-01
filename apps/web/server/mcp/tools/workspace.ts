@@ -1,6 +1,4 @@
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-
-import { jsonText, runWithWorkspace } from '../runtime';
+import { jsonText, runWithWorkspace, type McpServer } from '../runtime';
 
 export function registerWorkspaceTools(server: McpServer) {
   server.registerTool(
@@ -12,8 +10,8 @@ export function registerWorkspaceTools(server: McpServer) {
       inputSchema: {},
       annotations: { readOnlyHint: true },
     },
-    async (_args, { authInfo }) =>
-      runWithWorkspace(authInfo, async ({ workspace, keyId }) => {
+    async (_args, { http }) =>
+      runWithWorkspace(http?.authInfo, async ({ workspace, keyId }) => {
         return jsonText({
           id: workspace.id,
           name: workspace.name,

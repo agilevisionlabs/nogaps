@@ -1,7 +1,6 @@
 import { and, eq, isNull, sql } from 'drizzle-orm';
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { pages } from '@nogaps/db';
 import { stripMarkdownForExcerpt } from '@nogaps/markdown';
 
@@ -19,6 +18,7 @@ import {
   runWithWorkspace,
   runWithWorkspaceSession,
   slugifyTitle,
+  type McpServer,
 } from '../runtime';
 
 function formatAccessError(error: unknown, fallback: string): string {
@@ -35,7 +35,7 @@ export function registerPageTools(server: McpServer) {
       title: 'List pages',
       description:
         'List all accessible pages in the current workspace, optionally filtered by space. Returns metadata only — use get_page for content.',
-      inputSchema: {
+      inputSchema: z.object({
         spaceId: z
           .string()
           .uuid()
@@ -47,12 +47,12 @@ export function registerPageTools(server: McpServer) {
           .optional()
           .describe('Filter to direct children of this parent page'),
         limit: z.number().int().min(1).max(500).default(200),
-      },
+      }),
       annotations: { readOnlyHint: true },
     },
-    async ({ spaceId, parentPageId, limit }, { authInfo }) =>
+    async ({ spaceId, parentPageId, limit }, { http }) =>
       runWithWorkspace(
-        authInfo,
+        http?.authInfo,
         async ({ db, workspaceId, userId, userRole }) => {
           const accessFilter = await buildAccessiblePagesFilter(db, {
             workspaceId,
@@ -100,14 +100,14 @@ export function registerPageTools(server: McpServer) {
       title: 'Get page',
       description:
         'Fetch a single page including its full markdown content and frontmatter.',
-      inputSchema: {
+      inputSchema: z.object({
         id: z.string().uuid(),
-      },
+      }),
       annotations: { readOnlyHint: true },
     },
-    async ({ id }, { authInfo }) =>
+    async ({ id }, { http }) =>
       runWithWorkspaceSession(
-        authInfo,
+        http?.authInfo,
         async ({
           workspaceId,
           userId,
@@ -163,16 +163,16 @@ export function registerPageTools(server: McpServer) {
       title: 'Create page',
       description:
         'Create a new page in the given space, optionally as a child of an existing page.',
-      inputSchema: {
+      inputSchema: z.object({
         title: z.string().min(1).max(200),
         spaceId: z.string().uuid(),
         parentPageId: z.string().uuid().optional(),
         content: z.string().max(2_000_000).default(''),
-      },
+      }),
     },
-    async ({ title, spaceId, parentPageId, content }, { authInfo }) =>
+    async ({ title, spaceId, parentPageId, content }, { http }) =>
       runWithWorkspaceSession(
-        authInfo,
+        http?.authInfo,
         async ({
           workspaceId,
           userId,
@@ -298,7 +298,7 @@ export function registerPageTools(server: McpServer) {
       title: 'Update page',
       description:
         'Update a page title and/or replace its full markdown content.',
-      inputSchema: {
+      inputSchema: z.object({
         id: z.string().uuid(),
         title: z.string().min(1).max(200).optional(),
         content: z
@@ -306,11 +306,11 @@ export function registerPageTools(server: McpServer) {
           .max(2_000_000)
           .optional()
           .describe('Full new markdown body (excluding frontmatter)'),
-      },
+      }),
     },
-    async ({ id, title, content }, { authInfo }) =>
+    async ({ id, title, content }, { http }) =>
       runWithWorkspaceSession(
-        authInfo,
+        http?.authInfo,
         async ({
           workspaceId,
           userId,
@@ -411,7 +411,7 @@ export function registerPageTools(server: McpServer) {
       title: 'Patch page',
       description:
         'Apply one or more targeted exact-text replacements to a page without rewriting the full markdown body. Prefer this over update_page when editing specific sections or table rows. Fails atomically if any oldText is missing or ambiguous.',
-      inputSchema: {
+      inputSchema: z.object({
         id: z.string().uuid(),
         edits: z
           .array(
@@ -439,11 +439,11 @@ export function registerPageTools(server: McpServer) {
           .max(200)
           .optional()
           .describe('Optional new page title'),
-      },
+      }),
     },
-    async ({ id, edits, title }, { authInfo }) =>
+    async ({ id, edits, title }, { http }) =>
       runWithWorkspaceSession(
-        authInfo,
+        http?.authInfo,
         async ({
           workspaceId,
           userId,
@@ -555,12 +555,12 @@ export function registerPageTools(server: McpServer) {
     {
       title: 'Delete page',
       description: 'Soft-delete a page. The page can be restored via the UI.',
-      inputSchema: { id: z.string().uuid() },
+      inputSchema: z.object({ id: z.string().uuid() }),
       annotations: { destructiveHint: true },
     },
-    async ({ id }, { authInfo }) =>
+    async ({ id }, { http }) =>
       runWithWorkspaceSession(
-        authInfo,
+        http?.authInfo,
         async ({
           workspaceId,
           userId,

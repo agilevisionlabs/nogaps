@@ -7,7 +7,6 @@ import fs from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 
 import { withWorkspace, type Database } from '../../packages/db/src/index';
 import { GitBackend } from '../../packages/storage/src/index';
@@ -16,7 +15,10 @@ import {
   requirePageAccessByPath,
   requireSpaceAccess,
 } from '../../apps/web/server/access';
-import { runWithWorkspaceSession } from '../../apps/web/server/mcp/runtime';
+import {
+  runWithWorkspaceSession,
+  type McpServer,
+} from '../../apps/web/server/mcp/runtime';
 import { registerPageTools } from '../../apps/web/server/mcp/tools/pages';
 import { registerSearchTools } from '../../apps/web/server/mcp/tools/search';
 
@@ -480,7 +482,7 @@ describe('withWorkspace AsyncLocalStorage reentrancy & I/O outside transactions'
         string,
         (
           args: Record<string, unknown>,
-          extra: { authInfo: unknown }
+          extra: { http: { authInfo: unknown } }
         ) => Promise<{ content: Array<{ type: string; text: string }> }>
       >();
       const fakeServer = {
@@ -489,7 +491,7 @@ describe('withWorkspace AsyncLocalStorage reentrancy & I/O outside transactions'
           _config: unknown,
           handler: (
             args: Record<string, unknown>,
-            extra: { authInfo: unknown }
+            extra: { http: { authInfo: unknown } }
           ) => Promise<{ content: Array<{ type: string; text: string }> }>
         ) => {
           handlers.set(name, handler);
@@ -515,7 +517,7 @@ describe('withWorkspace AsyncLocalStorage reentrancy & I/O outside transactions'
 
       const getPageRes = await handlers.get('get_page')!(
         { id: pageId },
-        { authInfo }
+        { http: { authInfo } }
       );
       const getPagePayload = JSON.parse(getPageRes.content[0].text);
       assert.equal(getPagePayload.title, 'Hello');
@@ -524,7 +526,7 @@ describe('withWorkspace AsyncLocalStorage reentrancy & I/O outside transactions'
 
       const pageHeadRes = await handlers.get('page_head')!(
         { id: pageId, lines: 5 },
-        { authInfo }
+        { http: { authInfo } }
       );
       const pageHeadPayload = JSON.parse(pageHeadRes.content[0].text);
       assert.equal(pageHeadPayload.title, 'Hello');

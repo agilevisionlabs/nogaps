@@ -8,6 +8,7 @@ import { registerWorkspaceTools } from '@/server/mcp/tools/workspace';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
+export const maxDuration = 60;
 
 const handler = createMcpHandler(
   (server) => {
@@ -22,12 +23,8 @@ const handler = createMcpHandler(
       version: '0.1.0',
     },
     capabilities: { tools: {} },
-  },
-  {
-    streamableHttpEndpoint: '/api/mcp',
-    disableSse: true,
+    maxSubscriptions: 0,
     verboseLogs: process.env.NODE_ENV !== 'production',
-    maxDuration: 60,
   }
 );
 

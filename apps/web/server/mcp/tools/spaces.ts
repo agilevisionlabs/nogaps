@@ -1,7 +1,5 @@
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-
 import { listAccessibleSpaces } from '@/server/access';
-import { jsonText, runWithWorkspace } from '../runtime';
+import { jsonText, runWithWorkspace, type McpServer } from '../runtime';
 
 export function registerSpaceTools(server: McpServer) {
   server.registerTool(
@@ -13,9 +11,9 @@ export function registerSpaceTools(server: McpServer) {
       inputSchema: {},
       annotations: { readOnlyHint: true },
     },
-    async (_args, { authInfo }) =>
+    async (_args, { http }) =>
       runWithWorkspace(
-        authInfo,
+        http?.authInfo,
         async ({ db, workspaceId, userId, userRole }) => {
           const accessible = await listAccessibleSpaces(db, {
             workspaceId,
