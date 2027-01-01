@@ -422,7 +422,7 @@ export function SearchDialog({
           {(isOverLimit || searchError || moveError) && (
             <div
               role="alert"
-              className="flex items-center gap-2 border-b px-4 py-2 text-xs text-[var(--text-danger)]"
+              className="flex items-center gap-2 border-b px-4 py-2 text-xs text-[var(--error-text)]"
               style={{
                 borderColor: 'var(--border-weak)',
                 backgroundColor: 'var(--bg-secondary)',

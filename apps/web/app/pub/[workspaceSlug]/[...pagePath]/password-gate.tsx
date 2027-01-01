@@ -168,7 +168,7 @@ export function PasswordGate({ slug }: { slug: string }) {
                   background: 'var(--bg-primary)',
                   color: 'var(--text-primary)',
                   border: errorMessage
-                    ? '1px solid var(--text-danger)'
+                    ? '1px solid var(--danger)'
                     : '0.5px solid var(--border-mid)',
                 }}
               />

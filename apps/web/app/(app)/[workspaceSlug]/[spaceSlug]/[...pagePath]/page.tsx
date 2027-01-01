@@ -675,11 +675,6 @@ const TopBar = memo(function TopBar({
           type="button"
           onClick={() => void handleCopyLink()}
           style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: 5,
-            padding: '4px 10px',
-            fontSize: 12,
             color: copied ? 'var(--teal-text)' : 'var(--text-secondary)',
             background: copied ? 'var(--teal-bg)' : 'transparent',
             border: copied
@@ -687,15 +682,13 @@ const TopBar = memo(function TopBar({
               : '0.5px solid var(--border-mid)',
             borderRadius: 'var(--radius-md)',
             cursor: 'pointer',
-            whiteSpace: 'nowrap',
-            transition: 'all 150ms',
           }}
-          className="hover:bg-[var(--bg-secondary)]"
+          className="inline-flex h-7 items-center gap-1.5 whitespace-nowrap px-2.5 text-xs font-medium transition-colors hover:bg-[var(--bg-secondary)] hover:text-[var(--text-primary)]"
         >
           {copied ? (
-            <Check style={{ width: 13, height: 13 }} />
+            <Check className="h-3.5 w-3.5" />
           ) : (
-            <Link2 style={{ width: 13, height: 13 }} />
+            <Link2 className="h-3.5 w-3.5" />
           )}
           {copied ? 'Copied' : 'Copy link'}
         </button>
@@ -1148,7 +1141,7 @@ const SaveStatusIndicator = memo(function SaveStatusIndicator({
         style={{
           color:
             !isOnline || saveError
-              ? '#d85a30'
+              ? 'var(--danger-text)'
               : isSaving
                 ? 'var(--text-secondary)'
                 : 'var(--teal-text)',
@@ -2468,7 +2461,7 @@ function PageHistory({
               )}
             </div>
             {restoreMutation.error && (
-              <p className="mb-3 text-xs text-red-600">
+              <p className="mb-3 text-xs text-[var(--error-text)]">
                 {restoreMutation.error.message}
               </p>
             )}
