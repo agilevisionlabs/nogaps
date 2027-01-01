@@ -7,6 +7,7 @@ import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { trpc } from '@/lib/trpc';
 import { flushPendingPageSaves } from '@/lib/pending-save-coordinator';
 import { formatTrpcError } from '@/lib/format-error';
+import { QueryErrorState } from '@/components/ui/query-error-state';
 import { PageTree } from './page-tree';
 import {
   Plus,
@@ -102,17 +103,33 @@ export function Sidebar({
     useSensor(PointerSensor, { activationConstraint: { distance: 8 } })
   );
 
-  const { data: workspace, isLoading: wsLoading } =
-    trpc.workspace.getBySlug.useQuery(
-      { slug: workspaceSlug },
-      { enabled: !!workspaceSlug }
-    );
+  const {
+    data: workspace,
+    isLoading: wsLoading,
+    error: wsError,
+    refetch: refetchWorkspace,
+    isFetching: wsFetching,
+  } = trpc.workspace.getBySlug.useQuery(
+    { slug: workspaceSlug },
+    { enabled: !!workspaceSlug }
+  );
 
-  const { data: userWorkspaces } = trpc.workspace.list.useQuery(undefined, {
+  const {
+    data: userWorkspaces,
+    error: userWorkspacesError,
+    refetch: refetchUserWorkspaces,
+    isFetching: userWorkspacesFetching,
+  } = trpc.workspace.list.useQuery(undefined, {
     enabled: switcherOpen || !!workspace,
   });
 
-  const { data: spaces, isLoading: spacesLoading } = trpc.space.list.useQuery(
+  const {
+    data: spaces,
+    isLoading: spacesLoading,
+    error: spacesError,
+    refetch: refetchSpaces,
+    isFetching: spacesFetching,
+  } = trpc.space.list.useQuery(
     { workspaceId: workspace?.id ?? '' },
     { enabled: !!workspace?.id }
   );
@@ -297,6 +314,18 @@ export function Sidebar({
                   Workspaces
                 </div>
 
+                {userWorkspacesError && (
+                  <div className="px-1.5 py-1">
+                    <QueryErrorState
+                      variant="inline"
+                      error={userWorkspacesError}
+                      resource="workspaces"
+                      onRetry={refetchUserWorkspaces}
+                      isRetrying={userWorkspacesFetching}
+                    />
+                  </div>
+                )}
+
                 {userWorkspaces?.map((ws) => {
                   const isCurrent = ws.slug === workspaceSlug;
                   return (
@@ -438,7 +467,27 @@ export function Sidebar({
           className="flex-1 overflow-y-auto"
           style={{ padding: '0 8px 8px' }}
         >
-          {spacesLoading ? (
+          {wsError ? (
+            <div className="py-2">
+              <QueryErrorState
+                variant="inline"
+                error={wsError}
+                resource="workspace"
+                onRetry={refetchWorkspace}
+                isRetrying={wsFetching}
+              />
+            </div>
+          ) : spacesError ? (
+            <div className="py-2">
+              <QueryErrorState
+                variant="inline"
+                error={spacesError}
+                resource="spaces"
+                onRetry={refetchSpaces}
+                isRetrying={spacesFetching}
+              />
+            </div>
+          ) : spacesLoading ? (
             <div className="flex justify-center py-4">
               <Loader2
                 className="h-4 w-4 animate-spin"
@@ -623,7 +672,12 @@ function SpaceWithPages({
     disabled: !canEdit,
   });
 
-  const { data: pages } = trpc.page.list.useQuery(
+  const {
+    data: pages,
+    error: pagesError,
+    refetch: refetchPages,
+    isFetching: pagesFetching,
+  } = trpc.page.list.useQuery(
     { workspaceId, spaceId: space.id },
     { enabled: !!workspaceId }
   );
@@ -838,6 +892,19 @@ function SpaceWithPages({
       </div>
 
       {/* Pages underneath */}
+      {expanded && pagesError && (
+        <div style={{ marginLeft: 12, marginTop: 4 }}>
+          <QueryErrorState
+            variant="inline"
+            error={pagesError}
+            resource="page"
+            title="Unable to load pages"
+            message="Could not load pages for this space."
+            onRetry={refetchPages}
+            isRetrying={pagesFetching}
+          />
+        </div>
+      )}
       {expanded && hasPages && pages && (
         <div style={{ marginLeft: 4 }}>
           <PageTree
