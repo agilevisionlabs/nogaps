@@ -3,10 +3,17 @@
 import { memo, useMemo, useState, useRef, useEffect, useCallback } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { MoreHorizontal } from 'lucide-react';
+import {
+  ChevronDown,
+  ChevronRight,
+  Loader2,
+  MoreHorizontal,
+} from 'lucide-react';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { useDraggable, useDroppable } from '@dnd-kit/core';
 import { trpc } from '@/lib/trpc';
+import { formatTrpcError } from '@/lib/format-error';
+import { toast } from '@/lib/toast-store';
 import { flushPendingPageSaves } from '@/lib/pending-save-coordinator';
 import { openCommandPalette } from '@/components/search-dialog';
 
@@ -27,6 +34,7 @@ interface PageTreeProps {
   canEdit?: boolean;
   parentId?: string | null;
   depth?: number;
+  pendingPageIds?: ReadonlySet<string>;
 }
 
 export interface PageTreeIndex {
@@ -135,6 +143,7 @@ export const PageTree = memo(function PageTree({
   canEdit = true,
   parentId = null,
   depth = 0,
+  pendingPageIds,
 }: PageTreeProps) {
   const pathname = usePathname();
 
@@ -171,6 +180,7 @@ export const PageTree = memo(function PageTree({
       depth={depth}
       activePageId={activePageId}
       activeAncestorIds={activeAncestorIds}
+      pendingPageIds={pendingPageIds}
     />
   );
 });
@@ -187,6 +197,7 @@ interface PageTreeBranchProps {
   depth: number;
   activePageId: string | null;
   activeAncestorIds: Set<string> | null;
+  pendingPageIds?: ReadonlySet<string>;
 }
 
 const PageTreeBranch = memo(function PageTreeBranch({
@@ -201,6 +212,7 @@ const PageTreeBranch = memo(function PageTreeBranch({
   depth,
   activePageId,
   activeAncestorIds,
+  pendingPageIds,
 }: PageTreeBranchProps) {
   if (pages.length === 0) return null;
 
@@ -224,6 +236,7 @@ const PageTreeBranch = memo(function PageTreeBranch({
             isActive={isActive}
             branchActivePageId={branchActivePageId}
             branchActiveAncestorIds={branchActiveAncestorIds}
+            pendingPageIds={pendingPageIds}
           />
         );
       })}
@@ -244,6 +257,7 @@ const PageTreeNode = memo(function PageTreeNode({
   isActive,
   branchActivePageId,
   branchActiveAncestorIds,
+  pendingPageIds,
 }: {
   page: Page;
   childrenByParentId: Map<string | null, Page[]>;
@@ -257,6 +271,7 @@ const PageTreeNode = memo(function PageTreeNode({
   isActive: boolean;
   branchActivePageId: string | null;
   branchActiveAncestorIds: Set<string> | null;
+  pendingPageIds?: ReadonlySet<string>;
 }) {
   const router = useRouter();
   const [expanded, setExpanded] = useState(true);
@@ -310,6 +325,7 @@ const PageTreeNode = memo(function PageTreeNode({
   const href = buildPageHref(workspaceSlug, spaceSlug, page.filePath);
 
   const updatePage = trpc.page.update.useMutation({
+    meta: { suppressGlobalErrorToast: true },
     onSuccess: (updated) => {
       if (updated) {
         utils.page.list.setData({ workspaceId, spaceId }, (prev) =>
@@ -344,6 +360,7 @@ const PageTreeNode = memo(function PageTreeNode({
   });
 
   const deletePage = trpc.page.delete.useMutation({
+    meta: { suppressGlobalErrorToast: true },
     onSuccess: () => {
       utils.page.list.invalidate();
       if (isActive) {
@@ -359,20 +376,61 @@ const PageTreeNode = memo(function PageTreeNode({
         }
       }
     },
+    onError: (error, variables) => {
+      toast.error({
+        title: 'Could not delete page',
+        description: formatTrpcError(
+          error,
+          `${page.title} could not be deleted. Check your connection and try again.`
+        ),
+        action: {
+          label: 'Retry',
+          onClick: () => deletePage.mutate(variables),
+        },
+      });
+    },
   });
 
   const createChildPage = trpc.page.create.useMutation({
+    meta: { suppressGlobalErrorToast: true },
     onSuccess: (newPage) => {
       setExpanded(true);
       utils.page.list.invalidate();
       router.push(buildPageHref(workspaceSlug, spaceSlug, newPage.filePath));
     },
+    onError: (error, variables) => {
+      toast.error({
+        title: 'Could not create child page',
+        description: formatTrpcError(
+          error,
+          `A child page under ${page.title} could not be created. Check your connection and try again.`
+        ),
+        action: {
+          label: 'Retry',
+          onClick: () => createChildPage.mutate(variables),
+        },
+      });
+    },
   });
 
   const movePage = trpc.page.move.useMutation({
+    meta: { suppressGlobalErrorToast: true },
     onSuccess: () => {
       utils.page.list.invalidate();
       utils.page.getByPath.invalidate();
+    },
+    onError: (error, variables) => {
+      toast.error({
+        title: 'Could not move page',
+        description: formatTrpcError(
+          error,
+          `${page.title} could not be moved. Check your connection and try again.`
+        ),
+        action: {
+          label: 'Retry',
+          onClick: () => movePage.mutate(variables),
+        },
+      });
     },
   });
 
@@ -466,6 +524,15 @@ const PageTreeNode = memo(function PageTreeNode({
 
   const childPages = childrenByParentId.get(page.id);
   const hasChildren = Boolean(childPages && childPages.length > 0);
+  const isMoving = Boolean(pendingPageIds?.has(page.id)) || movePage.isPending;
+  const isDeleting = deletePage.isPending;
+  const isCreatingChild = createChildPage.isPending;
+  const isItemPending = isMoving || isDeleting || isCreatingChild;
+  const pendingLabel = isDeleting
+    ? `Deleting ${page.title}`
+    : isCreatingChild
+      ? `Creating child page under ${page.title}`
+      : `Moving ${page.title}`;
 
   // Depth-based padding: depth 0 = 6px, depth 1 = 18px, depth 2 = 32px, etc.
   const paddingLeft =
@@ -480,19 +547,24 @@ const PageTreeNode = memo(function PageTreeNode({
         opacity: isDragging ? 0.3 : 1,
         background: isOver ? 'var(--accent-light)' : 'transparent',
         borderLeft: isOver
-          ? '2px solid var(--accent)'
+          ? '2px solid var(--accent-text)'
           : '2px solid transparent',
         borderRadius: 'var(--radius-sm)',
       }}
     >
       <div
         className="group flex items-center"
+        aria-busy={isItemPending || undefined}
         {...(canEdit ? listeners : {})}
         style={{
           padding: `5px 6px 5px ${paddingLeft}px`,
           borderRadius: 'var(--radius-sm)',
           fontSize: 13,
-          color: isActive ? 'var(--text-primary)' : 'var(--text-secondary)',
+          color: isItemPending
+            ? 'var(--text-tertiary)'
+            : isActive
+              ? 'var(--text-primary)'
+              : 'var(--text-secondary)',
           fontWeight: isActive ? 500 : 400,
           background: isActive ? 'var(--bg-primary)' : 'transparent',
           transition: 'background 120ms, color 120ms',
@@ -524,8 +596,8 @@ const PageTreeNode = memo(function PageTreeNode({
             }
             aria-expanded={expanded}
             style={{
-              width: 12,
-              height: 12,
+              width: 14,
+              height: 14,
               display: 'inline-flex',
               alignItems: 'center',
               justifyContent: 'center',
@@ -534,14 +606,16 @@ const PageTreeNode = memo(function PageTreeNode({
               border: 'none',
               padding: 0,
               cursor: 'pointer',
-              fontSize: 8,
-              lineHeight: 1,
               color: 'var(--text-tertiary)',
               marginRight: 4,
             }}
             tabIndex={0}
           >
-            {expanded ? '\u25BC' : '\u25B6'}
+            {expanded ? (
+              <ChevronDown className="h-3 w-3" aria-hidden="true" />
+            ) : (
+              <ChevronRight className="h-3 w-3" aria-hidden="true" />
+            )}
           </button>
         ) : (
           <span
@@ -598,8 +672,17 @@ const PageTreeNode = memo(function PageTreeNode({
           </Link>
         )}
 
+        {/* Per-item pending spinner */}
+        {isItemPending && !renaming && (
+          <Loader2
+            aria-label={pendingLabel}
+            className="h-3.5 w-3.5 shrink-0 animate-spin"
+            style={{ color: 'var(--text-tertiary)', marginLeft: 4 }}
+          />
+        )}
+
         {/* Three-dots context menu (editors/admins only) */}
-        {canEdit && !renaming && (
+        {canEdit && !renaming && !isItemPending && (
           <DropdownMenu.Root open={menuOpen} onOpenChange={setMenuOpen}>
             <DropdownMenu.Trigger asChild>
               <button
@@ -677,7 +760,9 @@ const PageTreeNode = memo(function PageTreeNode({
                 </DropdownMenu.Item>
 
                 <DropdownMenu.Item
+                  disabled={isCreatingChild}
                   onSelect={() => {
+                    if (isCreatingChild) return;
                     void handleCreateChildPage();
                   }}
                   style={{
@@ -685,17 +770,22 @@ const PageTreeNode = memo(function PageTreeNode({
                     padding: '6px 12px',
                     color: 'var(--text-secondary)',
                     borderRadius: 'var(--radius-sm)',
-                    cursor: 'pointer',
+                    cursor: isCreatingChild ? 'not-allowed' : 'pointer',
+                    opacity: isCreatingChild ? 0.5 : 1,
                     outline: 'none',
                   }}
                   onMouseEnter={(e) => {
-                    e.currentTarget.style.background = 'var(--bg-secondary)';
+                    if (!isCreatingChild) {
+                      e.currentTarget.style.background = 'var(--bg-secondary)';
+                    }
                   }}
                   onMouseLeave={(e) => {
                     e.currentTarget.style.background = 'transparent';
                   }}
                 >
-                  + New child page
+                  {isCreatingChild
+                    ? 'Creating child page...'
+                    : '+ New child page'}
                 </DropdownMenu.Item>
 
                 <DropdownMenu.Item
@@ -729,7 +819,9 @@ const PageTreeNode = memo(function PageTreeNode({
 
                 {page.parentPageId && (
                   <DropdownMenu.Item
+                    disabled={isMoving}
                     onSelect={() => {
+                      if (isMoving) return;
                       movePage.mutate({
                         workspaceId,
                         pageId: page.id,
@@ -741,17 +833,21 @@ const PageTreeNode = memo(function PageTreeNode({
                       padding: '6px 12px',
                       color: 'var(--text-secondary)',
                       borderRadius: 'var(--radius-sm)',
-                      cursor: 'pointer',
+                      cursor: isMoving ? 'not-allowed' : 'pointer',
+                      opacity: isMoving ? 0.5 : 1,
                       outline: 'none',
                     }}
                     onMouseEnter={(e) => {
-                      e.currentTarget.style.background = 'var(--bg-secondary)';
+                      if (!isMoving) {
+                        e.currentTarget.style.background =
+                          'var(--bg-secondary)';
+                      }
                     }}
                     onMouseLeave={(e) => {
                       e.currentTarget.style.background = 'transparent';
                     }}
                   >
-                    Move to root
+                    {isMoving ? 'Moving to root...' : 'Move to root'}
                   </DropdownMenu.Item>
                 )}
 
@@ -764,7 +860,9 @@ const PageTreeNode = memo(function PageTreeNode({
                 />
 
                 <DropdownMenu.Item
+                  disabled={isDeleting}
                   onSelect={(e) => {
+                    if (isDeleting) return;
                     // Prevent menu from closing on first click (confirmation step)
                     if (!confirmingDelete) {
                       e.preventDefault();
@@ -774,19 +872,27 @@ const PageTreeNode = memo(function PageTreeNode({
                   style={{
                     fontSize: 13,
                     padding: '6px 12px',
-                    color: '#d85a30',
+                    color: 'var(--danger-text)',
                     borderRadius: 'var(--radius-sm)',
-                    cursor: 'pointer',
+                    cursor: isDeleting ? 'not-allowed' : 'pointer',
+                    opacity: isDeleting ? 0.5 : 1,
                     outline: 'none',
                   }}
                   onMouseEnter={(e) => {
-                    e.currentTarget.style.background = 'var(--bg-secondary)';
+                    if (!isDeleting) {
+                      e.currentTarget.style.background =
+                        'var(--danger-bg-subtle)';
+                    }
                   }}
                   onMouseLeave={(e) => {
                     e.currentTarget.style.background = 'transparent';
                   }}
                 >
-                  {confirmingDelete ? 'Confirm delete?' : 'Delete'}
+                  {isDeleting
+                    ? 'Deleting...'
+                    : confirmingDelete
+                      ? 'Confirm delete?'
+                      : 'Delete'}
                 </DropdownMenu.Item>
               </DropdownMenu.Content>
             </DropdownMenu.Portal>
@@ -797,7 +903,7 @@ const PageTreeNode = memo(function PageTreeNode({
       {renameError && (
         <p
           role="alert"
-          className="px-2 py-0.5 text-[11px] text-red-600"
+          className="px-2 py-0.5 text-[11px] text-[var(--error-text)]"
           style={{ paddingLeft: `${paddingLeft + 16}px` }}
         >
           {renameError}
@@ -818,6 +924,7 @@ const PageTreeNode = memo(function PageTreeNode({
           depth={depth + 1}
           activePageId={branchActivePageId}
           activeAncestorIds={branchActiveAncestorIds}
+          pendingPageIds={pendingPageIds}
         />
       )}
     </li>

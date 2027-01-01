@@ -12,6 +12,7 @@ import {
 import { useParams, useSearchParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { trpc } from '@/lib/trpc';
+import { formatTrpcError } from '@/lib/format-error';
 import { useCollabUrl } from '@/components/runtime-config';
 import { useDocumentTitle } from '@/lib/use-document-title';
 import { openMobileNav, registerCustomMobileHeader } from '@/lib/mobile-nav';
@@ -23,6 +24,8 @@ import type {
 } from '@/components/editor/collab-provider';
 import { sanitizeLinkHref } from '@/components/editor/markdown-input-rules';
 import { FormField } from '@/components/ui/form-field';
+import { ErrorBoundary } from '@/components/ui/error-boundary';
+import { QueryErrorState } from '@/components/ui/query-error-state';
 import {
   Loader2,
   RotateCcw,
@@ -33,12 +36,12 @@ import {
   Check,
   Menu,
   X,
-  AlertCircle,
   RefreshCw,
 } from 'lucide-react';
 import { diffLines } from 'diff';
 import { CommentSection } from '@/components/comments/comment-section';
 import { ShareDialog } from '@/components/sharing/share-dialog';
+import type { WorkspaceRole } from '@nogaps/shared';
 import {
   type CmdKey,
   commandsCtx,
@@ -219,11 +222,18 @@ function PageViewContent() {
     data: workspace,
     isLoading: wsLoading,
     error: wsError,
+    refetch: refetchWorkspace,
+    isFetching: wsFetching,
   } = trpc.workspace.getBySlug.useQuery({
     slug: workspaceSlug,
   });
 
-  const { data: space, error: spaceError } = trpc.space.getBySlug.useQuery(
+  const {
+    data: space,
+    error: spaceError,
+    refetch: refetchSpace,
+    isFetching: spaceFetching,
+  } = trpc.space.getBySlug.useQuery(
     { workspaceId: workspace?.id ?? '', slug: spaceSlug },
     { enabled: !!workspace?.id }
   );
@@ -234,6 +244,8 @@ function PageViewContent() {
     data: page,
     isLoading: pageLoading,
     error: pageError,
+    refetch: refetchPage,
+    isFetching: pageFetching,
   } = trpc.page.getByPath.useQuery(
     { workspaceId: workspace?.id ?? '', filePath },
     { enabled: !!workspace?.id }
@@ -250,6 +262,7 @@ function PageViewContent() {
     filePath: string;
   } | null>(null);
   const [restoreNonce, setRestoreNonce] = useState(0);
+  const [historyResetNonce, setHistoryResetNonce] = useState(0);
   const [restoredDismissed, setRestoredDismissed] = useState(false);
   const [localRestoredNotice, setLocalRestoredNotice] = useState(false);
 
@@ -344,12 +357,26 @@ function PageViewContent() {
   useDocumentTitle([liveTitle ?? page?.title, page?.spaceName ?? space?.name]);
 
   // 1. Terminal error states (checked before loading spin so errors never hang)
-  if (wsError || (!wsLoading && !workspace)) {
+  if (wsError) {
     return (
-      <PageErrorCard
-        message="Page not found. It may have been moved or deleted."
-        ctaHref="/dashboard"
-        ctaLabel="Return to workspace"
+      <QueryErrorState
+        error={wsError}
+        resource="workspace"
+        onRetry={refetchWorkspace}
+        isRetrying={wsFetching}
+        actionHref="/dashboard"
+        actionLabel="Go to dashboard"
+      />
+    );
+  }
+
+  if (!wsLoading && !workspace) {
+    return (
+      <QueryErrorState
+        error={{ data: { code: 'NOT_FOUND' } }}
+        resource="workspace"
+        actionHref="/dashboard"
+        actionLabel="Go to dashboard"
       />
     );
   }
@@ -358,12 +385,44 @@ function PageViewContent() {
     return <PageLoadingFallback />;
   }
 
-  if (pageError || !page || !workspace || (spaceError && !page)) {
+  if (pageError) {
     return (
-      <PageErrorCard
-        message="Page not found. It may have been moved or deleted."
-        ctaHref={`/${workspaceSlug}`}
-        ctaLabel="Return to workspace"
+      <QueryErrorState
+        error={pageError}
+        resource="page"
+        onRetry={() => {
+          void refetchPage();
+          if (spaceError) {
+            void refetchSpace();
+          }
+        }}
+        isRetrying={pageFetching}
+        actionHref={`/${workspaceSlug}`}
+        actionLabel="Return to workspace"
+      />
+    );
+  }
+
+  if (spaceError && !page) {
+    return (
+      <QueryErrorState
+        error={spaceError}
+        resource="space"
+        onRetry={refetchSpace}
+        isRetrying={spaceFetching}
+        actionHref={`/${workspaceSlug}`}
+        actionLabel="Return to workspace"
+      />
+    );
+  }
+
+  if (!page || !workspace) {
+    return (
+      <QueryErrorState
+        error={{ data: { code: 'NOT_FOUND' } }}
+        resource="page"
+        actionHref={`/${workspaceSlug}`}
+        actionLabel="Return to workspace"
       />
     );
   }
@@ -402,6 +461,7 @@ function PageViewContent() {
           pagePath={effectivePagePath}
           canManageSharing={page.canManageSharing}
           canPublish={page.canPublish}
+          currentUserRole={workspace.role}
         />
 
         {/* ── Tab bar (always rendered on document views) ──────────────── */}
@@ -418,18 +478,31 @@ function PageViewContent() {
         style={{ background: 'var(--editor-bg)' }}
       >
         {view === 'history' ? (
-          <PageHistory
-            workspaceId={workspace.id}
-            pageId={page.id}
-            pageFilePath={effectiveFilePath}
-            requestedFilePath={filePath}
-            basePath={basePath}
-            canEdit={page.canEdit}
-            onRestored={() => {
-              setRestoreNonce((n) => n + 1);
-              setLocalRestoredNotice(true);
+          <ErrorBoundary
+            title="Unable to display version history"
+            description="An unexpected error interrupted version history. Your sidebar and document are still available."
+            resetLabel="Reload history"
+            resetKeys={[page.id, view]}
+            onReset={() => setHistoryResetNonce((n) => n + 1)}
+            secondaryAction={{
+              label: 'Return to document',
+              href: basePath,
             }}
-          />
+          >
+            <PageHistory
+              key={`${page.id}:${historyResetNonce}`}
+              workspaceId={workspace.id}
+              pageId={page.id}
+              pageFilePath={effectiveFilePath}
+              requestedFilePath={filePath}
+              basePath={basePath}
+              canEdit={page.canEdit}
+              onRestored={() => {
+                setRestoreNonce((n) => n + 1);
+                setLocalRestoredNotice(true);
+              }}
+            />
+          </ErrorBoundary>
         ) : view === 'comments' ? (
           <div className="mx-auto max-w-3xl px-4 py-6 pb-16 md:px-8 md:py-8">
             <CommentSection
@@ -467,59 +540,6 @@ function PageViewContent() {
   );
 }
 
-function PageErrorCard({
-  message,
-  ctaHref,
-  ctaLabel,
-}: {
-  message: string;
-  ctaHref: string;
-  ctaLabel: string;
-}) {
-  return (
-    <div className="flex h-full min-h-[320px] items-center justify-center p-6">
-      <div
-        className="w-full max-w-md rounded-xl border p-6 text-center shadow-sm"
-        style={{
-          background: 'var(--bg-primary)',
-          borderColor: 'var(--border-mid)',
-        }}
-      >
-        <div
-          className="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-full"
-          style={{
-            background: 'var(--bg-secondary)',
-            color: 'var(--text-secondary)',
-          }}
-        >
-          <AlertCircle className="h-5 w-5" />
-        </div>
-        <h1
-          className="text-base font-semibold"
-          style={{ color: 'var(--text-primary)' }}
-        >
-          Page not found
-        </h1>
-        <p
-          className="mt-1.5 text-sm"
-          style={{ color: 'var(--text-secondary)' }}
-        >
-          {message}
-        </p>
-        <div className="mt-5">
-          <Link
-            href={ctaHref}
-            className="inline-flex items-center justify-center rounded-md px-4 py-2 text-sm font-medium text-white transition-colors"
-            style={{ backgroundColor: 'var(--accent)' }}
-          >
-            {ctaLabel}
-          </Link>
-        </div>
-      </div>
-    </div>
-  );
-}
-
 /* ─── Top bar ──────────────────────────────────────────────────────────── */
 
 const TopBar = memo(function TopBar({
@@ -534,6 +554,7 @@ const TopBar = memo(function TopBar({
   pagePath,
   canManageSharing,
   canPublish,
+  currentUserRole,
 }: {
   workspaceSlug: string;
   workspaceName: string;
@@ -546,6 +567,7 @@ const TopBar = memo(function TopBar({
   pagePath: string;
   canManageSharing: boolean;
   canPublish: boolean;
+  currentUserRole: WorkspaceRole;
 }) {
   const [copied, setCopied] = useState(false);
 
@@ -671,11 +693,6 @@ const TopBar = memo(function TopBar({
           type="button"
           onClick={() => void handleCopyLink()}
           style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: 5,
-            padding: '4px 10px',
-            fontSize: 12,
             color: copied ? 'var(--teal-text)' : 'var(--text-secondary)',
             background: copied ? 'var(--teal-bg)' : 'transparent',
             border: copied
@@ -683,15 +700,13 @@ const TopBar = memo(function TopBar({
               : '0.5px solid var(--border-mid)',
             borderRadius: 'var(--radius-md)',
             cursor: 'pointer',
-            whiteSpace: 'nowrap',
-            transition: 'all 150ms',
           }}
-          className="hover:bg-[var(--bg-secondary)]"
+          className="inline-flex h-7 items-center gap-1.5 whitespace-nowrap px-2.5 text-xs font-medium transition-colors hover:bg-[var(--bg-secondary)] hover:text-[var(--text-primary)]"
         >
           {copied ? (
-            <Check style={{ width: 13, height: 13 }} />
+            <Check className="h-3.5 w-3.5" />
           ) : (
-            <Link2 style={{ width: 13, height: 13 }} />
+            <Link2 className="h-3.5 w-3.5" />
           )}
           {copied ? 'Copied' : 'Copy link'}
         </button>
@@ -705,6 +720,7 @@ const TopBar = memo(function TopBar({
             spaceSlug={spaceSlug}
             workspaceSlug={workspaceSlug}
             canPublish={canPublish}
+            currentUserRole={currentUserRole}
           />
         )}
       </div>
@@ -1143,7 +1159,7 @@ const SaveStatusIndicator = memo(function SaveStatusIndicator({
         style={{
           color:
             !isOnline || saveError
-              ? '#d85a30'
+              ? 'var(--danger-text)'
               : isSaving
                 ? 'var(--text-secondary)'
                 : 'var(--teal-text)',
@@ -1221,6 +1237,7 @@ function PageEditor({
   const [collabStatus, setCollabStatus] =
     useState<CollabConnectionStatus>('connecting');
   const [collabPeers, setCollabPeers] = useState<CollabPeer[]>([]);
+  const [editorResetNonce, setEditorResetNonce] = useState(0);
 
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const titleSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -1860,18 +1877,30 @@ function PageEditor({
         </div>
 
         {/* Milkdown editor — borderless */}
-        <MilkdownEditor
-          key={`${pageId}:${restoreNonce}`}
-          content={initialContent}
-          editable={canEdit}
-          onChange={canEdit ? handleEditorChange : undefined}
-          className="borderless"
-          onEditorReady={handleEditorReady}
-          onCollabStatusChange={setCollabStatus}
-          onCollabPeersChange={setCollabPeers}
-          onDocReset={onDocReset}
-          pageContext={editorPageContext}
-        />
+        <ErrorBoundary
+          title="Unable to render editor"
+          description="An unexpected error interrupted the document editor. Your sidebar and other pages are still available."
+          resetLabel="Reload editor"
+          resetKeys={[pageId, restoreNonce]}
+          onReset={() => setEditorResetNonce((n) => n + 1)}
+          secondaryAction={{
+            label: 'Return to workspace',
+            href: `/${workspaceSlug}`,
+          }}
+        >
+          <MilkdownEditor
+            key={`${pageId}:${restoreNonce}:${editorResetNonce}`}
+            content={initialContent}
+            editable={canEdit}
+            onChange={canEdit ? handleEditorChange : undefined}
+            className="borderless"
+            onEditorReady={handleEditorReady}
+            onCollabStatusChange={setCollabStatus}
+            onCollabPeersChange={setCollabPeers}
+            onDocReset={onDocReset}
+            pageContext={editorPageContext}
+          />
+        </ErrorBoundary>
       </div>
 
       {/* Status bar */}
@@ -2128,15 +2157,28 @@ function PageHistory({
   const [selectedRevision, setSelectedRevision] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<'diff' | 'preview'>('diff');
   const [confirmingRestore, setConfirmingRestore] = useState(false);
+  const [previewResetNonce, setPreviewResetNonce] = useState(0);
   const router = useRouter();
   const utils = trpc.useUtils();
 
-  const { data: revisions, isLoading } = trpc.page.history.useQuery({
+  const {
+    data: revisions,
+    isLoading,
+    error: historyError,
+    refetch: refetchHistory,
+    isFetching: historyFetching,
+  } = trpc.page.history.useQuery({
     workspaceId,
     pageId,
   });
 
-  const { data: revisionContent } = trpc.page.historyContent.useQuery(
+  const {
+    data: revisionContent,
+    isLoading: revisionContentLoading,
+    error: revisionContentError,
+    refetch: refetchRevisionContent,
+    isFetching: revisionContentFetching,
+  } = trpc.page.historyContent.useQuery(
     { workspaceId, pageId, revisionId: selectedRevision! },
     { enabled: !!selectedRevision }
   );
@@ -2148,7 +2190,12 @@ function PageHistory({
     return revisions[idx + 1]?.id ?? null;
   }, [selectedRevision, revisions]);
 
-  const { data: parentContent } = trpc.page.historyContent.useQuery(
+  const {
+    data: parentContent,
+    error: parentContentError,
+    refetch: refetchParentContent,
+    isFetching: parentContentFetching,
+  } = trpc.page.historyContent.useQuery(
     { workspaceId, pageId, revisionId: parentRevisionId! },
     { enabled: !!parentRevisionId }
   );
@@ -2193,6 +2240,17 @@ function PageHistory({
       router.push(`${basePath}?restored=1`);
     },
   });
+
+  if (historyError) {
+    return (
+      <QueryErrorState
+        error={historyError}
+        resource="history"
+        onRetry={refetchHistory}
+        isRetrying={historyFetching}
+      />
+    );
+  }
 
   if (isLoading) {
     return (
@@ -2285,7 +2343,28 @@ function PageHistory({
 
       {/* Revision content */}
       <div style={{ flex: 1, minWidth: 0 }}>
-        {selectedRevision && revisionContent ? (
+        {selectedRevision && revisionContentError ? (
+          <QueryErrorState
+            variant="inline"
+            error={revisionContentError}
+            resource="history"
+            onRetry={refetchRevisionContent}
+            isRetrying={revisionContentFetching}
+          />
+        ) : selectedRevision && revisionContentLoading && !revisionContent ? (
+          <div
+            style={{
+              display: 'flex',
+              height: 192,
+              alignItems: 'center',
+              justifyContent: 'center',
+              fontSize: 13,
+              color: 'var(--text-tertiary)',
+            }}
+          >
+            <Loader2 className="h-4 w-4 animate-spin" />
+          </div>
+        ) : selectedRevision && revisionContent ? (
           <div>
             <div
               style={{
@@ -2463,12 +2542,22 @@ function PageHistory({
               )}
             </div>
             {restoreMutation.error && (
-              <p className="mb-3 text-xs text-red-600">
-                {restoreMutation.error.message}
+              <p className="mb-3 text-xs text-[var(--error-text)]">
+                {formatTrpcError(restoreMutation.error)}
               </p>
             )}
             {effectiveViewMode === 'diff' ? (
-              parentContent ? (
+              parentContentError ? (
+                <QueryErrorState
+                  variant="inline"
+                  error={parentContentError}
+                  resource="history"
+                  title="Unable to load previous version"
+                  message="A temporary issue prevented the previous revision from loading for diff comparison."
+                  onRetry={refetchParentContent}
+                  isRetrying={parentContentFetching}
+                />
+              ) : parentContent ? (
                 <RevisionDiff
                   oldContent={parentContent.content}
                   newContent={revisionContent.content}
@@ -2496,15 +2585,25 @@ function PageHistory({
                   padding: 24,
                 }}
               >
-                <MilkdownEditor
-                  content={revisionContent.content}
-                  editable={false}
-                  pageContext={{
-                    workspaceId,
-                    pageId,
-                    filePath: pageFilePath,
-                  }}
-                />
+                <ErrorBoundary
+                  variant="inline"
+                  title="Unable to preview this version"
+                  description="An unexpected error occurred while rendering this revision."
+                  resetLabel="Reload preview"
+                  resetKeys={[selectedRevision]}
+                  onReset={() => setPreviewResetNonce((n) => n + 1)}
+                >
+                  <MilkdownEditor
+                    key={`${selectedRevision}:${previewResetNonce}`}
+                    content={revisionContent.content}
+                    editable={false}
+                    pageContext={{
+                      workspaceId,
+                      pageId,
+                      filePath: pageFilePath,
+                    }}
+                  />
+                </ErrorBoundary>
               </div>
             )}
             {!parentRevisionId && (

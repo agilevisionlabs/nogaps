@@ -2,6 +2,7 @@
 
 import { memo, useMemo, useState } from 'react';
 import { trpc } from '@/lib/trpc';
+import { formatTrpcError } from '@/lib/format-error';
 import { CommentThread, type CommentItem } from './comment-thread';
 import { MessageSquare, Loader2 } from 'lucide-react';
 
@@ -50,6 +51,7 @@ const CommentComposer = memo(function CommentComposer({
   const utils = trpc.useUtils();
 
   const createComment = trpc.comment.create.useMutation({
+    meta: { suppressGlobalErrorToast: true },
     onSuccess: () => {
       utils.comment.list.invalidate();
       utils.page.getByPath.invalidate();
@@ -101,8 +103,8 @@ const CommentComposer = memo(function CommentComposer({
         </button>
       </div>
       {createComment.error && (
-        <p className="mt-1 text-xs text-red-600">
-          {createComment.error.message}
+        <p className="mt-1 text-xs text-[var(--error-text)]">
+          {formatTrpcError(createComment.error)}
         </p>
       )}
     </form>
@@ -166,7 +168,11 @@ export function CommentSection({
         </div>
       )}
 
-      {error && <p className="mt-4 text-sm text-red-600">{error.message}</p>}
+      {error && (
+        <p className="mt-4 text-sm text-[var(--error-text)]">
+          {formatTrpcError(error)}
+        </p>
+      )}
 
       {/* Comment threads */}
       {!isLoading && rootComments.length > 0 && (

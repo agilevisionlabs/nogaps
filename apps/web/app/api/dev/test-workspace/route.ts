@@ -12,7 +12,7 @@ import {
   workspaces,
 } from '@nogaps/db';
 import { auth } from '@nogaps/auth';
-import { serializePage } from '@nogaps/markdown';
+import { serializePage, stripMarkdownForExcerpt } from '@nogaps/markdown';
 import {
   buildWorkspaceGitRepoPath,
   createWorkspaceStorageBackend,
@@ -352,6 +352,7 @@ export async function POST(request: NextRequest) {
           lastModifiedBy: authorId,
           deletedAt: p.deleted ? new Date() : null,
           contentTsv: sql`to_tsvector('english', ${p.title} || ' ' || ${p.content})`,
+          contentPlain: stripMarkdownForExcerpt(p.content),
         })
         .returning();
 

@@ -1,7 +1,23 @@
 import path from 'node:path';
+import { Zip, ZipDeflate } from 'fflate';
 import type { StorageBackend, TreeNode } from '@nogaps/storage';
 
 import { createWorkspaceStorageBackend } from './storage-backend';
+
+export const MAX_EXPORT_FILES = 2000;
+export const MAX_EXPORT_BYTES = 100 * 1024 * 1024;
+export const DEFAULT_EXPORT_CONCURRENCY = 12;
+const STREAM_HIGH_WATER_MARK_BYTES = 256 * 1024;
+
+export class ExportByteLimitError extends Error {
+  readonly maxBytes: number;
+
+  constructor(maxBytes: number) {
+    super(`Export exceeds maximum byte size of ${maxBytes} bytes`);
+    this.name = 'ExportByteLimitError';
+    this.maxBytes = maxBytes;
+  }
+}
 
 /** Recursively collect all file paths from a storage tree. */
 export function flattenTree(nodes: TreeNode[]): string[] {
@@ -208,4 +224,263 @@ export function buildHierarchicalExportPlan(opts: {
   }
 
   return entries;
+}
+
+/**
+ * Sum stored attachment byte sizes for non-excluded, unique attachments
+ * included in the export plan so clearly oversized exports can be rejected
+ * with HTTP 413 before streaming starts.
+ */
+export function sumAttachmentBytes(
+  attachmentList: ReadonlyArray<{
+    filePath: string;
+    sizeBytes: bigint | number;
+  }>,
+  includedStoragePaths?: ReadonlySet<string>
+): bigint {
+  let total = 0n;
+  const seen = new Set<string>();
+  for (const att of attachmentList) {
+    if (isExcludedPath(att.filePath)) continue;
+    if (seen.has(att.filePath)) continue;
+    if (includedStoragePaths && !includedStoragePaths.has(att.filePath)) {
+      continue;
+    }
+    seen.add(att.filePath);
+    const size =
+      typeof att.sizeBytes === 'bigint'
+        ? att.sizeBytes
+        : BigInt(Math.max(0, Math.trunc(att.sizeBytes)));
+    if (size > 0n) {
+      total += size;
+    }
+  }
+  return total;
+}
+
+export interface StreamingExportOptions {
+  entries: readonly ExportPlanEntry[];
+  backend: Pick<StorageBackend, 'readFile'>;
+  maxBytes?: number;
+  concurrency?: number;
+  signal?: AbortSignal;
+  onFileReadError?: (storagePath: string, error: unknown) => void;
+}
+
+/**
+ * Stream a ZIP archive of the planned export entries while reading files from
+ * storage using a bounded concurrency pool. Enforces `maxBytes` during
+ * streaming and stops pending reads when aborted or cancelled.
+ */
+export function createStreamingExportZip(
+  opts: StreamingExportOptions
+): ReadableStream<Uint8Array> {
+  const maxBytes = opts.maxBytes ?? MAX_EXPORT_BYTES;
+  const concurrency = Math.max(
+    1,
+    Math.trunc(opts.concurrency ?? DEFAULT_EXPORT_CONCURRENCY)
+  );
+  const onFileReadError =
+    opts.onFileReadError ??
+    ((storagePath: string, err: unknown) => {
+      console.warn(`[export] Failed to read file ${storagePath}:`, err);
+    });
+
+  let aborted = false;
+  let streamClosed = false;
+  let controllerRef: ReadableStreamDefaultController<Uint8Array> | null = null;
+  const drainWaiters: Array<() => void> = [];
+  let removeAbortListener: (() => void) | null = null;
+
+  const wakeDrainWaiters = () => {
+    while (drainWaiters.length > 0) {
+      const resolve = drainWaiters.shift();
+      resolve?.();
+    }
+  };
+
+  const cleanup = () => {
+    if (removeAbortListener) {
+      removeAbortListener();
+      removeAbortListener = null;
+    }
+    wakeDrainWaiters();
+  };
+
+  const safeError = (err: unknown) => {
+    aborted = true;
+    if (!streamClosed && controllerRef) {
+      streamClosed = true;
+      try {
+        controllerRef.error(err);
+      } catch {
+        // Controller may already be closed or errored.
+      }
+    }
+    cleanup();
+  };
+
+  const safeClose = () => {
+    if (!streamClosed && controllerRef) {
+      streamClosed = true;
+      try {
+        controllerRef.close();
+      } catch {
+        // Controller may already be closed or errored.
+      }
+    }
+    cleanup();
+  };
+
+  const waitForDrain = (): Promise<void> => {
+    if (
+      aborted ||
+      streamClosed ||
+      !controllerRef ||
+      controllerRef.desiredSize === null ||
+      controllerRef.desiredSize > 0
+    ) {
+      return Promise.resolve();
+    }
+    return new Promise<void>((resolve) => {
+      drainWaiters.push(resolve);
+    });
+  };
+
+  return new ReadableStream<Uint8Array>(
+    {
+      start(controller) {
+        controllerRef = controller;
+
+        if (opts.signal?.aborted) {
+          safeError(
+            opts.signal.reason ??
+              new DOMException('Export aborted', 'AbortError')
+          );
+          return;
+        }
+
+        if (opts.signal) {
+          const onAbort = () => {
+            safeError(
+              opts.signal?.reason ??
+                new DOMException('Export aborted', 'AbortError')
+            );
+          };
+          opts.signal.addEventListener('abort', onAbort, { once: true });
+          removeAbortListener = () => {
+            opts.signal?.removeEventListener('abort', onAbort);
+          };
+        }
+
+        const zip = new Zip((err, data, final) => {
+          if (aborted || streamClosed) return;
+          if (err) {
+            safeError(err);
+            return;
+          }
+          if (data.byteLength > 0) {
+            try {
+              controller.enqueue(data);
+            } catch {
+              aborted = true;
+              streamClosed = true;
+              cleanup();
+              return;
+            }
+          }
+          if (final) {
+            safeClose();
+          }
+        });
+
+        const totalEntries = opts.entries.length;
+        if (totalEntries === 0) {
+          zip.end();
+          return;
+        }
+
+        let nextIndex = 0;
+        let totalBytes = 0;
+
+        const worker = async () => {
+          while (!aborted && !streamClosed) {
+            await waitForDrain();
+            if (aborted || streamClosed) break;
+
+            const idx = nextIndex++;
+            if (idx >= totalEntries) break;
+
+            const entry = opts.entries[idx]!;
+            let content: Buffer;
+            try {
+              content = await opts.backend.readFile(entry.storagePath);
+            } catch (err) {
+              if (!aborted && !streamClosed) {
+                onFileReadError(entry.storagePath, err);
+              }
+              continue;
+            }
+
+            if (aborted || streamClosed) break;
+
+            if (totalBytes + content.length > maxBytes) {
+              safeError(new ExportByteLimitError(maxBytes));
+              break;
+            }
+
+            totalBytes += content.length;
+
+            const zipFile = new ZipDeflate(entry.zipPath, { level: 6 });
+            zip.add(zipFile);
+            zipFile.push(content, true);
+          }
+        };
+
+        const workerCount = Math.min(concurrency, totalEntries);
+        const workers = Array.from({ length: workerCount }, () => worker());
+
+        void Promise.all(workers).then(
+          () => {
+            if (!aborted && !streamClosed) {
+              zip.end();
+            }
+          },
+          (err) => {
+            safeError(err);
+          }
+        );
+      },
+
+      pull() {
+        wakeDrainWaiters();
+      },
+
+      cancel() {
+        aborted = true;
+        streamClosed = true;
+        cleanup();
+      },
+    },
+    new ByteLengthQueuingStrategy({
+      highWaterMark: STREAM_HIGH_WATER_MARK_BYTES,
+    })
+  );
+}
+
+export interface ExportZipResponseOptions extends StreamingExportOptions {
+  filename: string;
+}
+
+/** Build a streaming HTTP ZIP attachment response for an export plan. */
+export function createExportZipResponse(
+  opts: ExportZipResponseOptions
+): Response {
+  const stream = createStreamingExportZip(opts);
+  return new Response(stream, {
+    headers: {
+      'Content-Type': 'application/zip',
+      'Content-Disposition': `attachment; filename="${opts.filename}"`,
+    },
+  });
 }

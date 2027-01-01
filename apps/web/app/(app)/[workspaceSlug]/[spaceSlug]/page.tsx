@@ -1,11 +1,11 @@
 'use client';
 
 import { useEffect } from 'react';
-import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { trpc } from '@/lib/trpc';
 import { flushPendingPageSaves } from '@/lib/pending-save-coordinator';
-import { Loader2, Plus, FileText, AlertCircle } from 'lucide-react';
+import { Loader2, Plus, FileText } from 'lucide-react';
+import { QueryErrorState } from '@/components/ui/query-error-state';
 
 /**
  * Space home — redirects to the first page if one exists.
@@ -18,16 +18,21 @@ export default function SpaceHomePage() {
     spaceSlug: string;
   }>();
 
-  const { data: workspace, error: wsError } = trpc.workspace.getBySlug.useQuery(
-    {
-      slug: workspaceSlug,
-    }
-  );
+  const {
+    data: workspace,
+    error: wsError,
+    refetch: refetchWorkspace,
+    isFetching: wsFetching,
+  } = trpc.workspace.getBySlug.useQuery({
+    slug: workspaceSlug,
+  });
 
   const {
     data: space,
     isLoading: spaceLoading,
     error: spaceError,
+    refetch: refetchSpace,
+    isFetching: spaceFetching,
   } = trpc.space.getBySlug.useQuery(
     { workspaceId: workspace?.id ?? '', slug: spaceSlug },
     { enabled: !!workspace?.id }
@@ -37,6 +42,8 @@ export default function SpaceHomePage() {
     data: pages,
     isLoading: pagesLoading,
     error: pagesError,
+    refetch: refetchPages,
+    isFetching: pagesFetching,
   } = trpc.page.list.useQuery(
     { workspaceId: workspace?.id ?? '', spaceId: space?.id ?? '' },
     { enabled: !!workspace?.id && !!space?.id }
@@ -82,8 +89,43 @@ export default function SpaceHomePage() {
   }
 
   // Terminal error check BEFORE loading/null checks (F-01)
-  if (wsError || spaceError || pagesError) {
-    return <SpaceNotFoundCard workspaceSlug={workspaceSlug} />;
+  if (wsError) {
+    return (
+      <QueryErrorState
+        error={wsError}
+        resource="workspace"
+        onRetry={refetchWorkspace}
+        isRetrying={wsFetching}
+        actionHref="/dashboard"
+        actionLabel="Go to dashboard"
+      />
+    );
+  }
+
+  if (spaceError) {
+    return (
+      <QueryErrorState
+        error={spaceError}
+        resource="space"
+        onRetry={refetchSpace}
+        isRetrying={spaceFetching}
+        actionHref={`/${workspaceSlug}`}
+        actionLabel="Return to workspace"
+      />
+    );
+  }
+
+  if (pagesError) {
+    return (
+      <QueryErrorState
+        error={pagesError}
+        resource="page"
+        onRetry={refetchPages}
+        isRetrying={pagesFetching}
+        actionHref={`/${workspaceSlug}`}
+        actionLabel="Return to workspace"
+      />
+    );
   }
 
   // Loading
@@ -99,7 +141,14 @@ export default function SpaceHomePage() {
   }
 
   if (!space) {
-    return <SpaceNotFoundCard workspaceSlug={workspaceSlug} />;
+    return (
+      <QueryErrorState
+        error={{ data: { code: 'NOT_FOUND' } }}
+        resource="space"
+        actionHref={`/${workspaceSlug}`}
+        actionLabel="Return to workspace"
+      />
+    );
   }
 
   // If pages exist, the useEffect redirect will fire — show spinner
@@ -161,49 +210,6 @@ export default function SpaceHomePage() {
             No pages have been created in this space yet.
           </p>
         )}
-      </div>
-    </div>
-  );
-}
-
-function SpaceNotFoundCard({ workspaceSlug }: { workspaceSlug: string }) {
-  return (
-    <div className="flex h-full items-center justify-center px-4">
-      <div
-        className="w-full max-w-sm p-6 text-center"
-        style={{
-          background: 'var(--bg-secondary)',
-          border: '0.5px solid var(--border-weak)',
-          borderRadius: 'var(--radius-lg)',
-        }}
-      >
-        <AlertCircle
-          className="mx-auto h-7 w-7"
-          style={{ color: 'var(--text-tertiary)' }}
-        />
-        <h1
-          className="mt-3 text-base font-semibold"
-          style={{ color: 'var(--text-primary)' }}
-        >
-          Space not found
-        </h1>
-        <p
-          className="mt-1.5 text-sm"
-          style={{ color: 'var(--text-secondary)' }}
-        >
-          You don&apos;t have access to this space or it does not exist.
-        </p>
-        <Link
-          href={`/${workspaceSlug}`}
-          className="mt-5 inline-flex items-center justify-center px-4 py-2 text-sm font-medium text-white transition-colors"
-          style={{
-            backgroundColor: 'var(--accent)',
-            borderRadius: 'var(--radius-md)',
-            textDecoration: 'none',
-          }}
-        >
-          Return to workspace
-        </Link>
       </div>
     </div>
   );
