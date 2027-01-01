@@ -265,6 +265,7 @@ function WorkspaceNameForm({
     onSuccess: () => {
       utils.workspace.getBySlug.invalidate();
       utils.workspace.list.invalidate();
+      utils.workspace.bootstrap.invalidate({ workspaceId });
     },
   });
 
@@ -361,6 +362,7 @@ function SpacesAccessSection({ workspaceId }: { workspaceId: string }) {
     },
     onSuccess: () => {
       utils.space.list.invalidate();
+      utils.workspace.bootstrap.invalidate({ workspaceId });
     },
     onError: (error, variables) => {
       toast.error({
@@ -1272,6 +1274,7 @@ function DangerZoneSection({ workspaceId }: { workspaceId: string }) {
   const deleteSpace = trpc.space.delete.useMutation({
     onSuccess: () => {
       utils.space.list.invalidate();
+      utils.workspace.bootstrap.invalidate({ workspaceId });
       setConfirmingId(null);
     },
   });
