@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import git from 'isomorphic-git';
+import git, { type ReadCommitResult, type TreeObject } from 'isomorphic-git';
 import type { StorageBackend } from './interface';
 import type {
   CommitMeta,
@@ -232,13 +232,37 @@ export class GitBackend implements StorageBackend {
     opts?: PaginationOpts
   ): Promise<Revision[]> {
     const normalized = this.validateAndNormalizePath(filePath);
-    const log = await git.log({ fs, dir: this.repoPath });
+    const offset = Math.max(0, opts?.offset ?? 0);
+    const limit = opts?.limit;
+    if (limit !== undefined && limit <= 0) {
+      return [];
+    }
 
-    // Filter commits that touched the given path by comparing trees.
+    const cache: Record<string, unknown> = {};
+    const log = await git.log({ fs, dir: this.repoPath, cache });
+
+    const commitTreeMap = new Map<string, string>();
+    for (const entry of log) {
+      commitTreeMap.set(entry.oid, entry.commit.tree);
+    }
+
+    const pathSegments = normalized.split('/');
+    const treeCache = new Map<string, TreeObject | null>();
+    const blobOidByTree = new Map<string, string | null>();
+    const targetCount = limit !== undefined ? offset + limit : undefined;
+
+    // Filter commits that touched the given path by comparing tree-entry OIDs.
     const revisions: Revision[] = [];
 
     for (const entry of log) {
-      const touched = await this.commitTouchesPath(entry.oid, normalized);
+      const touched = await this.commitTouchesPath(
+        entry,
+        pathSegments,
+        commitTreeMap,
+        cache,
+        treeCache,
+        blobOidByTree
+      );
       if (touched) {
         revisions.push({
           id: entry.oid,
@@ -247,12 +271,15 @@ export class GitBackend implements StorageBackend {
           authorName: entry.commit.author.name,
           timestamp: new Date(entry.commit.author.timestamp * 1000),
         });
+        if (targetCount !== undefined && revisions.length >= targetCount) {
+          break;
+        }
       }
     }
 
-    const offset = opts?.offset ?? 0;
-    const limit = opts?.limit ?? revisions.length;
-    return revisions.slice(offset, offset + limit);
+    return limit !== undefined
+      ? revisions.slice(offset, offset + limit)
+      : revisions.slice(offset);
   }
 
   // ---------------------------------------------------------------------------
@@ -469,46 +496,130 @@ export class GitBackend implements StorageBackend {
     return nodes;
   }
 
-  /** Check whether a commit changed a specific file path relative to its parent. */
+  /** Check whether a commit changed a specific file path relative to its first parent. */
   private async commitTouchesPath(
-    oid: string,
-    filePath: string
+    entry: ReadCommitResult,
+    pathSegments: string[],
+    commitTreeMap: Map<string, string>,
+    cache: Record<string, unknown>,
+    treeCache: Map<string, TreeObject | null>,
+    blobOidByTree: Map<string, string | null>
   ): Promise<boolean> {
     try {
-      // Try to read the blob at the given path in this commit.
-      const current = await git
-        .readBlob({ fs, dir: this.repoPath, oid, filepath: filePath })
-        .catch(() => null);
-
-      // Read the parent's version of the same file.
-      const commit = await git.readCommit({ fs, dir: this.repoPath, oid });
-      const parents = commit.commit.parent;
+      const parents = entry.commit.parent;
+      const currentTreeOid = entry.commit.tree;
 
       if (parents.length === 0) {
         // Root commit — file is "touched" if it exists in this commit.
-        return current !== null;
+        const currentBlobOid = await this.resolveBlobOidInTree(
+          currentTreeOid,
+          pathSegments,
+          cache,
+          treeCache,
+          blobOidByTree
+        );
+        return currentBlobOid !== null;
       }
 
-      const parentBlob = await git
-        .readBlob({
-          fs,
-          dir: this.repoPath,
-          oid: parents[0],
-          filepath: filePath,
-        })
-        .catch(() => null);
+      const parentOid = parents[0];
+      let parentTreeOid = commitTreeMap.get(parentOid);
+      if (parentTreeOid === undefined) {
+        const parentCommit = await git
+          .readCommit({ fs, dir: this.repoPath, oid: parentOid, cache })
+          .catch(() => null);
+        if (parentCommit) {
+          parentTreeOid = parentCommit.commit.tree;
+          commitTreeMap.set(parentOid, parentTreeOid);
+        }
+      }
 
-      // If both are null, file was never here.
-      if (current === null && parentBlob === null) return false;
+      if (parentTreeOid === currentTreeOid) {
+        return false;
+      }
 
-      // If one is null, file was added or deleted.
-      if (current === null || parentBlob === null) return true;
+      const currentBlobOid = await this.resolveBlobOidInTree(
+        currentTreeOid,
+        pathSegments,
+        cache,
+        treeCache,
+        blobOidByTree
+      );
+      const parentBlobOid =
+        parentTreeOid !== undefined
+          ? await this.resolveBlobOidInTree(
+              parentTreeOid,
+              pathSegments,
+              cache,
+              treeCache,
+              blobOidByTree
+            )
+          : null;
 
-      // Compare blob OIDs.
-      return current.oid !== parentBlob.oid;
+      return currentBlobOid !== parentBlobOid;
     } catch {
       return false;
     }
+  }
+
+  /** Resolve a normalized path's blob OID by walking tree entries without inflating blobs. */
+  private async resolveBlobOidInTree(
+    rootTreeOid: string,
+    pathSegments: string[],
+    cache: Record<string, unknown>,
+    treeCache: Map<string, TreeObject | null>,
+    blobOidByTree: Map<string, string | null>
+  ): Promise<string | null> {
+    const cached = blobOidByTree.get(rootTreeOid);
+    if (cached !== undefined) {
+      return cached;
+    }
+
+    let currentTreeOid = rootTreeOid;
+    for (let i = 0; i < pathSegments.length; i++) {
+      const segment = pathSegments[i];
+      let entries = treeCache.get(currentTreeOid);
+      if (entries === undefined) {
+        try {
+          const result = await git.readTree({
+            fs,
+            dir: this.repoPath,
+            oid: currentTreeOid,
+            cache,
+          });
+          entries = result.tree;
+        } catch {
+          entries = null;
+        }
+        treeCache.set(currentTreeOid, entries);
+      }
+
+      if (!entries) {
+        blobOidByTree.set(rootTreeOid, null);
+        return null;
+      }
+
+      const match = entries.find((item) => item.path === segment);
+      if (!match) {
+        blobOidByTree.set(rootTreeOid, null);
+        return null;
+      }
+
+      if (i === pathSegments.length - 1) {
+        const blobOid = match.type === 'blob' ? match.oid : null;
+        blobOidByTree.set(rootTreeOid, blobOid);
+        return blobOid;
+      }
+
+      if (match.type !== 'tree') {
+        blobOidByTree.set(rootTreeOid, null);
+        return null;
+      }
+
+      currentTreeOid = match.oid;
+    }
+
+    blobOidByTree.set(rootTreeOid, null);
+    return null;
   }
 
   /** Remove empty directories up to (but not including) the repo root. */

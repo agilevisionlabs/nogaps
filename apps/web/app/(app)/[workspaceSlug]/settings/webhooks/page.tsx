@@ -5,6 +5,7 @@ import { useParams } from 'next/navigation';
 import Link from 'next/link';
 import { trpc } from '@/lib/trpc';
 import { formatTrpcError } from '@/lib/format-error';
+import { toast } from '@/lib/toast-store';
 import { useDocumentTitle } from '@/lib/use-document-title';
 import { FormField } from '@/components/ui/form-field';
 import {
@@ -198,6 +199,7 @@ function CreateEndpointForm({ workspaceId }: { workspaceId: string }) {
   const utils = trpc.useUtils();
 
   const create = trpc.webhooks.create.useMutation({
+    meta: { suppressGlobalErrorToast: true },
     onSuccess: (data) => {
       setCreatedSecret(data.signingSecret);
       setUrl('');
@@ -412,17 +414,23 @@ function EndpointsList({ workspaceId }: { workspaceId: string }) {
     {}
   );
   const [copiedEndpointId, setCopiedEndpointId] = useState<string | null>(null);
+  const [pendingTestEndpointIds, setPendingTestEndpointIds] = useState<
+    Set<string>
+  >(() => new Set());
 
   const toggle = trpc.webhooks.update.useMutation({
+    meta: { suppressGlobalErrorToast: true },
     onSuccess: () => utils.webhooks.list.invalidate(),
   });
   const deleteEndpoint = trpc.webhooks.delete.useMutation({
+    meta: { suppressGlobalErrorToast: true },
     onSuccess: () => {
       setConfirmAction(null);
       utils.webhooks.list.invalidate();
     },
   });
   const rotateSecret = trpc.webhooks.rotateSecret.useMutation({
+    meta: { suppressGlobalErrorToast: true },
     onSuccess: (data, variables) => {
       setConfirmAction(null);
       setRotatedSecrets((prev) => ({
@@ -432,10 +440,43 @@ function EndpointsList({ workspaceId }: { workspaceId: string }) {
     },
   });
   const test = trpc.webhooks.test.useMutation({
+    meta: { suppressGlobalErrorToast: true },
+    onMutate: (variables) => {
+      setPendingTestEndpointIds((prev) => {
+        const next = new Set(prev);
+        next.add(variables.endpointId);
+        return next;
+      });
+    },
     onSuccess: (_data, variables) => {
       utils.webhooks.listDeliveries.invalidate({
         workspaceId,
         endpointId: variables.endpointId,
+      });
+      toast.success({
+        title: 'Test webhook sent',
+        description: 'Check Deliveries to inspect the response.',
+      });
+    },
+    onError: (error, variables) => {
+      toast.error({
+        title: 'Webhook test failed',
+        description: formatTrpcError(
+          error,
+          'Could not send test webhook. Check the endpoint URL and try again.'
+        ),
+        action: {
+          label: 'Retry',
+          onClick: () => test.mutate(variables),
+        },
+      });
+    },
+    onSettled: (_data, _error, variables) => {
+      setPendingTestEndpointIds((prev) => {
+        if (!prev.has(variables.endpointId)) return prev;
+        const next = new Set(prev);
+        next.delete(variables.endpointId);
+        return next;
       });
     },
   });
@@ -469,10 +510,16 @@ function EndpointsList({ workspaceId }: { workspaceId: string }) {
 
   return (
     <section className="mt-6 space-y-3">
-      {(toggle.error || deleteEndpoint.error || rotateSecret.error) && (
-        <p className="text-xs text-red-600 dark:text-red-400">
+      {(toggle.error ||
+        deleteEndpoint.error ||
+        rotateSecret.error ||
+        test.error) && (
+        <p role="alert" className="text-xs text-red-600 dark:text-red-400">
           {formatTrpcError(
-            toggle.error ?? deleteEndpoint.error ?? rotateSecret.error
+            toggle.error ??
+              deleteEndpoint.error ??
+              rotateSecret.error ??
+              test.error
           )}
         </p>
       )}
@@ -486,6 +533,7 @@ function EndpointsList({ workspaceId }: { workspaceId: string }) {
           confirmAction.action === 'rotate';
         const showDeliveries = Boolean(openDeliveries[ep.id]);
         const newSecret = rotatedSecrets[ep.id];
+        const isTestingEndpoint = pendingTestEndpointIds.has(ep.id);
 
         return (
           <div
@@ -592,10 +640,14 @@ function EndpointsList({ workspaceId }: { workspaceId: string }) {
               <button
                 type="button"
                 onClick={() => test.mutate({ workspaceId, endpointId: ep.id })}
-                disabled={test.isPending}
+                disabled={isTestingEndpoint}
                 className="inline-flex items-center gap-1 rounded-md border border-[var(--border-mid)] bg-[var(--bg-secondary)] px-2 py-1 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-tertiary)] disabled:opacity-50"
               >
-                <Send className="h-3 w-3" />
+                {isTestingEndpoint ? (
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                ) : (
+                  <Send className="h-3 w-3" />
+                )}
                 Test
               </button>
 

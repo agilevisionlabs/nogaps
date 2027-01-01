@@ -33,26 +33,38 @@ function ensureLanguageOption(select: HTMLSelectElement, lang: string) {
   }
 }
 
-let mermaidInitialized = false;
+type MermaidTheme = 'dark' | 'default';
+
+let lastMermaidTheme: MermaidTheme | null = null;
 let mermaidLoader: Promise<typeof import('mermaid').default> | null = null;
 let mermaidIdCounter = 0;
 
+function getMermaidTheme(): MermaidTheme {
+  if (
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-color-scheme: dark)').matches
+  ) {
+    return 'dark';
+  }
+  return 'default';
+}
+
 async function loadMermaid() {
   if (!mermaidLoader) {
-    mermaidLoader = import('mermaid').then((mod) => {
-      const m = mod.default;
-      if (!mermaidInitialized) {
-        m.initialize({
-          startOnLoad: false,
-          theme: 'default',
-          securityLevel: 'strict',
-        });
-        mermaidInitialized = true;
-      }
-      return m;
-    });
+    mermaidLoader = import('mermaid').then((mod) => mod.default);
   }
-  return mermaidLoader;
+  const m = await mermaidLoader;
+  const theme = getMermaidTheme();
+  if (lastMermaidTheme !== theme) {
+    m.initialize({
+      startOnLoad: false,
+      theme,
+      securityLevel: 'strict',
+    });
+    lastMermaidTheme = theme;
+  }
+  return m;
 }
 
 function parseSvg(svg: string): SVGElement | null {
@@ -313,6 +325,17 @@ export function createCodeBlockNodeView(
 
   document.addEventListener('mousedown', handleOutsideClick);
 
+  const colorSchemeQuery =
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(prefers-color-scheme: dark)')
+      : null;
+  const handleColorSchemeChange = () => {
+    if (mode === 'rendered') {
+      void renderDiagram();
+    }
+  };
+  colorSchemeQuery?.addEventListener('change', handleColorSchemeChange);
+
   applyMode();
 
   return {
@@ -342,6 +365,7 @@ export function createCodeBlockNodeView(
     },
     destroy() {
       document.removeEventListener('mousedown', handleOutsideClick);
+      colorSchemeQuery?.removeEventListener('change', handleColorSchemeChange);
     },
   };
 }

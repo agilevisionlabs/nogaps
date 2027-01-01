@@ -1,6 +1,6 @@
 import { initTRPC, TRPCError } from '@trpc/server';
 import superjson from 'superjson';
-import { z } from 'zod';
+import { z, ZodError } from 'zod';
 import { auth } from '@nogaps/auth';
 import { adminDb, workspaces, workspaceMembers } from '@nogaps/db';
 import { eq, and } from 'drizzle-orm';
@@ -38,6 +38,26 @@ export type TRPCContext = Omit<CreatedTRPCContext, 'workspaceAccessCache'> & {
 
 const t = initTRPC.context<TRPCContext>().create({
   transformer: superjson,
+  errorFormatter({ shape, error }) {
+    if (error.cause instanceof ZodError) {
+      const messages: string[] = [];
+      const seen = new Set<string>();
+      for (const issue of error.cause.issues) {
+        const msg = issue.message.trim();
+        if (msg && !seen.has(msg)) {
+          seen.add(msg);
+          messages.push(msg);
+        }
+      }
+      if (messages.length > 0) {
+        return {
+          ...shape,
+          message: messages.join('; '),
+        };
+      }
+    }
+    return shape;
+  },
 });
 
 export const router = t.router;

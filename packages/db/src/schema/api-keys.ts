@@ -27,10 +27,7 @@ export const apiKeys = pgTable(
       .notNull()
       .default(sql`now()`),
   },
-  (table) => [
-    index('api_keys_workspace_id_idx').on(table.workspaceId),
-    index('api_keys_key_hash_idx').on(table.keyHash),
-  ]
+  (table) => [index('api_keys_workspace_id_idx').on(table.workspaceId)]
 );
 
 export const apiKeysRelations = relations(apiKeys, ({ one }) => ({

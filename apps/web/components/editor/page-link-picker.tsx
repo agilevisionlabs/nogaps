@@ -1,9 +1,35 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { trpc } from '@/lib/trpc';
 import { buildPageLinkHref } from '@/lib/portable-paths';
 import { Loader2, FileText } from 'lucide-react';
+
+const VIEWPORT_MARGIN = 12;
+const DEFAULT_PICKER_WIDTH = 320;
+const DEFAULT_PICKER_HEIGHT = 280;
+
+function clampToViewport(
+  position: { left: number; top: number },
+  width: number,
+  height: number
+): { left: number; top: number } {
+  if (typeof window === 'undefined') {
+    return position;
+  }
+  const maxLeft = Math.max(
+    VIEWPORT_MARGIN,
+    window.innerWidth - width - VIEWPORT_MARGIN
+  );
+  const maxTop = Math.max(
+    VIEWPORT_MARGIN,
+    window.innerHeight - height - VIEWPORT_MARGIN
+  );
+  return {
+    left: Math.min(Math.max(VIEWPORT_MARGIN, position.left), maxLeft),
+    top: Math.min(Math.max(VIEWPORT_MARGIN, position.top), maxTop),
+  };
+}
 
 export interface PageLinkPickerProps {
   workspaceId: string;
@@ -25,7 +51,11 @@ export function PageLinkPicker({
 }: PageLinkPickerProps) {
   const [query, setQuery] = useState('');
   const [highlight, setHighlight] = useState(0);
+  const containerRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const [clampedPos, setClampedPos] = useState<{ left: number; top: number }>(
+    () => clampToViewport(position, DEFAULT_PICKER_WIDTH, DEFAULT_PICKER_HEIGHT)
+  );
 
   const { data: results, isLoading } = trpc.page.searchByTitle.useQuery(
     { workspaceId, query, excludePageId, limit: 10 },
@@ -41,6 +71,20 @@ export function PageLinkPicker({
   }, [query, results?.length]);
 
   const items = results ?? [];
+
+  useLayoutEffect(() => {
+    const updatePosition = () => {
+      const rect = containerRef.current?.getBoundingClientRect();
+      const width = rect?.width || DEFAULT_PICKER_WIDTH;
+      const height = rect?.height || DEFAULT_PICKER_HEIGHT;
+      setClampedPos(clampToViewport(position, width, height));
+    };
+    updatePosition();
+    window.addEventListener('resize', updatePosition);
+    return () => {
+      window.removeEventListener('resize', updatePosition);
+    };
+  }, [position, items.length, isLoading]);
 
   function commit(index: number) {
     const target = items[index];
@@ -77,24 +121,26 @@ export function PageLinkPicker({
 
   return (
     <div
+      ref={containerRef}
       className="page-link-picker"
       style={{
         position: 'fixed',
-        left: position.left,
-        top: position.top,
+        left: clampedPos.left,
+        top: clampedPos.top,
         zIndex: 1000,
-        minWidth: 320,
-        maxWidth: 420,
+        minWidth: 'min(320px, calc(100vw - 24px))',
+        maxWidth: 'min(420px, calc(100vw - 24px))',
       }}
       role="dialog"
       aria-label="Insert page link"
     >
       <div
         style={{
-          background: 'white',
-          border: '1px solid var(--color-gray-200, #e5e7eb)',
-          borderRadius: 8,
-          boxShadow: '0 8px 24px rgba(0,0,0,0.12)',
+          background: 'var(--bg-primary)',
+          color: 'var(--text-primary)',
+          border: '1px solid var(--border-mid)',
+          borderRadius: 'var(--radius-md)',
+          boxShadow: '0 12px 32px rgba(0, 0, 0, 0.24)',
           overflow: 'hidden',
         }}
       >
@@ -105,11 +151,14 @@ export function PageLinkPicker({
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={handleKey}
           placeholder="Search pages by title…"
+          className="placeholder:text-[var(--text-tertiary)]"
           style={{
             width: '100%',
             padding: '10px 12px',
             border: 'none',
-            borderBottom: '1px solid var(--color-gray-100, #f3f4f6)',
+            borderBottom: '1px solid var(--border-weak)',
+            background: 'transparent',
+            color: 'var(--text-primary)',
             fontSize: 14,
             outline: 'none',
           }}
@@ -125,7 +174,7 @@ export function PageLinkPicker({
             >
               <Loader2
                 className="h-4 w-4 animate-spin"
-                style={{ color: '#9ca3af' }}
+                style={{ color: 'var(--text-tertiary)' }}
               />
             </div>
           ) : items.length === 0 ? (
@@ -133,7 +182,7 @@ export function PageLinkPicker({
               style={{
                 padding: '12px 14px',
                 fontSize: 13,
-                color: '#6b7280',
+                color: 'var(--text-secondary)',
               }}
             >
               No pages match.
@@ -155,7 +204,9 @@ export function PageLinkPicker({
                   gap: 8,
                   padding: '8px 12px',
                   textAlign: 'left',
-                  background: highlight === idx ? '#f3f4f6' : 'transparent',
+                  background:
+                    highlight === idx ? 'var(--bg-secondary)' : 'transparent',
+                  color: 'var(--text-primary)',
                   border: 'none',
                   cursor: 'pointer',
                   fontSize: 13,
@@ -163,7 +214,13 @@ export function PageLinkPicker({
               >
                 <FileText
                   className="h-3.5 w-3.5"
-                  style={{ color: '#9ca3af', flexShrink: 0 }}
+                  style={{
+                    color:
+                      highlight === idx
+                        ? 'var(--accent)'
+                        : 'var(--text-tertiary)',
+                    flexShrink: 0,
+                  }}
                 />
                 <span
                   style={{
@@ -174,18 +231,26 @@ export function PageLinkPicker({
                   }}
                 >
                   {page.title || (
-                    <span style={{ color: '#9ca3af' }}>Untitled</span>
+                    <span style={{ color: 'var(--text-tertiary)' }}>
+                      Untitled
+                    </span>
                   )}
                 </span>
-                <span
-                  style={{
-                    fontSize: 11,
-                    color: '#9ca3af',
-                    fontFamily: 'monospace',
-                  }}
-                >
-                  {page.filePath.replace(/\.md$/, '')}
-                </span>
+                {page.spaceName && (
+                  <span
+                    style={{
+                      fontSize: 12,
+                      color: 'var(--text-tertiary)',
+                      flexShrink: 0,
+                      maxWidth: '40%',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {page.spaceName}
+                  </span>
+                )}
               </button>
             ))
           )}

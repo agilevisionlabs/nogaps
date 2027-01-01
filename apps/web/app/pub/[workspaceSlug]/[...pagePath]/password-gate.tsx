@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { trpc } from '@/lib/trpc';
+import { formatTrpcError } from '@/lib/format-error';
 import { Loader2, Lock, FileX } from 'lucide-react';
 import { FormField } from '@/components/ui/form-field';
 
@@ -34,9 +35,12 @@ export function PasswordGate({ slug }: { slug: string }) {
   const errorMessage = wrongPassword
     ? 'Incorrect password. Please try again.'
     : rateLimited
-      ? error.message
+      ? formatTrpcError(error)
       : error && !isExpired
-        ? error.message || 'Unable to unlock this page. Please try again.'
+        ? formatTrpcError(
+            error,
+            'Unable to unlock this page. Please try again.'
+          )
         : null;
 
   if (data) {
@@ -168,7 +172,7 @@ export function PasswordGate({ slug }: { slug: string }) {
                   background: 'var(--bg-primary)',
                   color: 'var(--text-primary)',
                   border: errorMessage
-                    ? '1px solid #d85a30'
+                    ? '1px solid var(--danger)'
                     : '0.5px solid var(--border-mid)',
                 }}
               />

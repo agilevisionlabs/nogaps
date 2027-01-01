@@ -77,22 +77,16 @@ export async function withApiWorkspace<T>(
   return withWorkspace(auth.workspaceId, (db) => fn(db, auth));
 }
 
-export async function withApiWorkspaceAndEvents<T>(
+export async function withApiAuthAndEvents<T>(
   request: NextRequest,
-  fn: (
-    db: Database,
-    ctx: ApiKeyContext,
-    emit: (e: WebhookEvent) => void
-  ) => Promise<T>
+  fn: (ctx: ApiKeyContext, emit: (e: WebhookEvent) => void) => Promise<T>
 ): Promise<T | Response> {
   const auth = await requireApiAuth(request);
   if (auth instanceof Response) return auth;
 
   const pending: WebhookEvent[] = [];
 
-  const result = await withWorkspace(auth.workspaceId, (db) =>
-    fn(db, auth, (e) => pending.push(e))
-  );
+  const result = await fn(auth, (e) => pending.push(e));
 
   if (pending.length > 0) {
     flushWebhookEvents(auth.workspaceId, pending).catch((err) => {
@@ -101,4 +95,17 @@ export async function withApiWorkspaceAndEvents<T>(
   }
 
   return result;
+}
+
+export async function withApiWorkspaceAndEvents<T>(
+  request: NextRequest,
+  fn: (
+    db: Database,
+    ctx: ApiKeyContext,
+    emit: (e: WebhookEvent) => void
+  ) => Promise<T>
+): Promise<T | Response> {
+  return withApiAuthAndEvents(request, (auth, emit) =>
+    withWorkspace(auth.workspaceId, (db) => fn(db, auth, emit))
+  );
 }

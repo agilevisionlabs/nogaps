@@ -1,16 +1,23 @@
 'use client';
 
-import { memo, useState, useRef, useEffect, useCallback } from 'react';
+import { memo, useMemo, useState, useRef, useEffect, useCallback } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { MoreHorizontal } from 'lucide-react';
+import {
+  ChevronDown,
+  ChevronRight,
+  Loader2,
+  MoreHorizontal,
+} from 'lucide-react';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { useDraggable, useDroppable } from '@dnd-kit/core';
 import { trpc } from '@/lib/trpc';
+import { formatTrpcError } from '@/lib/format-error';
+import { toast } from '@/lib/toast-store';
 import { flushPendingPageSaves } from '@/lib/pending-save-coordinator';
 import { openCommandPalette } from '@/components/search-dialog';
 
-interface Page {
+export interface Page {
   id: string;
   title: string;
   filePath: string;
@@ -27,17 +34,104 @@ interface PageTreeProps {
   canEdit?: boolean;
   parentId?: string | null;
   depth?: number;
+  pendingPageIds?: ReadonlySet<string>;
 }
 
-function buildPageHref(
+export interface PageTreeIndex {
+  childrenByParentId: Map<string | null, Page[]>;
+  pageById: Map<string, Page>;
+}
+
+export function buildPageHref(
   workspaceSlug: string,
   spaceSlug: string,
   filePath: string
 ): string {
-  const pagePath = filePath
-    .replace(new RegExp(`^${spaceSlug}/`), '')
-    .replace(/\.md$/, '');
+  const prefix = `${spaceSlug}/`;
+  let pagePath = filePath.startsWith(prefix)
+    ? filePath.slice(prefix.length)
+    : filePath;
+  if (pagePath.endsWith('.md')) {
+    pagePath = pagePath.slice(0, -3);
+  }
   return `/${workspaceSlug}/${spaceSlug}/${pagePath}`;
+}
+
+export function indexPages(pages: Page[]): PageTreeIndex {
+  const pageById = new Map<string, Page>();
+  const childrenByParentId = new Map<string | null, Page[]>();
+
+  for (const page of pages) {
+    pageById.set(page.id, page);
+    const siblings = childrenByParentId.get(page.parentPageId);
+    if (siblings) {
+      siblings.push(page);
+    } else {
+      childrenByParentId.set(page.parentPageId, [page]);
+    }
+  }
+
+  for (const siblings of childrenByParentId.values()) {
+    if (siblings.length > 1) {
+      siblings.sort((a, b) => a.sortOrder - b.sortOrder);
+    }
+  }
+
+  return { childrenByParentId, pageById };
+}
+
+export function buildPageIdByHref(
+  pages: Page[],
+  workspaceSlug: string,
+  spaceSlug: string
+): Map<string, string> {
+  const pageIdByHref = new Map<string, string>();
+  for (const page of pages) {
+    pageIdByHref.set(
+      buildPageHref(workspaceSlug, spaceSlug, page.filePath),
+      page.id
+    );
+  }
+  return pageIdByHref;
+}
+
+export function computeActiveAncestorIds(
+  activePageId: string | null,
+  pageById: Map<string, Page>
+): Set<string> | null {
+  if (!activePageId) return null;
+  const activePage = pageById.get(activePageId);
+  if (!activePage?.parentPageId) return null;
+
+  const ancestors = new Set<string>();
+  let currentParentId: string | null = activePage.parentPageId;
+  while (currentParentId && !ancestors.has(currentParentId)) {
+    ancestors.add(currentParentId);
+    const parent = pageById.get(currentParentId);
+    if (!parent) break;
+    currentParentId = parent.parentPageId;
+  }
+
+  return ancestors.size > 0 ? ancestors : null;
+}
+
+export function getPageTreeNodeActiveProps(
+  pageId: string,
+  activePageId: string | null,
+  activeAncestorIds: Set<string> | null
+): {
+  isActive: boolean;
+  branchActivePageId: string | null;
+  branchActiveAncestorIds: Set<string> | null;
+} {
+  const isActive = pageId === activePageId;
+  const isInActiveBranch =
+    activeAncestorIds !== null && activeAncestorIds.has(pageId);
+  return {
+    isActive,
+    branchActivePageId: isInActiveBranch ? activePageId : null,
+    branchActiveAncestorIds: isInActiveBranch ? activeAncestorIds : null,
+  };
 }
 
 export const PageTree = memo(function PageTree({
@@ -49,52 +143,136 @@ export const PageTree = memo(function PageTree({
   canEdit = true,
   parentId = null,
   depth = 0,
+  pendingPageIds,
 }: PageTreeProps) {
-  const children = pages
-    .filter((p) => p.parentPageId === parentId)
-    .sort((a, b) => a.sortOrder - b.sortOrder);
+  const pathname = usePathname();
 
-  if (children.length === 0) return null;
+  const { childrenByParentId, pageById } = useMemo(
+    () => indexPages(pages),
+    [pages]
+  );
+
+  const pageIdByHref = useMemo(
+    () => buildPageIdByHref(pages, workspaceSlug, spaceSlug),
+    [pages, workspaceSlug, spaceSlug]
+  );
+
+  const activePageId = pathname ? (pageIdByHref.get(pathname) ?? null) : null;
+
+  const activeAncestorIds = useMemo(
+    () => computeActiveAncestorIds(activePageId, pageById),
+    [activePageId, pageById]
+  );
+
+  const rootPages = childrenByParentId.get(parentId);
+  if (!rootPages || rootPages.length === 0) return null;
 
   return (
-    <ul style={{ listStyle: 'none', margin: 0, padding: 0 }}>
-      {children.map((page) => (
-        <PageTreeNode
-          key={page.id}
-          page={page}
-          pages={pages}
-          workspaceSlug={workspaceSlug}
-          workspaceId={workspaceId}
-          spaceSlug={spaceSlug}
-          spaceId={spaceId}
-          canEdit={canEdit}
-          depth={depth}
-        />
-      ))}
-    </ul>
+    <PageTreeBranch
+      pages={rootPages}
+      childrenByParentId={childrenByParentId}
+      pageById={pageById}
+      workspaceSlug={workspaceSlug}
+      workspaceId={workspaceId}
+      spaceSlug={spaceSlug}
+      spaceId={spaceId}
+      canEdit={canEdit}
+      depth={depth}
+      pendingPageIds={pendingPageIds}
+      activePageId={activePageId}
+      activeAncestorIds={activeAncestorIds}
+    />
   );
 });
 
-const PageTreeNode = memo(function PageTreeNode({
-  page,
-  pages,
-  workspaceSlug,
-  workspaceId,
-  spaceSlug,
-  spaceId,
-  canEdit,
-  depth,
-}: {
-  page: Page;
+interface PageTreeBranchProps {
   pages: Page[];
+  childrenByParentId: Map<string | null, Page[]>;
+  pageById: Map<string, Page>;
   workspaceSlug: string;
   workspaceId: string;
   spaceSlug: string;
   spaceId: string;
   canEdit: boolean;
   depth: number;
+  pendingPageIds?: ReadonlySet<string>;
+  activePageId: string | null;
+  activeAncestorIds: Set<string> | null;
+}
+
+const PageTreeBranch = memo(function PageTreeBranch({
+  pages,
+  childrenByParentId,
+  pageById,
+  workspaceSlug,
+  workspaceId,
+  spaceSlug,
+  spaceId,
+  canEdit,
+  depth,
+  pendingPageIds,
+  activePageId,
+  activeAncestorIds,
+}: PageTreeBranchProps) {
+  if (pages.length === 0) return null;
+
+  return (
+    <ul style={{ listStyle: 'none', margin: 0, padding: 0 }}>
+      {pages.map((page) => {
+        const { isActive, branchActivePageId, branchActiveAncestorIds } =
+          getPageTreeNodeActiveProps(page.id, activePageId, activeAncestorIds);
+        return (
+          <PageTreeNode
+            key={page.id}
+            page={page}
+            childrenByParentId={childrenByParentId}
+            pageById={pageById}
+            workspaceSlug={workspaceSlug}
+            workspaceId={workspaceId}
+            spaceSlug={spaceSlug}
+            spaceId={spaceId}
+            canEdit={canEdit}
+            depth={depth}
+            pendingPageIds={pendingPageIds}
+            isActive={isActive}
+            branchActivePageId={branchActivePageId}
+            branchActiveAncestorIds={branchActiveAncestorIds}
+          />
+        );
+      })}
+    </ul>
+  );
+});
+
+const PageTreeNode = memo(function PageTreeNode({
+  page,
+  childrenByParentId,
+  pageById,
+  workspaceSlug,
+  workspaceId,
+  spaceSlug,
+  spaceId,
+  canEdit,
+  depth,
+  pendingPageIds,
+  isActive,
+  branchActivePageId,
+  branchActiveAncestorIds,
+}: {
+  page: Page;
+  childrenByParentId: Map<string | null, Page[]>;
+  pageById: Map<string, Page>;
+  workspaceSlug: string;
+  workspaceId: string;
+  spaceSlug: string;
+  spaceId: string;
+  canEdit: boolean;
+  depth: number;
+  pendingPageIds?: ReadonlySet<string>;
+  isActive: boolean;
+  branchActivePageId: string | null;
+  branchActiveAncestorIds: Set<string> | null;
 }) {
-  const pathname = usePathname();
   const router = useRouter();
   const [expanded, setExpanded] = useState(true);
   const [renaming, setRenaming] = useState(false);
@@ -145,9 +323,9 @@ const PageTreeNode = memo(function PageTreeNode({
   const utils = trpc.useUtils();
 
   const href = buildPageHref(workspaceSlug, spaceSlug, page.filePath);
-  const isActive = pathname === href;
 
   const updatePage = trpc.page.update.useMutation({
+    meta: { suppressGlobalErrorToast: true },
     onSuccess: (updated) => {
       if (updated) {
         utils.page.list.setData({ workspaceId, spaceId }, (prev) =>
@@ -194,7 +372,7 @@ const PageTreeNode = memo(function PageTreeNode({
           spaceSlug,
           updated.filePath
         );
-        if (nextHref !== pathname) {
+        if (nextHref !== href) {
           router.replace(nextHref);
         }
       }
@@ -205,12 +383,13 @@ const PageTreeNode = memo(function PageTreeNode({
   });
 
   const deletePage = trpc.page.delete.useMutation({
+    meta: { suppressGlobalErrorToast: true },
     onSuccess: () => {
       utils.page.list.invalidate();
       utils.workspace.bootstrap.invalidate({ workspaceId });
       if (isActive) {
         const parent = page.parentPageId
-          ? pages.find((p) => p.id === page.parentPageId)
+          ? pageById.get(page.parentPageId)
           : null;
         if (parent) {
           router.replace(
@@ -221,22 +400,63 @@ const PageTreeNode = memo(function PageTreeNode({
         }
       }
     },
+    onError: (error, variables) => {
+      toast.error({
+        title: 'Could not delete page',
+        description: formatTrpcError(
+          error,
+          `${page.title} could not be deleted. Check your connection and try again.`
+        ),
+        action: {
+          label: 'Retry',
+          onClick: () => deletePage.mutate(variables),
+        },
+      });
+    },
   });
 
   const createChildPage = trpc.page.create.useMutation({
+    meta: { suppressGlobalErrorToast: true },
     onSuccess: (newPage) => {
       setExpanded(true);
       utils.page.list.invalidate();
       utils.workspace.bootstrap.invalidate({ workspaceId });
       router.push(buildPageHref(workspaceSlug, spaceSlug, newPage.filePath));
     },
+    onError: (error, variables) => {
+      toast.error({
+        title: 'Could not create child page',
+        description: formatTrpcError(
+          error,
+          `A child page under ${page.title} could not be created. Check your connection and try again.`
+        ),
+        action: {
+          label: 'Retry',
+          onClick: () => createChildPage.mutate(variables),
+        },
+      });
+    },
   });
 
   const movePage = trpc.page.move.useMutation({
+    meta: { suppressGlobalErrorToast: true },
     onSuccess: () => {
       utils.page.list.invalidate();
       utils.workspace.bootstrap.invalidate({ workspaceId });
       utils.page.getByPath.invalidate();
+    },
+    onError: (error, variables) => {
+      toast.error({
+        title: 'Could not move page',
+        description: formatTrpcError(
+          error,
+          `${page.title} could not be moved. Check your connection and try again.`
+        ),
+        action: {
+          label: 'Retry',
+          onClick: () => movePage.mutate(variables),
+        },
+      });
     },
   });
 
@@ -328,7 +548,17 @@ const PageTreeNode = memo(function PageTreeNode({
     });
   }, [createChildPage, workspaceId, spaceId, page.id]);
 
-  const hasChildren = pages.some((p) => p.parentPageId === page.id);
+  const childPages = childrenByParentId.get(page.id);
+  const hasChildren = Boolean(childPages && childPages.length > 0);
+  const isMoving = Boolean(pendingPageIds?.has(page.id)) || movePage.isPending;
+  const isDeleting = deletePage.isPending;
+  const isCreatingChild = createChildPage.isPending;
+  const isItemPending = isMoving || isDeleting || isCreatingChild;
+  const pendingLabel = isDeleting
+    ? `Deleting ${page.title}`
+    : isCreatingChild
+      ? `Creating child page under ${page.title}`
+      : `Moving ${page.title}`;
 
   // Depth-based padding: depth 0 = 6px, depth 1 = 18px, depth 2 = 32px, etc.
   const paddingLeft =
@@ -343,19 +573,24 @@ const PageTreeNode = memo(function PageTreeNode({
         opacity: isDragging ? 0.3 : 1,
         background: isOver ? 'var(--accent-light)' : 'transparent',
         borderLeft: isOver
-          ? '2px solid var(--accent)'
+          ? '2px solid var(--accent-text)'
           : '2px solid transparent',
         borderRadius: 'var(--radius-sm)',
       }}
     >
       <div
         className="group flex items-center"
+        aria-busy={isItemPending || undefined}
         {...(canEdit ? listeners : {})}
         style={{
           padding: `5px 6px 5px ${paddingLeft}px`,
           borderRadius: 'var(--radius-sm)',
           fontSize: 13,
-          color: isActive ? 'var(--text-primary)' : 'var(--text-secondary)',
+          color: isItemPending
+            ? 'var(--text-tertiary)'
+            : isActive
+              ? 'var(--text-primary)'
+              : 'var(--text-secondary)',
           fontWeight: isActive ? 500 : 400,
           background: isActive ? 'var(--bg-primary)' : 'transparent',
           transition: 'background 120ms, color 120ms',
@@ -387,8 +622,8 @@ const PageTreeNode = memo(function PageTreeNode({
             }
             aria-expanded={expanded}
             style={{
-              width: 12,
-              height: 12,
+              width: 14,
+              height: 14,
               display: 'inline-flex',
               alignItems: 'center',
               justifyContent: 'center',
@@ -397,14 +632,16 @@ const PageTreeNode = memo(function PageTreeNode({
               border: 'none',
               padding: 0,
               cursor: 'pointer',
-              fontSize: 8,
-              lineHeight: 1,
               color: 'var(--text-tertiary)',
               marginRight: 4,
             }}
             tabIndex={0}
           >
-            {expanded ? '\u25BC' : '\u25B6'}
+            {expanded ? (
+              <ChevronDown className="h-3 w-3" aria-hidden="true" />
+            ) : (
+              <ChevronRight className="h-3 w-3" aria-hidden="true" />
+            )}
           </button>
         ) : (
           <span
@@ -461,8 +698,17 @@ const PageTreeNode = memo(function PageTreeNode({
           </Link>
         )}
 
+        {/* Per-item pending spinner */}
+        {isItemPending && !renaming && (
+          <Loader2
+            aria-label={pendingLabel}
+            className="h-3.5 w-3.5 shrink-0 animate-spin"
+            style={{ color: 'var(--text-tertiary)', marginLeft: 4 }}
+          />
+        )}
+
         {/* Three-dots context menu (editors/admins only) */}
-        {canEdit && !renaming && (
+        {canEdit && !renaming && !isItemPending && (
           <DropdownMenu.Root open={menuOpen} onOpenChange={setMenuOpen}>
             <DropdownMenu.Trigger asChild>
               <button
@@ -540,7 +786,9 @@ const PageTreeNode = memo(function PageTreeNode({
                 </DropdownMenu.Item>
 
                 <DropdownMenu.Item
+                  disabled={isCreatingChild}
                   onSelect={() => {
+                    if (isCreatingChild) return;
                     void handleCreateChildPage();
                   }}
                   style={{
@@ -548,17 +796,22 @@ const PageTreeNode = memo(function PageTreeNode({
                     padding: '6px 12px',
                     color: 'var(--text-secondary)',
                     borderRadius: 'var(--radius-sm)',
-                    cursor: 'pointer',
+                    cursor: isCreatingChild ? 'not-allowed' : 'pointer',
+                    opacity: isCreatingChild ? 0.5 : 1,
                     outline: 'none',
                   }}
                   onMouseEnter={(e) => {
-                    e.currentTarget.style.background = 'var(--bg-secondary)';
+                    if (!isCreatingChild) {
+                      e.currentTarget.style.background = 'var(--bg-secondary)';
+                    }
                   }}
                   onMouseLeave={(e) => {
                     e.currentTarget.style.background = 'transparent';
                   }}
                 >
-                  + New child page
+                  {isCreatingChild
+                    ? 'Creating child page...'
+                    : '+ New child page'}
                 </DropdownMenu.Item>
 
                 <DropdownMenu.Item
@@ -592,7 +845,9 @@ const PageTreeNode = memo(function PageTreeNode({
 
                 {page.parentPageId && (
                   <DropdownMenu.Item
+                    disabled={isMoving}
                     onSelect={() => {
+                      if (isMoving) return;
                       movePage.mutate({
                         workspaceId,
                         pageId: page.id,
@@ -604,17 +859,21 @@ const PageTreeNode = memo(function PageTreeNode({
                       padding: '6px 12px',
                       color: 'var(--text-secondary)',
                       borderRadius: 'var(--radius-sm)',
-                      cursor: 'pointer',
+                      cursor: isMoving ? 'not-allowed' : 'pointer',
+                      opacity: isMoving ? 0.5 : 1,
                       outline: 'none',
                     }}
                     onMouseEnter={(e) => {
-                      e.currentTarget.style.background = 'var(--bg-secondary)';
+                      if (!isMoving) {
+                        e.currentTarget.style.background =
+                          'var(--bg-secondary)';
+                      }
                     }}
                     onMouseLeave={(e) => {
                       e.currentTarget.style.background = 'transparent';
                     }}
                   >
-                    Move to root
+                    {isMoving ? 'Moving to root...' : 'Move to root'}
                   </DropdownMenu.Item>
                 )}
 
@@ -627,7 +886,9 @@ const PageTreeNode = memo(function PageTreeNode({
                 />
 
                 <DropdownMenu.Item
+                  disabled={isDeleting}
                   onSelect={(e) => {
+                    if (isDeleting) return;
                     // Prevent menu from closing on first click (confirmation step)
                     if (!confirmingDelete) {
                       e.preventDefault();
@@ -637,19 +898,27 @@ const PageTreeNode = memo(function PageTreeNode({
                   style={{
                     fontSize: 13,
                     padding: '6px 12px',
-                    color: '#d85a30',
+                    color: 'var(--danger-text)',
                     borderRadius: 'var(--radius-sm)',
-                    cursor: 'pointer',
+                    cursor: isDeleting ? 'not-allowed' : 'pointer',
+                    opacity: isDeleting ? 0.5 : 1,
                     outline: 'none',
                   }}
                   onMouseEnter={(e) => {
-                    e.currentTarget.style.background = 'var(--bg-secondary)';
+                    if (!isDeleting) {
+                      e.currentTarget.style.background =
+                        'var(--danger-bg-subtle)';
+                    }
                   }}
                   onMouseLeave={(e) => {
                     e.currentTarget.style.background = 'transparent';
                   }}
                 >
-                  {confirmingDelete ? 'Confirm delete?' : 'Delete'}
+                  {isDeleting
+                    ? 'Deleting...'
+                    : confirmingDelete
+                      ? 'Confirm delete?'
+                      : 'Delete'}
                 </DropdownMenu.Item>
               </DropdownMenu.Content>
             </DropdownMenu.Portal>
@@ -660,7 +929,7 @@ const PageTreeNode = memo(function PageTreeNode({
       {renameError && (
         <p
           role="alert"
-          className="px-2 py-0.5 text-[11px] text-red-600"
+          className="px-2 py-0.5 text-[11px] text-[var(--error-text)]"
           style={{ paddingLeft: `${paddingLeft + 16}px` }}
         >
           {renameError}
@@ -668,16 +937,20 @@ const PageTreeNode = memo(function PageTreeNode({
       )}
 
       {/* Nested children */}
-      {hasChildren && expanded && (
-        <PageTree
-          pages={pages}
+      {hasChildren && expanded && childPages && (
+        <PageTreeBranch
+          pages={childPages}
+          childrenByParentId={childrenByParentId}
+          pageById={pageById}
           workspaceSlug={workspaceSlug}
           workspaceId={workspaceId}
           spaceSlug={spaceSlug}
           spaceId={spaceId}
           canEdit={canEdit}
-          parentId={page.id}
           depth={depth + 1}
+          pendingPageIds={pendingPageIds}
+          activePageId={branchActivePageId}
+          activeAncestorIds={branchActiveAncestorIds}
         />
       )}
     </li>
