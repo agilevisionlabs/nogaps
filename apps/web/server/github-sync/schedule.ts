@@ -32,29 +32,27 @@ export async function registerSchedule(integrationId: string): Promise<void> {
     .limit(1);
   if (!integration) return;
 
-  await unregisterSchedule(integrationId);
-  if (!integration.enabled) return;
+  if (!integration.enabled) {
+    await unregisterSchedule(integrationId);
+    return;
+  }
 
   const queue = getGithubSyncQueue();
   const data: GithubSyncJobData = { integrationId, trigger: 'scheduled' };
-  await queue.add('gh-sync:scheduled', data, {
-    repeat: { pattern: cronForCadence(integration.cadence) },
-    jobId: repeatableJobKey(integrationId),
-  });
+  await queue.upsertJobScheduler(
+    repeatableJobKey(integrationId),
+    { pattern: cronForCadence(integration.cadence) },
+    { name: 'gh-sync:scheduled', data }
+  );
 }
 
 export async function unregisterSchedule(integrationId: string): Promise<void> {
   const queue = getGithubSyncQueue();
-  const repeatables = await queue.getRepeatableJobs();
-  for (const r of repeatables) {
-    if (r.id === repeatableJobKey(integrationId)) {
-      await queue.removeRepeatableByKey(r.key);
-    }
-  }
+  await queue.removeJobScheduler(repeatableJobKey(integrationId));
 }
 
 /**
- * Reconcile DB integrations → BullMQ repeatable schedules.
+ * Reconcile DB integrations → BullMQ job schedulers.
  * Called once at worker startup so a fresh process picks up existing
  * integrations even if BullMQ's state was wiped.
  */
@@ -72,29 +70,29 @@ export async function reconcileSchedules(): Promise<void> {
     integrations.filter((i) => i.enabled).map((i) => repeatableJobKey(i.id))
   );
 
-  // Remove orphaned repeatables.
-  const repeatables = await queue.getRepeatableJobs();
-  for (const r of repeatables) {
-    if (!r.id) continue;
-    if (!r.id.startsWith(REPEATABLE_PREFIX)) continue;
-    if (!desired.has(r.id)) {
-      await queue.removeRepeatableByKey(r.key);
+  // Remove orphaned schedulers.
+  const schedulers = await queue.getJobSchedulers();
+  for (const s of schedulers) {
+    if (!s.key.startsWith(REPEATABLE_PREFIX)) continue;
+    if (!desired.has(s.key)) {
+      await queue.removeJobScheduler(s.key);
     }
   }
 
-  // Ensure each enabled integration has a repeatable.
-  const existingIds = new Set(repeatables.map((r) => r.id).filter(Boolean));
+  // Ensure each enabled integration has a scheduler.
+  const existingKeys = new Set(schedulers.map((s) => s.key));
   for (const integration of integrations) {
     if (!integration.enabled) continue;
     const key = repeatableJobKey(integration.id);
-    if (existingIds.has(key)) continue;
+    if (existingKeys.has(key)) continue;
     const data: GithubSyncJobData = {
       integrationId: integration.id,
       trigger: 'scheduled',
     };
-    await queue.add('gh-sync:scheduled', data, {
-      repeat: { pattern: cronForCadence(integration.cadence) },
-      jobId: key,
-    });
+    await queue.upsertJobScheduler(
+      key,
+      { pattern: cronForCadence(integration.cadence) },
+      { name: 'gh-sync:scheduled', data }
+    );
   }
 }

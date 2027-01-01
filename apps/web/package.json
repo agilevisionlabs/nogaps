@@ -50,7 +50,7 @@
     "@trpc/client": "^11.0.0",
     "@trpc/react-query": "^11.37.2",
     "@trpc/server": "^11.0.0",
-    "bullmq": "^5.74.1",
+    "bullmq": "^6.9.3",
     "clsx": "^2.1.0",
     "diff": "^8.0.4",
     "drizzle-orm": "^0.45.2",
