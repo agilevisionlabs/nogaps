@@ -107,7 +107,7 @@ const server = new Server({
       return Promise.reject();
     }
 
-    let rawBody = '';
+    let rawBody: string;
     try {
       rawBody = await readRequestBody(request);
     } catch {

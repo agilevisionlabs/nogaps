@@ -65,7 +65,7 @@ export default [
       '@next/next/no-html-link-for-pages': 'off',
       '@next/next/no-img-element': 'warn',
     },
-    settings: { react: { version: 'detect' } },
+    settings: { react: { version: '19.2' } },
   },
   prettier,
 ];

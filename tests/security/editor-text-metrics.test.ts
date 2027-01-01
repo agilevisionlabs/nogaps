@@ -113,6 +113,7 @@ describe('Editor text metrics & deferred serialization benchmark', () => {
     }
     const deferredElapsedMs = performance.now() - deferredStart;
 
+    assert.equal(isDirty, false);
     assert.equal(pageEditorRenders, 0);
     assert.equal(eagerStateUpdates, editCount);
     assert.equal(deferredWords, eagerWords);
