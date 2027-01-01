@@ -1,16 +1,17 @@
 'use client';
 
 import { useState } from 'react';
-import { useParams } from 'next/navigation';
-import Link from 'next/link';
 import { trpc } from '@/lib/trpc';
 import { formatTrpcError } from '@/lib/format-error';
 import { toast } from '@/lib/toast-store';
 import { useDocumentTitle } from '@/lib/use-document-title';
 import { FormField } from '@/components/ui/form-field';
 import {
+  AdminOnlyNotice,
+  useSettingsWorkspace,
+} from '../_components/settings-context';
+import {
   Loader2,
-  ChevronRight,
   Webhook,
   Plus,
   Copy,
@@ -90,91 +91,22 @@ function validateHttpsWebhookUrl(raw: string): string | null {
 }
 
 export default function WebhooksSettingsPage() {
-  const { workspaceSlug } = useParams<{ workspaceSlug: string }>();
-  const {
-    data: workspace,
-    isLoading: wsLoading,
-    error: wsError,
-  } = trpc.workspace.getBySlug.useQuery({ slug: workspaceSlug });
+  const { workspace, workspaceSlug, isAdmin } = useSettingsWorkspace();
 
-  useDocumentTitle(['Webhooks', 'Settings', workspace?.name]);
+  useDocumentTitle(['Webhooks', 'Settings', workspace.name]);
 
-  if (wsLoading) {
-    return (
-      <div className="flex h-full items-center justify-center">
-        <Loader2 className="h-6 w-6 animate-spin text-[var(--text-tertiary)]" />
-      </div>
-    );
-  }
-
-  if (wsError || !workspace) {
-    return (
-      <div className="mx-auto w-full min-w-0 max-w-2xl px-4 py-10 sm:px-8">
-        <div className="rounded-lg border border-[var(--border-weak)] bg-[var(--bg-secondary)] p-6">
-          <h1 className="text-lg font-semibold text-[var(--text-primary)]">
-            Workspace not found
-          </h1>
-          <p className="mt-2 text-sm text-[var(--text-secondary)]">
-            {formatTrpcError(
-              wsError,
-              'You do not have access to this workspace or it does not exist.'
-            )}
-          </p>
-          <Link
-            href="/dashboard"
-            className="mt-4 inline-block text-sm font-medium text-[var(--accent)] underline"
-          >
-            Go to dashboard
-          </Link>
-        </div>
-      </div>
-    );
-  }
-
-  const isAdmin = workspace.role === 'owner' || workspace.role === 'admin';
   if (!isAdmin) {
-    const isGuest = workspace.role === 'guest';
     return (
-      <div className="mx-auto w-full min-w-0 max-w-2xl px-4 py-6 sm:px-8 sm:py-10">
-        <div className="rounded-lg border border-[var(--border-weak)] bg-[var(--bg-secondary)] p-6">
-          <h1 className="text-xl font-semibold tracking-tight text-[var(--text-primary)]">
-            Access denied
-          </h1>
-          <p className="mt-2 text-sm text-[var(--text-secondary)]">
-            Only workspace owners and admins can manage webhooks.
-          </p>
-          <Link
-            href={isGuest ? `/${workspaceSlug}` : `/${workspaceSlug}/settings`}
-            className="mt-4 inline-block text-sm font-medium text-[var(--text-primary)] underline"
-          >
-            {isGuest ? 'Back to workspace' : 'Back to settings'}
-          </Link>
-        </div>
-      </div>
+      <AdminOnlyNotice
+        workspaceSlug={workspaceSlug}
+        description="Only workspace owners and admins can manage webhooks."
+      />
     );
   }
 
   return (
-    <div className="mx-auto w-full min-w-0 max-w-2xl px-4 py-6 sm:px-8 sm:py-10">
-      <nav className="flex flex-wrap items-center gap-1.5 text-sm text-[var(--text-secondary)]">
-        <Link
-          href={`/${workspaceSlug}`}
-          className="truncate hover:text-[var(--text-primary)]"
-        >
-          {workspace.name}
-        </Link>
-        <ChevronRight className="h-3.5 w-3.5 shrink-0" />
-        <Link
-          href={`/${workspaceSlug}/settings`}
-          className="hover:text-[var(--text-primary)]"
-        >
-          Settings
-        </Link>
-        <ChevronRight className="h-3.5 w-3.5 shrink-0" />
-        <span className="text-[var(--text-primary)]">Webhooks</span>
-      </nav>
-
-      <h1 className="mt-6 text-2xl font-semibold tracking-tight text-[var(--text-primary)]">
+    <div>
+      <h1 className="text-2xl font-semibold tracking-tight text-[var(--text-primary)]">
         Webhooks
       </h1>
       <p className="mt-2 text-sm text-[var(--text-secondary)]">

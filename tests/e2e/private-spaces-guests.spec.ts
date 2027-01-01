@@ -620,9 +620,9 @@ test.describe('Private Spaces, Restricted Guests & S3 Emulator E2E', () => {
       );
       expect(mSpaceExport.status()).toBe(404);
 
-      // Admin grants member 'viewer' on Vault via Settings -> Spaces & Access UI
+      // Admin grants member 'viewer' on Vault via Settings -> Spaces UI
       await loginAs(ownerPage.request, ownerEmail);
-      await ownerPage.goto(`/${wsSlug}/settings`);
+      await ownerPage.goto(`/${wsSlug}/settings/spaces`);
       const vaultRow = ownerPage
         .locator('main li', { hasText: 'Vault' })
         .first();
