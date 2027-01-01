@@ -4,12 +4,14 @@ import { memo, useMemo, useState, useRef, useEffect, useCallback } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import {
+  AlertTriangle,
   ChevronDown,
   ChevronRight,
   GripVertical,
   Loader2,
   MoreHorizontal,
 } from 'lucide-react';
+import * as Dialog from '@radix-ui/react-dialog';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { useDraggable, useDroppable } from '@dnd-kit/core';
 import { trpc } from '@/lib/trpc';
@@ -279,9 +281,10 @@ const PageTreeNode = memo(function PageTreeNode({
   const [renaming, setRenaming] = useState(false);
   const [renameValue, setRenameValue] = useState(page.title);
   const [renameError, setRenameError] = useState<string | null>(null);
-  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const renameInputRef = useRef<HTMLInputElement>(null);
+  const cancelDeleteRef = useRef<HTMLButtonElement>(null);
 
   const {
     attributes,
@@ -381,8 +384,10 @@ const PageTreeNode = memo(function PageTreeNode({
   const deletePage = trpc.page.delete.useMutation({
     meta: { suppressGlobalErrorToast: true },
     onSuccess: () => {
+      setDeleteDialogOpen(false);
       utils.page.list.invalidate();
       utils.workspace.bootstrap.invalidate({ workspaceId });
+      utils.space.list.invalidate();
       if (isActive) {
         const parent = page.parentPageId
           ? pageById.get(page.parentPageId)
@@ -474,13 +479,6 @@ const PageTreeNode = memo(function PageTreeNode({
     }
   }, [renaming]);
 
-  // Reset delete confirmation when menu closes
-  useEffect(() => {
-    if (!menuOpen) {
-      setConfirmingDelete(false);
-    }
-  }, [menuOpen]);
-
   const handleRenameSubmit = useCallback(async () => {
     const trimmed = renameValue.trim();
     if (!trimmed || trimmed === page.title) {
@@ -533,15 +531,10 @@ const PageTreeNode = memo(function PageTreeNode({
     [handleRenameSubmit, page.title]
   );
 
-  const handleDelete = useCallback(() => {
-    if (!confirmingDelete) {
-      setConfirmingDelete(true);
-      return;
-    }
+  const handleConfirmDelete = useCallback(() => {
+    if (deletePage.isPending) return;
     deletePage.mutate({ workspaceId, pageId: page.id });
-    setMenuOpen(false);
-    setConfirmingDelete(false);
-  }, [confirmingDelete, deletePage, workspaceId, page.id]);
+  }, [deletePage, workspaceId, page.id]);
 
   const handleCreateChildPage = useCallback(async () => {
     await flushPendingPageSaves();
@@ -555,7 +548,8 @@ const PageTreeNode = memo(function PageTreeNode({
   }, [createChildPage, workspaceId, spaceId, page.id]);
 
   const childPages = childrenByParentId.get(page.id);
-  const hasChildren = Boolean(childPages && childPages.length > 0);
+  const childCount = childPages?.length ?? 0;
+  const hasChildren = childCount > 0;
   const isMoving = Boolean(pendingPageIds?.has(page.id)) || movePage.isPending;
   const isDeleting = deletePage.isPending;
   const isCreatingChild = createChildPage.isPending;
@@ -937,13 +931,10 @@ const PageTreeNode = memo(function PageTreeNode({
 
                 <DropdownMenu.Item
                   disabled={isDeleting}
-                  onSelect={(e) => {
+                  onSelect={() => {
                     if (isDeleting) return;
-                    // Prevent menu from closing on first click (confirmation step)
-                    if (!confirmingDelete) {
-                      e.preventDefault();
-                    }
-                    handleDelete();
+                    deletePage.reset();
+                    setDeleteDialogOpen(true);
                   }}
                   style={{
                     fontSize: 13,
@@ -964,17 +955,89 @@ const PageTreeNode = memo(function PageTreeNode({
                     e.currentTarget.style.background = 'transparent';
                   }}
                 >
-                  {isDeleting
-                    ? 'Deleting...'
-                    : confirmingDelete
-                      ? 'Confirm delete?'
-                      : 'Delete'}
+                  Delete
                 </DropdownMenu.Item>
               </DropdownMenu.Content>
             </DropdownMenu.Portal>
           </DropdownMenu.Root>
         )}
       </div>
+
+      <Dialog.Root
+        open={deleteDialogOpen}
+        onOpenChange={(open) => {
+          if (!open && !deletePage.isPending) {
+            setDeleteDialogOpen(false);
+            deletePage.reset();
+          }
+        }}
+      >
+        <Dialog.Portal>
+          <Dialog.Overlay className="fixed inset-0 z-50 bg-black/30" />
+          <Dialog.Content
+            aria-modal="true"
+            onOpenAutoFocus={(e) => {
+              e.preventDefault();
+              cancelDeleteRef.current?.focus();
+            }}
+            className="fixed left-1/2 top-1/2 z-50 w-full max-w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 rounded-lg border border-[var(--border-mid)] bg-[var(--bg-primary)] p-6 shadow-xl focus:outline-none sm:max-w-md"
+          >
+            <Dialog.Title className="text-base font-semibold text-[var(--text-primary)]">
+              Delete &ldquo;{page.title}&rdquo;?
+            </Dialog.Title>
+
+            <Dialog.Description className="mt-2 text-sm text-[var(--text-secondary)]">
+              This will delete &ldquo;{page.title}&rdquo; from this space.
+            </Dialog.Description>
+
+            {hasChildren && (
+              <div className="mt-4 flex items-start gap-2.5 rounded-lg border border-amber-300 bg-amber-50/50 p-3 dark:border-amber-900/60 dark:bg-amber-950/20">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                <p className="text-xs leading-5 text-[var(--text-primary)]">
+                  This page has{' '}
+                  {childCount === 1
+                    ? '1 direct subpage'
+                    : `${childCount} direct subpages`}
+                  . Deleting it will move{' '}
+                  {childCount === 1 ? 'that subpage' : 'those subpages'} up one
+                  level so {childCount === 1 ? 'it remains' : 'they remain'}{' '}
+                  visible in the sidebar.
+                </p>
+              </div>
+            )}
+
+            {deletePage.error && (
+              <p role="alert" className="mt-3 text-xs text-[var(--error-text)]">
+                {formatTrpcError(deletePage.error)}
+              </p>
+            )}
+
+            <div className="mt-6 flex items-center justify-end gap-3">
+              <Dialog.Close asChild>
+                <button
+                  ref={cancelDeleteRef}
+                  type="button"
+                  disabled={deletePage.isPending}
+                  className="rounded-md border border-[var(--border-mid)] bg-[var(--bg-primary)] px-4 py-2 text-sm font-medium text-[var(--text-primary)] hover:bg-[var(--bg-secondary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+              </Dialog.Close>
+              <button
+                type="button"
+                onClick={handleConfirmDelete}
+                disabled={deletePage.isPending}
+                className="inline-flex items-center gap-1.5 rounded-md bg-red-600 px-4 py-2 text-sm font-medium text-white hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {deletePage.isPending && (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                )}
+                Delete page
+              </button>
+            </div>
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
 
       {renameError && (
         <p

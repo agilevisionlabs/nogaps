@@ -1,8 +1,9 @@
 'use client';
 
-import { useId, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import { useParams } from 'next/navigation';
 import Link from 'next/link';
+import * as Dialog from '@radix-ui/react-dialog';
 import { trpc } from '@/lib/trpc';
 import { cn } from '@/lib/cn';
 import { formatTrpcError } from '@/lib/format-error';
@@ -1269,15 +1270,40 @@ function InviteMemberForm({
 function DangerZoneSection({ workspaceId }: { workspaceId: string }) {
   const { data: spaces, isLoading } = trpc.space.list.useQuery({ workspaceId });
   const utils = trpc.useUtils();
-  const [confirmingId, setConfirmingId] = useState<string | null>(null);
+  const [spaceToDelete, setSpaceToDelete] = useState<{
+    id: string;
+    name: string;
+    pageCount: number;
+  } | null>(null);
+  const [confirmName, setConfirmName] = useState('');
+  const confirmInputId = useId();
+  const cancelButtonRef = useRef<HTMLButtonElement>(null);
 
   const deleteSpace = trpc.space.delete.useMutation({
     onSuccess: () => {
       utils.space.list.invalidate();
       utils.workspace.bootstrap.invalidate({ workspaceId });
-      setConfirmingId(null);
+      setSpaceToDelete(null);
+      setConfirmName('');
     },
   });
+
+  const handleDialogOpenChange = (open: boolean) => {
+    if (!open && !deleteSpace.isPending) {
+      setSpaceToDelete(null);
+      setConfirmName('');
+      deleteSpace.reset();
+    }
+  };
+
+  const isNameConfirmed =
+    spaceToDelete !== null && confirmName === spaceToDelete.name;
+
+  const handleConfirmDelete = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!spaceToDelete || !isNameConfirmed || deleteSpace.isPending) return;
+    deleteSpace.mutate({ workspaceId, spaceId: spaceToDelete.id });
+  };
 
   return (
     <section className="mt-8 rounded-lg border border-red-300 bg-[var(--bg-primary)] p-4 sm:p-5 dark:border-red-900/60">
@@ -1323,55 +1349,113 @@ function DangerZoneSection({ workspaceId }: { workspaceId: string }) {
                   </span>
                 </div>
 
-                {confirmingId === space.id ? (
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-xs text-red-600 dark:text-red-400">
-                      Are you sure?
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        deleteSpace.mutate({ workspaceId, spaceId: space.id })
-                      }
-                      disabled={deleteSpace.isPending}
-                      className="inline-flex items-center gap-1 rounded-md bg-red-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-red-700 disabled:opacity-50"
-                    >
-                      {deleteSpace.isPending ? (
-                        <Loader2 className="h-3 w-3 animate-spin" />
-                      ) : (
-                        <Trash2 className="h-3 w-3" />
-                      )}
-                      Delete
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmingId(null)}
-                      className="rounded-md px-2.5 py-1 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                    >
-                      Cancel
-                    </button>
-                  </div>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => setConfirmingId(space.id)}
-                    className="inline-flex shrink-0 items-center gap-1 self-start rounded-md border border-red-300 px-2.5 py-1 text-xs font-medium text-red-600 hover:bg-red-50 sm:self-auto dark:border-red-900/60 dark:text-red-400 dark:hover:bg-red-950/30"
-                  >
-                    <Trash2 className="h-3 w-3" />
-                    Delete
-                  </button>
-                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    deleteSpace.reset();
+                    setConfirmName('');
+                    setSpaceToDelete({
+                      id: space.id,
+                      name: space.name,
+                      pageCount: space.pageCount,
+                    });
+                  }}
+                  className="inline-flex shrink-0 items-center gap-1 self-start rounded-md border border-red-300 px-2.5 py-1 text-xs font-medium text-red-600 hover:bg-red-50 sm:self-auto dark:border-red-900/60 dark:text-red-400 dark:hover:bg-red-950/30"
+                >
+                  <Trash2 className="h-3 w-3" />
+                  Delete
+                </button>
               </li>
             ))}
           </ul>
         )}
-
-        {deleteSpace.error && (
-          <p className="mt-2 text-xs text-red-600 dark:text-red-400">
-            {formatTrpcError(deleteSpace.error)}
-          </p>
-        )}
       </div>
+
+      <Dialog.Root
+        open={spaceToDelete !== null}
+        onOpenChange={handleDialogOpenChange}
+      >
+        <Dialog.Portal>
+          <Dialog.Overlay className="fixed inset-0 z-50 bg-black/30" />
+          <Dialog.Content
+            aria-modal="true"
+            onOpenAutoFocus={(e) => {
+              e.preventDefault();
+              cancelButtonRef.current?.focus();
+            }}
+            className="fixed left-1/2 top-1/2 z-50 w-full max-w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 rounded-lg border border-[var(--border-mid)] bg-[var(--bg-primary)] p-6 shadow-xl focus:outline-none sm:max-w-md"
+          >
+            {spaceToDelete && (
+              <form onSubmit={handleConfirmDelete}>
+                <Dialog.Title className="text-base font-semibold text-[var(--text-primary)]">
+                  Delete space {spaceToDelete.name}?
+                </Dialog.Title>
+
+                <div className="mt-4 flex items-start gap-2.5 rounded-lg border border-red-300 bg-red-50/40 p-3 dark:border-red-900/60 dark:bg-red-950/20">
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-red-600 dark:text-red-400" />
+                  <Dialog.Description className="text-xs leading-5 text-[var(--text-primary)]">
+                    {spaceToDelete.pageCount === 0
+                      ? `This permanently deletes ${spaceToDelete.name} (0 pages). This action cannot be undone.`
+                      : spaceToDelete.pageCount === 1
+                        ? `This permanently deletes ${spaceToDelete.name} and its 1 page. This action cannot be undone.`
+                        : `This permanently deletes ${spaceToDelete.name} and all ${spaceToDelete.pageCount} pages inside it. This action cannot be undone.`}
+                  </Dialog.Description>
+                </div>
+
+                <div className="mt-4">
+                  <label
+                    htmlFor={confirmInputId}
+                    className="mb-1.5 block text-sm font-medium text-[var(--text-primary)]"
+                  >
+                    Type {spaceToDelete.name} to confirm
+                  </label>
+                  <input
+                    id={confirmInputId}
+                    type="text"
+                    value={confirmName}
+                    onChange={(e) => setConfirmName(e.target.value)}
+                    placeholder={spaceToDelete.name}
+                    autoComplete="off"
+                    className="w-full rounded-md border border-[var(--border-mid)] bg-[var(--bg-primary)] px-3 py-2 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] focus:border-[var(--accent)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]/20"
+                  />
+                </div>
+
+                {deleteSpace.error && (
+                  <p
+                    role="alert"
+                    className="mt-3 text-xs text-red-600 dark:text-red-400"
+                  >
+                    {formatTrpcError(deleteSpace.error)}
+                  </p>
+                )}
+
+                <div className="mt-6 flex items-center justify-end gap-3">
+                  <Dialog.Close asChild>
+                    <button
+                      ref={cancelButtonRef}
+                      type="button"
+                      disabled={deleteSpace.isPending}
+                      className="rounded-md border border-[var(--border-mid)] bg-[var(--bg-primary)] px-4 py-2 text-sm font-medium text-[var(--text-primary)] hover:bg-[var(--bg-secondary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] disabled:opacity-50"
+                    >
+                      Cancel
+                    </button>
+                  </Dialog.Close>
+                  <button
+                    type="submit"
+                    disabled={!isNameConfirmed || deleteSpace.isPending}
+                    className="inline-flex items-center gap-1.5 rounded-md bg-red-600 px-4 py-2 text-sm font-medium text-white hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    {deleteSpace.isPending && (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    )}
+                    Delete space
+                  </button>
+                </div>
+              </form>
+            )}
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
     </section>
   );
 }

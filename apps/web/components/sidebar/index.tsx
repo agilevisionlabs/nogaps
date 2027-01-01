@@ -140,6 +140,23 @@ function spaceColor(id: string): string {
 
 const EMPTY_PAGES: SidebarPageItem[] = [];
 
+function getUserInitials(name?: string | null, email?: string | null): string {
+  const trimmedName = name?.trim();
+  if (trimmedName) {
+    const parts = trimmedName.split(/\s+/);
+    if (parts.length >= 2) {
+      return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+    }
+    return trimmedName.slice(0, 2).toUpperCase();
+  }
+  const trimmedEmail = email?.trim();
+  if (trimmedEmail) {
+    const local = trimmedEmail.split('@')[0] || trimmedEmail;
+    return local.slice(0, 2).toUpperCase();
+  }
+  return '?';
+}
+
 export function Sidebar({
   initialWorkspace,
   forceExpanded = false,
@@ -158,6 +175,7 @@ export function Sidebar({
   const pathname = usePathname();
   const router = useRouter();
   const [collapsed, setCollapsed] = useState(false);
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [switcherOpen, setSwitcherOpen] = useState(false);
 
   /* ── Persist collapsed state across reloads ── */
@@ -792,90 +810,132 @@ export function Sidebar({
           </div>
         </div>
 
-        {/* ── Footer: Signed-in User Identity + Settings (non-guests) + Sign out ── */}
+        {/* ── Footer: Account Menu (with Sign out) + Settings (non-guests) ── */}
         <div
           style={{
             borderTop: '0.5px solid var(--border-weak)',
-            padding: '8px 12px',
+            padding: '8px 10px',
           }}
-          className="flex items-center justify-between gap-2"
+          className="flex items-center justify-between gap-1.5"
         >
-          <div className="min-w-0 flex-1">
-            {currentUser && (
-              <>
-                <p
-                  className="truncate text-xs font-medium"
-                  style={{ color: 'var(--text-primary)' }}
-                  title={currentUser.email}
-                >
-                  {currentUser.name || currentUser.email}
-                </p>
-                {currentUser.name && currentUser.email && (
-                  <p
-                    className="truncate text-[11px]"
-                    style={{ color: 'var(--text-tertiary)' }}
-                    title={currentUser.email}
-                  >
-                    {currentUser.email}
-                  </p>
-                )}
-              </>
-            )}
-          </div>
-
-          <div className="flex shrink-0 items-center gap-1">
-            {!isGuest && (
-              <Link
-                href={`/${workspaceSlug}/settings`}
-                aria-label="Workspace settings"
-                className="flex items-center justify-center focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--accent-text)]"
+          <DropdownMenu.Root
+            open={accountMenuOpen}
+            onOpenChange={setAccountMenuOpen}
+          >
+            <DropdownMenu.Trigger asChild>
+              <button
+                type="button"
+                aria-label="Account menu"
+                aria-expanded={accountMenuOpen}
+                className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-1.5 py-1 text-left transition-colors hover:bg-[var(--bg-primary)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--accent-text)]"
                 style={{
-                  width: 26,
-                  height: 26,
-                  borderRadius: 'var(--radius-sm)',
-                  color: 'var(--text-tertiary)',
-                  background: 'transparent',
+                  background: accountMenuOpen
+                    ? 'var(--bg-primary)'
+                    : 'transparent',
                   border: 'none',
                   cursor: 'pointer',
-                  transition: 'background 120ms',
                 }}
-                onMouseEnter={(e) =>
-                  (e.currentTarget.style.background = 'var(--bg-primary)')
-                }
-                onMouseLeave={(e) =>
-                  (e.currentTarget.style.background = 'transparent')
-                }
-                title="Settings"
               >
-                <Settings style={{ width: 14, height: 14 }} />
-              </Link>
-            )}
-            <button
-              type="button"
-              onClick={() => signOut({ callbackUrl: '/login' })}
-              aria-label="Sign out"
-              className="flex items-center justify-center focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--accent-text)]"
+                <span
+                  aria-hidden="true"
+                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[11px] font-medium"
+                  style={{
+                    background: 'var(--bg-tertiary)',
+                    color: 'var(--text-primary)',
+                  }}
+                >
+                  {getUserInitials(currentUser?.name, currentUser?.email)}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span
+                    className="block truncate text-xs font-medium"
+                    style={{ color: 'var(--text-primary)' }}
+                    title={currentUser?.email ?? undefined}
+                  >
+                    {currentUser?.name || currentUser?.email || 'Account'}
+                  </span>
+                  {currentUser?.name && currentUser?.email && (
+                    <span
+                      className="block truncate text-[11px]"
+                      style={{ color: 'var(--text-tertiary)' }}
+                      title={currentUser.email}
+                    >
+                      {currentUser.email}
+                    </span>
+                  )}
+                </span>
+              </button>
+            </DropdownMenu.Trigger>
+
+            <DropdownMenu.Portal>
+              <DropdownMenu.Content
+                side="top"
+                align="start"
+                sideOffset={8}
+                className="z-50 min-w-[200px] rounded-lg border p-1.5 shadow-md"
+                style={{
+                  background: 'var(--bg-primary)',
+                  borderColor: 'var(--border-mid)',
+                }}
+              >
+                {(currentUser?.email || currentUser?.name) && (
+                  <>
+                    <div
+                      className="truncate px-2.5 py-1.5 text-xs"
+                      style={{ color: 'var(--text-secondary)' }}
+                    >
+                      Signed in as{' '}
+                      <span
+                        className="font-medium"
+                        style={{ color: 'var(--text-primary)' }}
+                      >
+                        {currentUser.email || currentUser.name}
+                      </span>
+                    </div>
+                    <DropdownMenu.Separator
+                      className="my-1"
+                      style={{
+                        height: 1,
+                        background: 'var(--border-weak)',
+                      }}
+                    />
+                  </>
+                )}
+                <DropdownMenu.Item
+                  onSelect={() => signOut({ callbackUrl: '/login' })}
+                  className="flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 text-xs font-medium outline-none transition-colors data-[highlighted]:bg-[var(--bg-secondary)]"
+                  style={{ color: 'var(--text-primary)' }}
+                >
+                  <LogOut
+                    className="h-3.5 w-3.5 shrink-0"
+                    style={{ color: 'var(--text-secondary)' }}
+                  />
+                  <span>Sign out</span>
+                </DropdownMenu.Item>
+              </DropdownMenu.Content>
+            </DropdownMenu.Portal>
+          </DropdownMenu.Root>
+
+          {!isGuest && (
+            <Link
+              href={`/${workspaceSlug}/settings`}
+              aria-label="Workspace settings"
+              className="flex shrink-0 items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-primary)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--accent-text)]"
               style={{
-                width: 26,
-                height: 26,
-                borderRadius: 'var(--radius-sm)',
-                color: 'var(--text-tertiary)',
-                background: 'transparent',
-                border: 'none',
-                cursor: 'pointer',
-                transition: 'background 120ms',
+                width: 28,
+                height: 28,
+                color: pathname?.startsWith(`/${workspaceSlug}/settings`)
+                  ? 'var(--text-primary)'
+                  : 'var(--text-tertiary)',
+                background: pathname?.startsWith(`/${workspaceSlug}/settings`)
+                  ? 'var(--bg-primary)'
+                  : 'transparent',
               }}
-              onMouseEnter={(e) =>
-                (e.currentTarget.style.background = 'var(--bg-primary)')
-              }
-              onMouseLeave={(e) =>
-                (e.currentTarget.style.background = 'transparent')
-              }
-              title="Sign out"
+              title="Settings"
             >
-              <LogOut style={{ width: 14, height: 14 }} />
-            </button>
-          </div>
+              <Settings style={{ width: 15, height: 15 }} />
+            </Link>
+          )}
         </div>
       </aside>
     </>
