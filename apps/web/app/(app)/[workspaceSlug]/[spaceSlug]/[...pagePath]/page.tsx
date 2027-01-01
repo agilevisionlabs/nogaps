@@ -41,6 +41,8 @@ import {
   Menu,
   X,
   RefreshCw,
+  AlertCircle,
+  AlertTriangle,
 } from 'lucide-react';
 import { diffLines } from 'diff';
 import { CommentSection } from '@/components/comments/comment-section';
@@ -160,16 +162,17 @@ const tabBarStyle: React.CSSProperties = {
 };
 
 const statusBarStyle: React.CSSProperties = {
-  minHeight: 28,
+  minHeight: 36,
   borderTop: '0.5px solid var(--border-weak)',
   background: 'var(--bg-primary)',
   display: 'flex',
   flexWrap: 'wrap',
   alignItems: 'center',
   justifyContent: 'space-between',
-  padding: '4px 16px',
+  padding: '6px 16px',
   gap: 12,
-  fontSize: 11,
+  fontSize: 12,
+  lineHeight: '16px',
   color: 'var(--text-tertiary)',
   position: 'sticky',
   bottom: 0,
@@ -1099,24 +1102,32 @@ const ViewTabBar = memo(function ViewTabBar({
   );
 });
 
-/* ─── Isolated save status ticker (avoids 10s re-renders of PageEditor) ─ */
+/* ─── Isolated unified save & sync status ticker ─────────────────────── */
 
-const SaveStatusIndicator = memo(function SaveStatusIndicator({
+const EditorStatusIndicator = memo(function EditorStatusIndicator({
+  canEdit,
+  collabEnabled,
+  collabStatus,
   isOnline,
   isSaving,
   saveError,
   hasPendingSave,
   savedAt,
   retryCount,
-  onRetry,
+  onRetrySave,
+  onReconnect,
 }: {
+  canEdit: boolean;
+  collabEnabled: boolean;
+  collabStatus: CollabConnectionStatus;
   isOnline: boolean;
   isSaving: boolean;
   saveError: boolean;
   hasPendingSave: boolean;
   savedAt: Date | null;
   retryCount: number;
-  onRetry: () => void;
+  onRetrySave: () => void;
+  onReconnect: () => void;
 }) {
   const [now, setNow] = useState(() => Date.now());
 
@@ -1126,52 +1137,170 @@ const SaveStatusIndicator = memo(function SaveStatusIndicator({
     return () => clearInterval(interval);
   }, [savedAt]);
 
-  let saveStatusText: string | null = null;
-  if (!isOnline && (isSaving || saveError || hasPendingSave)) {
-    saveStatusText = 'Offline — changes pending';
-  } else if (!isOnline) {
-    saveStatusText = 'Offline';
-  } else if (isSaving) {
-    saveStatusText = 'Saving…';
-  } else if (saveError) {
-    saveStatusText =
-      retryCount < 3 ? `Retrying… (${retryCount}/3)` : 'Failed to save';
-  } else if (savedAt) {
+  const hasUnsaved = isSaving || saveError || hasPendingSave;
+
+  let savedRelativeText: string | null = null;
+  if (savedAt) {
     const sec = Math.max(0, Math.floor((now - savedAt.getTime()) / 1000));
-    if (sec < 5) saveStatusText = 'Saved just now';
-    else if (sec < 60) saveStatusText = `Saved ${sec}s ago`;
-    else saveStatusText = `Saved ${Math.floor(sec / 60)}m ago`;
+    if (sec < 5) savedRelativeText = 'Saved just now';
+    else if (sec < 60) savedRelativeText = `Saved ${sec}s ago`;
+    else savedRelativeText = `Saved ${Math.floor(sec / 60)}m ago`;
   }
 
-  if (!saveStatusText) return null;
+  let statusText: string | null = null;
+  let statusColor = 'var(--text-secondary)';
+  let dotColor: string | null = null;
+  let showRetrySave = false;
+  let showReconnect = false;
+
+  if (collabEnabled) {
+    if (collabStatus === 'auth_error') {
+      dotColor = '#d97706';
+      statusColor = 'var(--amber-text)';
+      if (canEdit && (saveError || hasPendingSave || !isOnline)) {
+        statusText = 'Live sync paused · Local edits unsaved';
+        showRetrySave = true;
+      } else if (canEdit && isSaving) {
+        statusText = 'Live sync paused · Saving…';
+      } else if (canEdit && savedRelativeText) {
+        statusText = `Live sync paused · ${savedRelativeText}`;
+      } else {
+        statusText = 'Live sync paused';
+      }
+      showReconnect = true;
+    } else if (collabStatus === 'reconnecting') {
+      dotColor = '#f59e0b';
+      statusColor = 'var(--amber-text)';
+      if (canEdit && saveError) {
+        statusText =
+          retryCount < 3
+            ? `Reconnecting… · Retrying save (${retryCount}/3)`
+            : 'Reconnecting… · Local edits unsaved';
+        showRetrySave = true;
+      } else if (canEdit && !isOnline && hasPendingSave) {
+        statusText = 'Reconnecting… · Local edits unsaved';
+        showRetrySave = true;
+      } else if (canEdit && isSaving) {
+        statusText = 'Reconnecting… · Saving…';
+      } else if (canEdit && savedRelativeText) {
+        statusText = `Reconnecting… · ${savedRelativeText}`;
+      } else {
+        statusText = 'Reconnecting…';
+      }
+      showReconnect = true;
+    } else if (!isOnline || collabStatus === 'offline') {
+      dotColor = '#d85a30';
+      statusColor = '#d85a30';
+      if (canEdit && hasUnsaved) {
+        statusText = 'Offline · Local edits unsaved';
+        showRetrySave = true;
+      } else {
+        statusText = 'Offline';
+      }
+      showReconnect = true;
+    } else if (collabStatus === 'connecting') {
+      dotColor = '#f59e0b';
+      statusColor = 'var(--text-secondary)';
+      if (canEdit && saveError) {
+        statusColor = '#d85a30';
+        statusText =
+          retryCount < 3
+            ? `Connecting… · Retrying save (${retryCount}/3)`
+            : 'Connecting… · Failed to save';
+        showRetrySave = true;
+      } else if (canEdit && isSaving) {
+        statusText = 'Connecting… · Saving…';
+      } else if (canEdit && savedRelativeText) {
+        statusText = `Connecting… · ${savedRelativeText}`;
+      } else {
+        statusText = 'Connecting…';
+      }
+    } else {
+      // collabStatus === 'live' and online
+      dotColor = '#10b981';
+      if (canEdit && saveError) {
+        statusColor = '#d85a30';
+        statusText =
+          retryCount < 3
+            ? `Live · Retrying… (${retryCount}/3)`
+            : 'Live · Failed to save';
+        showRetrySave = true;
+      } else if (canEdit && isSaving) {
+        statusColor = 'var(--text-secondary)';
+        statusText = 'Live · Saving…';
+      } else if (canEdit && savedRelativeText) {
+        statusColor = 'var(--teal-text)';
+        statusText = `Live · ${savedRelativeText}`;
+      } else {
+        statusColor = 'var(--teal-text)';
+        statusText = 'Live';
+      }
+    }
+  } else if (canEdit) {
+    if (!isOnline && hasUnsaved) {
+      statusColor = '#d85a30';
+      statusText = 'Offline · Local edits unsaved';
+      showRetrySave = true;
+    } else if (!isOnline) {
+      statusColor = '#d85a30';
+      statusText = 'Offline';
+    } else if (isSaving) {
+      statusColor = 'var(--text-secondary)';
+      statusText = 'Saving…';
+    } else if (saveError) {
+      statusColor = '#d85a30';
+      statusText =
+        retryCount < 3 ? `Retrying… (${retryCount}/3)` : 'Failed to save';
+      showRetrySave = true;
+    } else if (savedRelativeText) {
+      statusColor = 'var(--teal-text)';
+      statusText = savedRelativeText;
+    }
+  }
+
+  if (!statusText) return null;
 
   return (
-    <>
-      <span style={{ opacity: 0.4 }}>&middot;</span>
+    <div className="flex flex-wrap items-center gap-3 text-xs">
       <span
-        className="inline-flex items-center gap-1.5"
-        style={{
-          color:
-            !isOnline || saveError
-              ? 'var(--danger-text)'
-              : isSaving
-                ? 'var(--text-secondary)'
-                : 'var(--teal-text)',
-        }}
+        className="inline-flex items-center gap-1.5 font-medium"
+        style={{ color: statusColor }}
+        title={collabEnabled ? `Realtime sync: ${collabStatus}` : undefined}
       >
-        <span>{saveStatusText}</span>
-        {(saveError || (!isOnline && hasPendingSave)) && (
-          <button
-            type="button"
-            onClick={onRetry}
-            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium underline hover:opacity-80"
-          >
-            <RefreshCw className="h-2.5 w-2.5" />
-            Retry
-          </button>
+        {dotColor && (
+          <span
+            className="h-2 w-2 shrink-0 rounded-full"
+            style={{ backgroundColor: dotColor }}
+          />
         )}
+        <span>{statusText}</span>
       </span>
-    </>
+
+      {(showRetrySave || showReconnect) && (
+        <div className="flex items-center gap-2.5">
+          {showRetrySave && (
+            <button
+              type="button"
+              onClick={onRetrySave}
+              className="text-xs font-medium hover:underline"
+              style={{ color: 'var(--accent)' }}
+            >
+              Retry save
+            </button>
+          )}
+          {showReconnect && (
+            <button
+              type="button"
+              onClick={onReconnect}
+              className="text-xs font-medium hover:underline"
+              style={{ color: 'var(--accent)' }}
+            >
+              Reconnect
+            </button>
+          )}
+        </div>
+      )}
+    </div>
   );
 });
 
@@ -1285,13 +1414,21 @@ function PageEditor({
   );
   const [collabStatus, setCollabStatus] =
     useState<CollabConnectionStatus>('connecting');
+  const [collabAuthError, setCollabAuthError] = useState<string | null>(null);
+  const [copiedContent, setCopiedContent] = useState(false);
   const [collabPeers, setCollabPeers] = useState<CollabPeer[]>([]);
   const [editorResetNonce, setEditorResetNonce] = useState(0);
 
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const titleSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const copyFeedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null
+  );
   const retryCountRef = useRef(0);
+  const saveErrorRef = useRef(false);
+  const isOnlineRef = useRef(isOnline);
+  const collabReconnectRef = useRef<(() => void) | null>(null);
   const pendingSaveRef = useRef<{ title: string; content: string } | null>(
     null
   );
@@ -1381,6 +1518,7 @@ function PageEditor({
       const filePathChanged = newFilePath !== prevFilePath;
 
       setIsSaving(false);
+      saveErrorRef.current = false;
       setSaveError(false);
       retryCountRef.current = 0;
       setRetryCount(0);
@@ -1511,6 +1649,7 @@ function PageEditor({
     },
     onError: (err) => {
       setIsSaving(false);
+      saveErrorRef.current = true;
       setSaveError(true);
       console.error('[autosave] Failed to save:', err.message);
       // Auto-retry up to 3 times with backoff when online
@@ -1555,8 +1694,10 @@ function PageEditor({
       setHasPendingSave(true);
 
       if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        isOnlineRef.current = false;
         setIsOnline(false);
         setIsSaving(false);
+        saveErrorRef.current = true;
         setSaveError(true);
         return;
       }
@@ -1577,6 +1718,7 @@ function PageEditor({
 
       inFlightPayloadRef.current = { title: newTitle, content: newContent };
       setIsSaving(true);
+      saveErrorRef.current = false;
       setSaveError(false);
       const promise = updatePageMutateRef
         .current({
@@ -1665,6 +1807,7 @@ function PageEditor({
       if (
         saveTimerRef.current !== null ||
         hasPendingSaveRef.current ||
+        pendingSaveRef.current !== null ||
         titleRef.current !== savedTitleRef.current
       ) {
         void flushSave();
@@ -1676,6 +1819,7 @@ function PageEditor({
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const handleOnline = () => {
+      isOnlineRef.current = true;
       setIsOnline(true);
       if (canEdit && (pendingSaveRef.current || hasPendingSaveRef.current)) {
         if (saveTimerRef.current) {
@@ -1686,6 +1830,7 @@ function PageEditor({
       }
     };
     const handleOffline = () => {
+      isOnlineRef.current = false;
       setIsOnline(false);
       if (
         hasPendingSaveRef.current ||
@@ -1703,31 +1848,55 @@ function PageEditor({
     };
   }, [canEdit, doSave, getLatestContent]);
 
-  // Flush pending save on page unload (editable sessions only)
+  // Guard against losing unsaved/in-flight/offline edits on page unload
   useEffect(() => {
     if (!canEdit) return;
-    function handleBeforeUnload() {
-      if (
-        saveTimerRef.current ||
+    function handleBeforeUnload(event: BeforeUnloadEvent) {
+      const hasDirtyPayload =
+        saveTimerRef.current !== null ||
         hasPendingSaveRef.current ||
-        titleRef.current !== savedTitleRef.current
-      ) {
+        pendingSaveRef.current !== null ||
+        inFlightPromiseRef.current !== null ||
+        queuedSaveRef.current !== null ||
+        saveErrorRef.current ||
+        titleRef.current !== savedTitleRef.current;
+      const isOffline =
+        !isOnlineRef.current ||
+        (typeof navigator !== 'undefined' && !navigator.onLine);
+
+      if (!hasDirtyPayload && !isOffline) {
+        return;
+      }
+
+      event.preventDefault();
+      event.returnValue = '';
+
+      if (hasDirtyPayload) {
         if (saveTimerRef.current) {
           clearTimeout(saveTimerRef.current);
           saveTimerRef.current = null;
         }
         const latestContent = getLatestContent();
         try {
-          const xhr = new XMLHttpRequest();
-          xhr.open('POST', '/api/trpc/page.update?batch=1', false);
-          xhr.setRequestHeader('Content-Type', 'application/json');
+          const latest = pendingSaveRef.current ?? {
+            title: titleRef.current,
+            content: latestContent,
+          };
           const payload: Record<string, unknown> = {
             workspaceId,
             pageId,
             content: latestContent,
           };
-          if (titleRef.current.trim()) payload.title = titleRef.current;
-          xhr.send(JSON.stringify({ '0': { json: payload } }));
+          if (latest.title.trim()) payload.title = latest.title;
+          void fetch('/api/trpc/page.update?batch=1', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'same-origin',
+            keepalive: true,
+            body: JSON.stringify({ '0': { json: payload } }),
+          }).catch(() => {
+            // Best-effort keepalive save on unload
+          });
         } catch {
           // Best-effort
         }
@@ -1739,8 +1908,55 @@ function PageEditor({
       if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
       if (titleSyncTimerRef.current) clearTimeout(titleSyncTimerRef.current);
       if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
+      if (copyFeedbackTimerRef.current) {
+        clearTimeout(copyFeedbackTimerRef.current);
+      }
     };
   }, [canEdit, workspaceId, pageId, getLatestContent]);
+
+  const handleCollabStatusChange = useCallback(
+    (status: CollabConnectionStatus) => {
+      setCollabStatus(status);
+      if (status === 'live') {
+        setCollabAuthError(null);
+      }
+    },
+    []
+  );
+
+  const handleCollabAuthError = useCallback((message: string) => {
+    setCollabAuthError(message);
+  }, []);
+
+  const handleCollabReconnectReady = useCallback(
+    (reconnect: (() => void) | null) => {
+      collabReconnectRef.current = reconnect;
+    },
+    []
+  );
+
+  const handleCollabReconnect = useCallback(() => {
+    setCollabAuthError(null);
+    collabReconnectRef.current?.();
+  }, []);
+
+  const handleCopyContent = useCallback(async () => {
+    const trimmedTitle = titleRef.current.trim();
+    const markdownToCopy = trimmedTitle
+      ? `# ${trimmedTitle}\n\n${contentRef.current}`
+      : contentRef.current;
+    const copied = await copyTextToClipboard(markdownToCopy);
+    if (copied) {
+      setCopiedContent(true);
+      if (copyFeedbackTimerRef.current) {
+        clearTimeout(copyFeedbackTimerRef.current);
+      }
+      copyFeedbackTimerRef.current = setTimeout(() => {
+        copyFeedbackTimerRef.current = null;
+        setCopiedContent(false);
+      }, 1500);
+    }
+  }, []);
 
   const handleManualRetry = useCallback(() => {
     if (saveTimerRef.current) {
@@ -1794,7 +2010,52 @@ function PageEditor({
         }}
         className="max-[700px]:!px-5 max-[700px]:!pt-6 max-[700px]:!pb-20"
       >
-        {showRestoredNotice && (
+        {collabEnabled && collabStatus === 'auth_error' ? (
+          <div
+            role="alert"
+            className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border px-4 py-2.5"
+            style={{
+              backgroundColor: 'var(--amber-bg)',
+              color: 'var(--amber-text)',
+              borderColor:
+                'color-mix(in srgb, var(--amber-text) 28%, transparent)',
+            }}
+          >
+            <div className="flex min-w-0 items-center gap-2">
+              <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <p className="text-[13px] leading-[18px]">
+                {collabAuthError &&
+                /permission|forbidden|403/i.test(collabAuthError)
+                  ? 'Live sync paused because you no longer have permission to sync this page. Your local edits are still on this page.'
+                  : 'Live sync paused because your session expired. Your local edits are still on this page.'}
+              </p>
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void handleCopyContent()}
+                className="rounded-lg border px-3 py-1 text-[13px] font-medium transition-colors"
+                style={{
+                  backgroundColor: 'var(--bg-primary)',
+                  borderColor: 'var(--border-mid)',
+                  color: 'var(--text-primary)',
+                }}
+              >
+                {copiedContent ? 'Copied' : 'Copy content'}
+              </button>
+              <button
+                type="button"
+                onClick={handleCollabReconnect}
+                className="rounded-lg px-3 py-1 text-[13px] font-medium text-white transition-colors"
+                style={{
+                  backgroundColor: 'var(--accent)',
+                }}
+              >
+                Reconnect
+              </button>
+            </div>
+          </div>
+        ) : showRestoredNotice ? (
           <div
             role="status"
             className="mb-4 flex items-center justify-between gap-3 rounded-lg border px-3 py-2 text-xs"
@@ -1817,7 +2078,7 @@ function PageEditor({
               <X className="h-3.5 w-3.5" />
             </button>
           </div>
-        )}
+        ) : null}
 
         {/* Page title */}
         <input
@@ -2003,8 +2264,10 @@ function PageEditor({
             editorHandleRef={editorHandleRef}
             className="borderless"
             onEditorReady={handleEditorReady}
-            onCollabStatusChange={setCollabStatus}
+            onCollabStatusChange={handleCollabStatusChange}
             onCollabPeersChange={setCollabPeers}
+            onCollabAuthError={handleCollabAuthError}
+            onCollabReconnectReady={handleCollabReconnectReady}
             onDocReset={onDocReset}
             pageContext={editorPageContext}
           />
@@ -2019,69 +2282,46 @@ function PageEditor({
             subscribe={subscribeStats}
             getText={getLatestContent}
           />
-          {canEdit && (
-            <SaveStatusIndicator
-              isOnline={isOnline}
-              isSaving={isSaving}
-              saveError={saveError}
-              hasPendingSave={hasPendingSave}
-              savedAt={savedAt}
-              retryCount={retryCount}
-              onRetry={handleManualRetry}
-            />
-          )}
         </div>
 
-        {collabEnabled && (
-          <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-3 text-xs">
+          <EditorStatusIndicator
+            canEdit={canEdit}
+            collabEnabled={collabEnabled}
+            collabStatus={collabStatus}
+            isOnline={isOnline}
+            isSaving={isSaving}
+            saveError={saveError}
+            hasPendingSave={hasPendingSave}
+            savedAt={savedAt}
+            retryCount={retryCount}
+            onRetrySave={handleManualRetry}
+            onReconnect={handleCollabReconnect}
+          />
+
+          {collabEnabled && remotePeers.length > 0 && (
             <span
-              className="inline-flex items-center gap-1.5"
-              title={`Realtime sync: ${collabStatus}`}
+              className="inline-flex items-center gap-1.5 text-xs"
+              title={remotePeers.map((p) => p.name).join(', ')}
             >
-              <span
-                className="h-2 w-2 rounded-full"
-                style={{
-                  backgroundColor:
-                    collabStatus === 'live'
-                      ? '#10b981'
-                      : collabStatus === 'connecting'
-                        ? '#f59e0b'
-                        : '#9ca3af',
-                }}
-              />
+              <span className="inline-flex -space-x-1">
+                {remotePeers.slice(0, 3).map((peer) => (
+                  <span
+                    key={peer.clientId}
+                    className="inline-flex h-4 w-4 items-center justify-center rounded-full text-[9px] font-semibold text-white ring-1 ring-[var(--bg-primary)]"
+                    style={{ backgroundColor: peer.color }}
+                  >
+                    {getInitials(peer.name)}
+                  </span>
+                ))}
+              </span>
               <span>
-                {collabStatus === 'live'
-                  ? 'Live'
-                  : collabStatus === 'connecting'
-                    ? 'Connecting…'
-                    : 'Offline'}
+                {remotePeers.length}{' '}
+                {remotePeers.length === 1 ? 'collaborator' : 'collaborators'}
               </span>
             </span>
-
-            {remotePeers.length > 0 && (
-              <span
-                className="inline-flex items-center gap-1"
-                title={remotePeers.map((p) => p.name).join(', ')}
-              >
-                <span className="inline-flex -space-x-1">
-                  {remotePeers.slice(0, 3).map((peer) => (
-                    <span
-                      key={peer.clientId}
-                      className="inline-flex h-4 w-4 items-center justify-center rounded-full text-[9px] font-semibold text-white ring-1 ring-[var(--bg-primary)]"
-                      style={{ backgroundColor: peer.color }}
-                    >
-                      {getInitials(peer.name)}
-                    </span>
-                  ))}
-                </span>
-                <span>
-                  {remotePeers.length}{' '}
-                  {remotePeers.length === 1 ? 'collaborator' : 'collaborators'}
-                </span>
-              </span>
-            )}
-          </div>
-        )}
+          )}
+        </div>
       </div>
     </>
   );

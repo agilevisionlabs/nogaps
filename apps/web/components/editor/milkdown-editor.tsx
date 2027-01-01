@@ -395,6 +395,8 @@ export interface MilkdownEditorProps {
   editorHandleRef?: React.MutableRefObject<MilkdownEditorHandle | null>;
   onCollabStatusChange?: (status: CollabConnectionStatus) => void;
   onCollabPeersChange?: (peers: CollabPeer[]) => void;
+  onCollabAuthError?: (message: string) => void;
+  onCollabReconnectReady?: (reconnect: (() => void) | null) => void;
   onDocReset?: () => void;
   /**
    * Page identity used for uploads + rewriting workspace-relative
@@ -423,6 +425,8 @@ function MilkdownEditorInner({
   editorHandleRef,
   onCollabStatusChange,
   onCollabPeersChange,
+  onCollabAuthError,
+  onCollabReconnectReady,
   onDocReset,
   pageContext,
 }: MilkdownEditorProps) {
@@ -431,6 +435,8 @@ function MilkdownEditorInner({
   const pageContextRef = useRef(pageContext);
   const onCollabStatusChangeRef = useRef(onCollabStatusChange);
   const onCollabPeersChangeRef = useRef(onCollabPeersChange);
+  const onCollabAuthErrorRef = useRef(onCollabAuthError);
+  const onCollabReconnectReadyRef = useRef(onCollabReconnectReady);
   const onDocResetRef = useRef(onDocReset);
   const pendingInsertPosRef = useRef<number | null>(null);
   const selectedSlashIndexRef = useRef(0);
@@ -486,6 +492,14 @@ function MilkdownEditorInner({
   useEffect(() => {
     onCollabPeersChangeRef.current = onCollabPeersChange;
   }, [onCollabPeersChange]);
+
+  useEffect(() => {
+    onCollabAuthErrorRef.current = onCollabAuthError;
+  }, [onCollabAuthError]);
+
+  useEffect(() => {
+    onCollabReconnectReadyRef.current = onCollabReconnectReady;
+  }, [onCollabReconnectReady]);
 
   useEffect(() => {
     onDocResetRef.current = onDocReset;
@@ -1593,6 +1607,11 @@ function MilkdownEditorInner({
           onCollabPeersChangeRef.current?.(peers);
         }
       },
+      onAuthError: (message) => {
+        if (!cancelled) {
+          onCollabAuthErrorRef.current?.(message);
+        }
+      },
       onDocReset: () => {
         if (!cancelled) {
           onDocResetRef.current?.();
@@ -1713,10 +1732,16 @@ function MilkdownEditorInner({
     provider.doc.on('beforeTransaction', handleBeforeYTransaction);
     provider.doc.on('afterTransaction', handleAfterYTransaction);
     provider.doc.on('update', handleYDocUpdate);
+    onCollabReconnectReadyRef.current?.(() => {
+      if (!cancelled) {
+        provider.reconnect();
+      }
+    });
     provider.connect();
 
     return () => {
       cancelled = true;
+      onCollabReconnectReadyRef.current?.(null);
       if (syncTimer !== null) {
         clearTimeout(syncTimer);
         syncTimer = null;
@@ -1933,6 +1958,8 @@ export const MilkdownEditor = memo(function MilkdownEditor({
   editorHandleRef,
   onCollabStatusChange,
   onCollabPeersChange,
+  onCollabAuthError,
+  onCollabReconnectReady,
   onDocReset,
   pageContext,
 }: MilkdownEditorProps) {
@@ -2015,6 +2042,8 @@ export const MilkdownEditor = memo(function MilkdownEditor({
           editorHandleRef={editorHandleRef}
           onCollabStatusChange={onCollabStatusChange}
           onCollabPeersChange={onCollabPeersChange}
+          onCollabAuthError={onCollabAuthError}
+          onCollabReconnectReady={onCollabReconnectReady}
           onDocReset={onDocReset}
           pageContext={pageContext}
         />
