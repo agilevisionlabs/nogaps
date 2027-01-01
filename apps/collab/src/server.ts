@@ -1,7 +1,7 @@
 import { env } from './env';
 import { hkdfSync } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { Hocuspocus } from '@hocuspocus/server';
+import { Server } from '@hocuspocus/server';
 import { jwtVerify } from 'jose';
 import { z } from 'zod';
 import { withWorkspace } from '@nogaps/db';
@@ -63,7 +63,7 @@ async function readRequestBody(request: IncomingMessage): Promise<string> {
 const parsedPort = Number(env.COLLAB_PORT ?? 3001);
 const port = Number.isFinite(parsedPort) && parsedPort > 0 ? parsedPort : 3001;
 
-const server = new Hocuspocus({
+const server = new Server({
   port,
   unloadImmediately: true,
   async onRequest({ request, response, instance }) {
@@ -318,8 +318,8 @@ const server = new Hocuspocus({
       `Loading document: ${documentName} for user ${collabCtx?.userId}`
     );
   },
-  async onStoreDocument({ documentName, context }) {
-    const collabCtx = context as { userId?: string } | undefined;
+  async onStoreDocument({ documentName, lastContext }) {
+    const collabCtx = lastContext as { userId?: string } | undefined;
     console.log(
       `Storing document: ${documentName} for user ${collabCtx?.userId}`
     );
