@@ -17,7 +17,11 @@ import { useCollabUrl } from '@/components/runtime-config';
 import { useDocumentTitle } from '@/lib/use-document-title';
 import { openMobileNav, registerCustomMobileHeader } from '@/lib/mobile-nav';
 import { registerPendingSaveFlusher } from '@/lib/pending-save-coordinator';
-import { MilkdownEditor } from '@/components/editor/milkdown-editor';
+import {
+  MilkdownEditor,
+  type MilkdownEditorHandle,
+} from '@/components/editor/milkdown-editor';
+import { charCount, wordCount } from '@/components/editor/text-metrics';
 import type {
   CollabConnectionStatus,
   CollabPeer,
@@ -113,16 +117,6 @@ function getInitials(name: string): string {
     .join('')
     .slice(0, 2)
     .toUpperCase();
-}
-
-function wordCount(text: string): number {
-  const trimmed = text.trim();
-  if (!trimmed) return 0;
-  return trimmed.split(/\s+/).length;
-}
-
-function charCount(text: string): number {
-  return text.length;
 }
 
 function callCmd<P>(editor: Editor, command: { key: CmdKey<P> }, payload?: P) {
@@ -1181,6 +1175,62 @@ const SaveStatusIndicator = memo(function SaveStatusIndicator({
   );
 });
 
+/* ─── Document Stats (isolated from PageEditor render cycle) ───────────── */
+
+const DocumentStats = memo(function DocumentStats({
+  initialText,
+  subscribe,
+  getText,
+  debounceMs = 300,
+}: {
+  initialText: string;
+  subscribe: (listener: () => void) => () => void;
+  getText: () => string;
+  debounceMs?: number;
+}) {
+  const [counts, setCounts] = useState(() => ({
+    words: wordCount(initialText),
+    chars: charCount(initialText),
+  }));
+
+  useEffect(() => {
+    setCounts({
+      words: wordCount(initialText),
+      chars: charCount(initialText),
+    });
+  }, [initialText]);
+
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const unsubscribe = subscribe(() => {
+      if (timer !== null) clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = null;
+        const text = getText();
+        const nextWords = wordCount(text);
+        const nextChars = charCount(text);
+        setCounts((prev) =>
+          prev.words === nextWords && prev.chars === nextChars
+            ? prev
+            : { words: nextWords, chars: nextChars }
+        );
+      }, debounceMs);
+    });
+    return () => {
+      unsubscribe();
+      if (timer !== null) clearTimeout(timer);
+    };
+  }, [subscribe, getText, debounceMs]);
+
+  return (
+    <>
+      <span>{counts.words} words</span>
+      <span style={{ opacity: 0.4 }}>&middot;</span>
+      <span>{counts.chars} chars</span>
+    </>
+  );
+});
+
 /* ─── Editor ───────────────────────────────────────────────────────────── */
 
 function PageEditor({
@@ -1225,7 +1275,6 @@ function PageEditor({
   onFilePathChange?: (filePath: string) => void;
 }) {
   const [title, setTitle] = useState(initialTitle);
-  const [content, setContent] = useState(initialContent);
   const [isSaving, setIsSaving] = useState(false);
   const [hasPendingSave, setHasPendingSave] = useState(false);
   const [savedAt, setSavedAt] = useState<Date | null>(null);
@@ -1262,10 +1311,32 @@ function PageEditor({
   // Keep refs current synchronously and across renders so beforeunload &
   // pendingSaveCoordinator always read the latest edited values.
   const titleRef = useRef(title);
-  const contentRef = useRef(content);
+  const contentRef = useRef(initialContent);
+  const isContentCacheStaleRef = useRef(false);
+  const hasPendingSaveRef = useRef(false);
+  const statsListenersRef = useRef<Set<() => void>>(new Set());
 
   const getEditor = useRef<(() => Editor | undefined) | null>(null);
+  const editorHandleRef = useRef<MilkdownEditorHandle | null>(null);
   const utils = trpc.useUtils();
+
+  const getLatestContent = useCallback((): string => {
+    if (isContentCacheStaleRef.current) {
+      const liveMarkdown = editorHandleRef.current?.getMarkdown();
+      if (typeof liveMarkdown === 'string') {
+        contentRef.current = liveMarkdown;
+        isContentCacheStaleRef.current = false;
+      }
+    }
+    return contentRef.current;
+  }, []);
+
+  const subscribeStats = useCallback((listener: () => void) => {
+    statsListenersRef.current.add(listener);
+    return () => {
+      statsListenersRef.current.delete(listener);
+    };
+  }, []);
 
   const collabUrl = useCollabUrl();
   const collabEnabled = canEdit && Boolean(collabUrl);
@@ -1314,8 +1385,9 @@ function PageEditor({
       retryCountRef.current = 0;
       setRetryCount(0);
       setSavedAt(new Date());
-      if (!queuedSaveRef.current) {
+      if (!queuedSaveRef.current && !saveTimerRef.current) {
         pendingSaveRef.current = null;
+        hasPendingSaveRef.current = false;
         setHasPendingSave(false);
       }
       if (data?.title) savedTitleRef.current = data.title;
@@ -1453,11 +1525,8 @@ function PageEditor({
         setRetryCount(nextRetry);
         if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
         retryTimerRef.current = setTimeout(() => {
-          if (pendingSaveRef.current) {
-            doSaveRef.current?.(
-              pendingSaveRef.current.title,
-              pendingSaveRef.current.content
-            );
+          if (pendingSaveRef.current || hasPendingSaveRef.current) {
+            doSaveRef.current?.(titleRef.current, getLatestContent());
           }
         }, delay);
       }
@@ -1482,6 +1551,7 @@ function PageEditor({
       titleRef.current = newTitle;
       contentRef.current = newContent;
       pendingSaveRef.current = { title: newTitle, content: newContent };
+      hasPendingSaveRef.current = true;
       setHasPendingSave(true);
 
       if (typeof navigator !== 'undefined' && !navigator.onLine) {
@@ -1538,29 +1608,28 @@ function PageEditor({
   }, [doSave]);
 
   const scheduleSave = useCallback(
-    (newTitle: string, newContent: string) => {
+    (newTitle: string) => {
       if (!canEdit) return;
       titleRef.current = newTitle;
-      contentRef.current = newContent;
-      pendingSaveRef.current = { title: newTitle, content: newContent };
-      setHasPendingSave(true);
+      hasPendingSaveRef.current = true;
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        setHasPendingSave(true);
+      }
       if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
       saveTimerRef.current = setTimeout(() => {
         saveTimerRef.current = null;
-        const latest = pendingSaveRef.current ?? {
-          title: titleRef.current,
-          content: contentRef.current,
-        };
-        doSave(latest.title, latest.content);
+        const latestTitle = titleRef.current;
+        const latestContent = getLatestContent();
+        pendingSaveRef.current = { title: latestTitle, content: latestContent };
+        doSave(latestTitle, latestContent);
       }, 1000);
     },
-    [canEdit, doSave]
+    [canEdit, doSave, getLatestContent]
   );
 
   useEffect(() => {
     titleRef.current = title;
-    contentRef.current = content;
-  }, [title, content]);
+  }, [title]);
 
   const flushSave = useCallback(async () => {
     if (!canEdit) return;
@@ -1568,27 +1637,24 @@ function PageEditor({
     if (saveTimerRef.current) {
       clearTimeout(saveTimerRef.current);
       saveTimerRef.current = null;
-      pendingSaveRef.current = pendingSaveRef.current ?? {
-        title: titleRef.current,
-        content: contentRef.current,
-      };
     }
 
     const isDirty =
+      hasPendingSaveRef.current ||
       pendingSaveRef.current !== null ||
       titleRef.current !== savedTitleRef.current;
 
     if (isDirty) {
-      const targetTitle = pendingSaveRef.current?.title ?? titleRef.current;
-      const targetContent =
-        pendingSaveRef.current?.content ?? contentRef.current;
+      const targetTitle = titleRef.current;
+      const targetContent = getLatestContent();
+      pendingSaveRef.current = { title: targetTitle, content: targetContent };
       doSave(targetTitle, targetContent);
     }
 
     while (inFlightPromiseRef.current) {
       await inFlightPromiseRef.current;
     }
-  }, [canEdit, doSave]);
+  }, [canEdit, doSave, getLatestContent]);
 
   // Register flusher with pending-save-coordinator and flush on unmount if dirty
   useEffect(() => {
@@ -1598,6 +1664,7 @@ function PageEditor({
       unregister();
       if (
         saveTimerRef.current !== null ||
+        hasPendingSaveRef.current ||
         titleRef.current !== savedTitleRef.current
       ) {
         void flushSave();
@@ -1610,12 +1677,23 @@ function PageEditor({
     if (typeof window === 'undefined') return;
     const handleOnline = () => {
       setIsOnline(true);
-      if (canEdit && pendingSaveRef.current) {
-        doSave(pendingSaveRef.current.title, pendingSaveRef.current.content);
+      if (canEdit && (pendingSaveRef.current || hasPendingSaveRef.current)) {
+        if (saveTimerRef.current) {
+          clearTimeout(saveTimerRef.current);
+          saveTimerRef.current = null;
+        }
+        doSave(titleRef.current, getLatestContent());
       }
     };
     const handleOffline = () => {
       setIsOnline(false);
+      if (
+        hasPendingSaveRef.current ||
+        pendingSaveRef.current !== null ||
+        saveTimerRef.current !== null
+      ) {
+        setHasPendingSave(true);
+      }
     };
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
@@ -1623,17 +1701,22 @@ function PageEditor({
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
     };
-  }, [canEdit, doSave]);
+  }, [canEdit, doSave, getLatestContent]);
 
   // Flush pending save on page unload (editable sessions only)
   useEffect(() => {
     if (!canEdit) return;
     function handleBeforeUnload() {
-      if (saveTimerRef.current || titleRef.current !== savedTitleRef.current) {
+      if (
+        saveTimerRef.current ||
+        hasPendingSaveRef.current ||
+        titleRef.current !== savedTitleRef.current
+      ) {
         if (saveTimerRef.current) {
           clearTimeout(saveTimerRef.current);
           saveTimerRef.current = null;
         }
+        const latestContent = getLatestContent();
         try {
           const xhr = new XMLHttpRequest();
           xhr.open('POST', '/api/trpc/page.update?batch=1', false);
@@ -1641,7 +1724,7 @@ function PageEditor({
           const payload: Record<string, unknown> = {
             workspaceId,
             pageId,
-            content: contentRef.current,
+            content: latestContent,
           };
           if (titleRef.current.trim()) payload.title = titleRef.current;
           xhr.send(JSON.stringify({ '0': { json: payload } }));
@@ -1657,20 +1740,19 @@ function PageEditor({
       if (titleSyncTimerRef.current) clearTimeout(titleSyncTimerRef.current);
       if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
     };
-  }, [canEdit, workspaceId, pageId]);
+  }, [canEdit, workspaceId, pageId, getLatestContent]);
 
   const handleManualRetry = useCallback(() => {
-    const target = pendingSaveRef.current ?? {
-      title: titleRef.current,
-      content: contentRef.current,
-    };
+    if (saveTimerRef.current) {
+      clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    const targetTitle = titleRef.current;
+    const targetContent = getLatestContent();
     retryCountRef.current = 0;
     setRetryCount(0);
-    doSave(target.title, target.content);
-  }, [doSave]);
-
-  const words = useMemo(() => wordCount(content), [content]);
-  const chars = useMemo(() => charCount(content), [content]);
+    doSave(targetTitle, targetContent);
+  }, [doSave, getLatestContent]);
 
   const editorPageContext = useMemo(
     () => ({
@@ -1681,12 +1763,12 @@ function PageEditor({
     [workspaceId, pageId, currentFilePath]
   );
 
-  const handleEditorChange = useCallback(
-    (md: string, meta?: { isRemote?: boolean }) => {
-      contentRef.current = md;
-      setContent(md);
+  const handleEditorDirty = useCallback(
+    (meta?: { isRemote?: boolean }) => {
+      isContentCacheStaleRef.current = true;
+      statsListenersRef.current.forEach((listener) => listener());
       if (!meta?.isRemote) {
-        scheduleSave(titleRef.current, md);
+        scheduleSave(titleRef.current);
       }
     },
     [scheduleSave]
@@ -1776,9 +1858,10 @@ function PageEditor({
                     }
                     if (
                       titleRef.current !== savedTitleRef.current ||
-                      pendingSaveRef.current !== null
+                      pendingSaveRef.current !== null ||
+                      hasPendingSaveRef.current
                     ) {
-                      doSave(titleRef.current, contentRef.current);
+                      doSave(titleRef.current, getLatestContent());
                     }
                     const editor = getEditor.current?.();
                     if (editor) {
@@ -1813,9 +1896,10 @@ function PageEditor({
                   }
                   if (
                     titleRef.current !== savedTitleRef.current ||
-                    pendingSaveRef.current !== null
+                    pendingSaveRef.current !== null ||
+                    hasPendingSaveRef.current
                   ) {
-                    doSave(titleRef.current, contentRef.current);
+                    doSave(titleRef.current, getLatestContent());
                   }
                 }
               : undefined
@@ -1915,7 +1999,8 @@ function PageEditor({
             key={`${pageId}:${restoreNonce}:${editorResetNonce}`}
             content={initialContent}
             editable={canEdit}
-            onChange={canEdit ? handleEditorChange : undefined}
+            onDirty={canEdit ? handleEditorDirty : undefined}
+            editorHandleRef={editorHandleRef}
             className="borderless"
             onEditorReady={handleEditorReady}
             onCollabStatusChange={setCollabStatus}
@@ -1929,9 +2014,11 @@ function PageEditor({
       {/* Status bar */}
       <div style={statusBarStyle} aria-live="polite">
         <div className="flex flex-wrap items-center gap-3">
-          <span>{words} words</span>
-          <span style={{ opacity: 0.4 }}>&middot;</span>
-          <span>{chars} chars</span>
+          <DocumentStats
+            initialText={initialContent}
+            subscribe={subscribeStats}
+            getText={getLatestContent}
+          />
           {canEdit && (
             <SaveStatusIndicator
               isOnline={isOnline}

@@ -212,6 +212,17 @@ function getSelectedImagePosition(
   };
 }
 
+function isImageNodeSelection(selection: unknown): boolean {
+  if (!selection || typeof selection !== 'object') {
+    return false;
+  }
+  if (selection instanceof NodeSelection) {
+    return selection.node.type.name === 'image';
+  }
+  const selNode = (selection as { node?: { type?: { name?: string } } }).node;
+  return selNode?.type?.name === 'image';
+}
+
 const SLASH_COMMANDS: SlashCommandDefinition[] = [
   {
     id: 'image',
@@ -367,12 +378,21 @@ export interface MilkdownEditorPageContext {
   filePath: string;
 }
 
+export interface MilkdownEditorHandle {
+  getEditor: () => Editor | undefined;
+  /** Synchronously serializes the live document and rewrites attachment URLs outbound. */
+  getMarkdown: () => string | null;
+}
+
 export interface MilkdownEditorProps {
   content: string;
   onChange?: (markdown: string, meta?: { isRemote?: boolean }) => void;
+  /** Lightweight notification fired on ProseMirror doc changes without serializing markdown. */
+  onDirty?: (meta: { isRemote: boolean }) => void;
   editable?: boolean;
   className?: string;
   onEditorReady?: (getInstance: () => any) => void;
+  editorHandleRef?: React.MutableRefObject<MilkdownEditorHandle | null>;
   onCollabStatusChange?: (status: CollabConnectionStatus) => void;
   onCollabPeersChange?: (peers: CollabPeer[]) => void;
   onDocReset?: () => void;
@@ -397,14 +417,17 @@ function buildAttachmentSrcFromFilePath(
 function MilkdownEditorInner({
   content,
   onChange,
+  onDirty,
   editable = true,
   onEditorReady,
+  editorHandleRef,
   onCollabStatusChange,
   onCollabPeersChange,
   onDocReset,
   pageContext,
 }: MilkdownEditorProps) {
   const onChangeRef = useRef(onChange);
+  const onDirtyRef = useRef(onDirty);
   const pageContextRef = useRef(pageContext);
   const onCollabStatusChangeRef = useRef(onCollabStatusChange);
   const onCollabPeersChangeRef = useRef(onCollabPeersChange);
@@ -414,8 +437,8 @@ function MilkdownEditorInner({
   const filteredSlashCommandsRef = useRef<SlashCommandDefinition[]>([]);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const imageSelectionRafRef = useRef<number | null>(null);
+  const selectedImageRef = useRef<SelectedImageState | null>(null);
   const remoteApplyDepthRef = useRef(0);
-  const lastListenerChangeWasRemoteRef = useRef(false);
   const hasLocalEditRef = useRef(false);
   const hasConnectedCollabOnceRef = useRef(false);
   const latestInboundContentRef = useRef<string>(
@@ -427,9 +450,15 @@ function MilkdownEditorInner({
       : content
   );
 
-  const [selectedImage, setSelectedImage] = useState<SelectedImageState | null>(
-    null
-  );
+  const [selectedImage, setSelectedImageState] =
+    useState<SelectedImageState | null>(null);
+  const setSelectedImage = useCallback((next: SelectedImageState | null) => {
+    if (next === null && selectedImageRef.current === null) {
+      return;
+    }
+    selectedImageRef.current = next;
+    setSelectedImageState(next);
+  }, []);
   const [slashQuery, setSlashQuery] = useState('');
   const [selectedSlashIndex, setSelectedSlashIndex] = useState(0);
   const [pageLinkPicker, setPageLinkPicker] = useState<{
@@ -441,6 +470,10 @@ function MilkdownEditorInner({
   useEffect(() => {
     onChangeRef.current = onChange;
   }, [onChange]);
+
+  useEffect(() => {
+    onDirtyRef.current = onDirty;
+  }, [onDirty]);
 
   useEffect(() => {
     pageContextRef.current = pageContext;
@@ -470,6 +503,42 @@ function MilkdownEditorInner({
     () => activeEditorRef.current ?? getInstance(),
     [getInstance]
   );
+
+  const getMarkdown = useCallback((): string | null => {
+    const editor = getLiveEditor();
+    if (!editor || editor.status !== EditorStatus.Created) {
+      return null;
+    }
+    let portable: string | null = null;
+    try {
+      editor.action((ctx: any) => {
+        const view = ctx.get(editorViewCtx);
+        const serialize = ctx.get(serializerCtx);
+        const markdown = serialize(view.state.doc);
+        latestInboundContentRef.current = markdown;
+        portable = pageContextRef.current
+          ? rewriteAttachmentMarkdownOutbound(markdown, {
+              workspaceId: pageContextRef.current.workspaceId,
+              pageFilePath: pageContextRef.current.filePath,
+            })
+          : markdown;
+      });
+    } catch {
+      return null;
+    }
+    return portable;
+  }, [getLiveEditor]);
+
+  useEffect(() => {
+    if (!editorHandleRef) return;
+    editorHandleRef.current = {
+      getEditor: getLiveEditor,
+      getMarkdown,
+    };
+    return () => {
+      editorHandleRef.current = null;
+    };
+  }, [editorHandleRef, getLiveEditor, getMarkdown]);
 
   useEffect(() => {
     if (activeEditor && onEditorReady) {
@@ -718,40 +787,47 @@ function MilkdownEditorInner({
     }
   }, []);
 
-  const syncSelectedImageStateFromCtx = useCallback((ctx: any) => {
-    try {
-      const view = ctx.get(editorViewCtx);
-      const imageNode = view.state.schema.nodes.image;
-      const selection = view.state.selection as {
-        from: number;
-        node?: { attrs: { title: string }; type: unknown };
-      };
+  const syncSelectedImageStateFromCtx = useCallback(
+    (ctx: any) => {
+      try {
+        const view = ctx.get(editorViewCtx);
+        const imageNode = view.state.schema.nodes.image;
+        const selection = view.state.selection as {
+          from: number;
+          node?: { attrs: { title: string }; type: unknown };
+        };
 
-      if (!imageNode || !selection.node || selection.node.type !== imageNode) {
-        setSelectedImage(null);
-        return;
+        if (
+          !imageNode ||
+          !selection.node ||
+          selection.node.type !== imageNode
+        ) {
+          setSelectedImage(null);
+          return;
+        }
+
+        const pos = selection.from;
+        const selectedImageElement = getSelectedImageElement(view, pos);
+        const parsed = parseMarkdownImageTitle(selection.node.attrs.title);
+        const position = getSelectedImagePosition(
+          view,
+          pos,
+          selectedImageElement
+        );
+
+        setSelectedImage({
+          pos,
+          size: parsed.presentation?.size ?? null,
+          align: parsed.presentation?.align ?? null,
+          top: position.top,
+          left: position.left,
+        });
+      } catch {
+        // Editor may have unmounted before animation frame fired
       }
-
-      const pos = selection.from;
-      const selectedImageElement = getSelectedImageElement(view, pos);
-      const parsed = parseMarkdownImageTitle(selection.node.attrs.title);
-      const position = getSelectedImagePosition(
-        view,
-        pos,
-        selectedImageElement
-      );
-
-      setSelectedImage({
-        pos,
-        size: parsed.presentation?.size ?? null,
-        align: parsed.presentation?.align ?? null,
-        top: position.top,
-        left: position.left,
-      });
-    } catch {
-      // Editor may have unmounted before animation frame fired
-    }
-  }, []);
+    },
+    [setSelectedImage]
+  );
 
   const syncSelectedImageState = useCallback(() => {
     const editor = getLiveEditor();
@@ -763,27 +839,35 @@ function MilkdownEditorInner({
     editor.action((ctx: any) => {
       syncSelectedImageStateFromCtx(ctx);
     });
-  }, [getLiveEditor, syncSelectedImageStateFromCtx]);
+  }, [getLiveEditor, setSelectedImage, syncSelectedImageStateFromCtx]);
 
   const scheduleImageToolbarSync = useCallback(
     (ctx: any, selectionOverride?: unknown) => {
+      let currentSelection = selectionOverride;
+      if (currentSelection === undefined) {
+        try {
+          const view = ctx.get(editorViewCtx);
+          currentSelection = view?.state?.selection;
+        } catch {
+          currentSelection = null;
+        }
+      }
+
+      const isImg = isImageNodeSelection(currentSelection);
+      const hadSelectedImage = selectedImageRef.current !== null;
+
+      if (!isImg && !hadSelectedImage) {
+        return;
+      }
+
       if (imageSelectionRafRef.current !== null) {
         window.cancelAnimationFrame(imageSelectionRafRef.current);
         imageSelectionRafRef.current = null;
       }
 
-      if (selectionOverride !== undefined) {
-        const selNode = (
-          selectionOverride as { node?: { type?: { name?: string } } } | null
-        )?.node;
-        const isImg =
-          selectionOverride instanceof NodeSelection
-            ? selectionOverride.node.type.name === 'image'
-            : selNode?.type?.name === 'image';
-        if (!isImg) {
-          setSelectedImage(null);
-          return;
-        }
+      if (!isImg) {
+        setSelectedImage(null);
+        return;
       }
 
       imageSelectionRafRef.current = window.requestAnimationFrame(() => {
@@ -791,7 +875,7 @@ function MilkdownEditorInner({
         syncSelectedImageStateFromCtx(ctx);
       });
     },
-    [syncSelectedImageStateFromCtx]
+    [setSelectedImage, syncSelectedImageStateFromCtx]
   );
 
   const applySelectedImagePresentation = useCallback(
@@ -1027,10 +1111,10 @@ function MilkdownEditorInner({
                     remoteApplyDepthRef.current > 0 ||
                     (Boolean(ySyncMeta?.isChangeOrigin) &&
                       !ySyncMeta?.isUndoRedoOperation);
-                  lastListenerChangeWasRemoteRef.current = isRemoteYjs;
                   if (!isRemoteYjs) {
                     hasLocalEditRef.current = true;
                   }
+                  onDirtyRef.current?.({ isRemote: isRemoteYjs });
                 }
                 return null;
               },
@@ -1205,22 +1289,6 @@ function MilkdownEditorInner({
 
           ctx
             .get(listenerCtx)
-            .markdownUpdated((_ctx, markdown, prevMarkdown) => {
-              if (markdown === prevMarkdown) return;
-              const isRemote = lastListenerChangeWasRemoteRef.current;
-              lastListenerChangeWasRemoteRef.current = false;
-              if (!isRemote) {
-                hasLocalEditRef.current = true;
-              }
-              latestInboundContentRef.current = markdown;
-              const portable = pageContextRef.current
-                ? rewriteAttachmentMarkdownOutbound(markdown, {
-                    workspaceId: pageContextRef.current.workspaceId,
-                    pageFilePath: pageContextRef.current.filePath,
-                  })
-                : markdown;
-              onChangeRef.current?.(portable, { isRemote });
-            })
             .mounted((ctx) => {
               if (editable) {
                 scheduleImageToolbarSync(ctx);
@@ -1255,7 +1323,9 @@ function MilkdownEditorInner({
                 window.cancelAnimationFrame(imageSelectionRafRef.current);
                 imageSelectionRafRef.current = null;
               }
-              setSelectedImage(null);
+              if (selectedImageRef.current !== null) {
+                setSelectedImage(null);
+              }
             });
 
           if (hasImageUpload) {
@@ -1463,6 +1533,7 @@ function MilkdownEditorInner({
       openPageLinkPicker,
       slashMenuElement,
       scheduleImageToolbarSync,
+      setSelectedImage,
       syncSelectedImageStateFromCtx,
       uploadImages,
       runSlashCommand,
@@ -1492,13 +1563,16 @@ function MilkdownEditorInner({
           const serialize = ctx.get(serializerCtx);
           const markdown = serialize(view.state.doc);
           latestInboundContentRef.current = markdown;
-          const portable = pageContextRef.current
-            ? rewriteAttachmentMarkdownOutbound(markdown, {
-                workspaceId: pageContextRef.current.workspaceId,
-                pageFilePath: pageContextRef.current.filePath,
-              })
-            : markdown;
-          onChangeRef.current?.(portable, { isRemote });
+          if (onChangeRef.current) {
+            const portable = pageContextRef.current
+              ? rewriteAttachmentMarkdownOutbound(markdown, {
+                  workspaceId: pageContextRef.current.workspaceId,
+                  pageFilePath: pageContextRef.current.filePath,
+                })
+              : markdown;
+            onChangeRef.current(portable, { isRemote });
+          }
+          onDirtyRef.current?.({ isRemote });
         });
       } catch {
         // Editor may be tearing down
@@ -1852,9 +1926,11 @@ function MilkdownEditorInner({
 export const MilkdownEditor = memo(function MilkdownEditor({
   content,
   onChange,
+  onDirty,
   editable = true,
   className,
   onEditorReady,
+  editorHandleRef,
   onCollabStatusChange,
   onCollabPeersChange,
   onDocReset,
@@ -1933,8 +2009,10 @@ export const MilkdownEditor = memo(function MilkdownEditor({
         <MilkdownEditorInner
           content={content}
           onChange={onChange}
+          onDirty={onDirty}
           editable={editable}
           onEditorReady={onEditorReady}
+          editorHandleRef={editorHandleRef}
           onCollabStatusChange={onCollabStatusChange}
           onCollabPeersChange={onCollabPeersChange}
           onDocReset={onDocReset}
