@@ -1,9 +1,9 @@
 'use client';
 
-import { useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 import { trpc } from '@/lib/trpc';
 import { formatTrpcError } from '@/lib/format-error';
-import { CommentThread } from './comment-thread';
+import { CommentThread, type CommentItem } from './comment-thread';
 import { MessageSquare, Loader2 } from 'lucide-react';
 
 interface CommentSectionProps {
@@ -12,20 +12,43 @@ interface CommentSectionProps {
   currentUserId?: string;
 }
 
-export function CommentSection({
+export interface CommentTreeIndex {
+  childrenByParentId: Map<string | null, CommentItem[]>;
+  activeCount: number;
+}
+
+const EMPTY_COMMENTS: CommentItem[] = [];
+
+export function indexComments(comments: CommentItem[]): CommentTreeIndex {
+  const childrenByParentId = new Map<string | null, CommentItem[]>();
+  let activeCount = 0;
+
+  for (const comment of comments) {
+    if (!comment.deletedAt) {
+      activeCount += 1;
+    }
+    const key = comment.parentId || null;
+    const siblings = childrenByParentId.get(key);
+    if (siblings) {
+      siblings.push(comment);
+    } else {
+      childrenByParentId.set(key, [comment]);
+    }
+  }
+
+  return { childrenByParentId, activeCount };
+}
+
+const CommentComposer = memo(function CommentComposer({
   workspaceId,
   pageId,
-  currentUserId = '',
-}: CommentSectionProps) {
+}: {
+  workspaceId: string;
+  pageId: string;
+}) {
   const [newBody, setNewBody] = useState('');
 
   const utils = trpc.useUtils();
-
-  const {
-    data: comments,
-    isLoading,
-    error,
-  } = trpc.comment.list.useQuery({ workspaceId, pageId });
 
   const createComment = trpc.comment.create.useMutation({
     meta: { suppressGlobalErrorToast: true },
@@ -46,9 +69,64 @@ export function CommentSection({
     });
   }
 
-  const allComments = comments ?? [];
-  const rootComments = allComments.filter((c) => !c.parentId);
-  const activeCount = allComments.filter((c) => !c.deletedAt).length;
+  return (
+    <form onSubmit={handleSubmit} className="mt-6">
+      <textarea
+        value={newBody}
+        onChange={(e) => setNewBody(e.target.value)}
+        placeholder="Add a comment..."
+        aria-label="Add a comment"
+        rows={3}
+        className="block w-full rounded-md border px-3 py-2 text-sm shadow-sm focus:outline-none focus:ring-1"
+        style={{
+          borderColor: 'var(--border-mid)',
+          backgroundColor: 'var(--bg-primary)',
+          color: 'var(--text-primary)',
+        }}
+      />
+      <div className="mt-2 flex justify-end">
+        <button
+          type="submit"
+          disabled={createComment.isPending || !newBody.trim()}
+          title={!newBody.trim() ? 'Enter a comment to post' : undefined}
+          className="rounded-md px-4 py-1.5 text-sm font-medium text-white disabled:opacity-50"
+          style={{ backgroundColor: 'var(--accent)' }}
+        >
+          {createComment.isPending ? (
+            <span className="flex items-center gap-1.5">
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              Posting...
+            </span>
+          ) : (
+            'Comment'
+          )}
+        </button>
+      </div>
+      {createComment.error && (
+        <p className="mt-1 text-xs text-[var(--error-text)]">
+          {formatTrpcError(createComment.error)}
+        </p>
+      )}
+    </form>
+  );
+});
+
+export function CommentSection({
+  workspaceId,
+  pageId,
+  currentUserId = '',
+}: CommentSectionProps) {
+  const {
+    data: comments,
+    isLoading,
+    error,
+  } = trpc.comment.list.useQuery({ workspaceId, pageId });
+
+  const { childrenByParentId, activeCount } = useMemo(
+    () => indexComments(comments ?? EMPTY_COMMENTS),
+    [comments]
+  );
+  const rootComments = childrenByParentId.get(null) ?? EMPTY_COMMENTS;
 
   return (
     <div
@@ -104,7 +182,7 @@ export function CommentSection({
               key={comment.id}
               comment={comment}
               workspaceId={workspaceId}
-              allComments={allComments}
+              childrenByParentId={childrenByParentId}
               currentUserId={currentUserId}
             />
           ))}
@@ -118,44 +196,7 @@ export function CommentSection({
       )}
 
       {/* New comment form */}
-      <form onSubmit={handleSubmit} className="mt-6">
-        <textarea
-          value={newBody}
-          onChange={(e) => setNewBody(e.target.value)}
-          placeholder="Add a comment..."
-          aria-label="Add a comment"
-          rows={3}
-          className="block w-full rounded-md border px-3 py-2 text-sm shadow-sm focus:outline-none focus:ring-1"
-          style={{
-            borderColor: 'var(--border-mid)',
-            backgroundColor: 'var(--bg-primary)',
-            color: 'var(--text-primary)',
-          }}
-        />
-        <div className="mt-2 flex justify-end">
-          <button
-            type="submit"
-            disabled={createComment.isPending || !newBody.trim()}
-            title={!newBody.trim() ? 'Enter a comment to post' : undefined}
-            className="rounded-md px-4 py-1.5 text-sm font-medium text-white disabled:opacity-50"
-            style={{ backgroundColor: 'var(--accent)' }}
-          >
-            {createComment.isPending ? (
-              <span className="flex items-center gap-1.5">
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                Posting...
-              </span>
-            ) : (
-              'Comment'
-            )}
-          </button>
-        </div>
-        {createComment.error && (
-          <p className="mt-1 text-xs text-[var(--error-text)]">
-            {formatTrpcError(createComment.error)}
-          </p>
-        )}
-      </form>
+      <CommentComposer workspaceId={workspaceId} pageId={pageId} />
     </div>
   );
 }

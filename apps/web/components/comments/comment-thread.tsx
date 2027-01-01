@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useId, useRef, useState } from 'react';
+import { memo, useEffect, useId, useRef, useState } from 'react';
 import { trpc } from '@/lib/trpc';
 import { formatTrpcError } from '@/lib/format-error';
 import { cn } from '@/lib/cn';
@@ -41,10 +41,11 @@ export interface CommentItem {
 interface CommentThreadProps {
   comment: CommentItem;
   workspaceId: string;
-  allComments: CommentItem[];
+  childrenByParentId: Map<string | null, CommentItem[]>;
   currentUserId: string;
 }
 
+const EMPTY_COMMENTS: CommentItem[] = [];
 const THUMBS_UP_EMOJI = '\uD83D\uDC4D';
 
 function formatTimestamp(date: Date | null): string {
@@ -93,10 +94,10 @@ function AuthorAvatar({
   );
 }
 
-export function CommentThread({
+export const CommentThread = memo(function CommentThread({
   comment,
   workspaceId,
-  allComments,
+  childrenByParentId,
   currentUserId,
 }: CommentThreadProps) {
   const [showReplyForm, setShowReplyForm] = useState(false);
@@ -128,7 +129,7 @@ export function CommentThread({
   const isResolved = !isDeleted && Boolean(comment.resolvedAt);
   const isOwn = comment.authorId === currentUserId;
   const isRoot = !comment.parentId;
-  const children = allComments.filter((c) => c.parentId === comment.id);
+  const children = childrenByParentId.get(comment.id) ?? EMPTY_COMMENTS;
 
   const invalidateCommentsAndPage = () => {
     utils.comment.list.invalidate();
@@ -669,7 +670,7 @@ export function CommentThread({
               key={child.id}
               comment={child}
               workspaceId={workspaceId}
-              allComments={allComments}
+              childrenByParentId={childrenByParentId}
               currentUserId={currentUserId}
             />
           ))}
@@ -677,4 +678,4 @@ export function CommentThread({
       )}
     </div>
   );
-}
+});
