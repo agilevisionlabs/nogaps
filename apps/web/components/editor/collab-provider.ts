@@ -421,7 +421,11 @@ export class HocuspocusWsProvider {
 
   private sendRaw(payload: Uint8Array): void {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
-    this.ws.send(payload);
+    const data =
+      payload.buffer instanceof ArrayBuffer
+        ? new Uint8Array(payload.buffer, payload.byteOffset, payload.byteLength)
+        : new Uint8Array(payload);
+    this.ws.send(data);
   }
 
   private sendAuthToken(token: string): void {
