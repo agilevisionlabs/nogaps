@@ -4,6 +4,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { trpc } from '@/lib/trpc';
 import { formatTrpcError } from '@/lib/format-error';
 import { cn } from '@/lib/cn';
+import { toast } from '@/lib/toast-store';
 import { FormField } from '@/components/ui/form-field';
 import {
   Trash2,
@@ -106,6 +107,9 @@ export function CommentThread({
   const [isEditing, setIsEditing] = useState(false);
   const [editBody, setEditBody] = useState(comment.body);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [pendingReactionEmoji, setPendingReactionEmoji] = useState<
+    string | null
+  >(null);
 
   useEffect(() => {
     if (isEditing) {
@@ -132,6 +136,7 @@ export function CommentThread({
   };
 
   const createComment = trpc.comment.create.useMutation({
+    meta: { suppressGlobalErrorToast: true },
     onSuccess: () => {
       invalidateCommentsAndPage();
       setReplyBody('');
@@ -140,6 +145,7 @@ export function CommentThread({
   });
 
   const updateComment = trpc.comment.update.useMutation({
+    meta: { suppressGlobalErrorToast: true },
     onSuccess: () => {
       utils.comment.list.invalidate();
       setIsEditing(false);
@@ -147,33 +153,119 @@ export function CommentThread({
   });
 
   const resolveComment = trpc.comment.resolve.useMutation({
+    meta: { suppressGlobalErrorToast: true },
     onSuccess: () => {
       utils.comment.list.invalidate();
+    },
+    onError: (error, variables) => {
+      toast.error({
+        title: 'Could not resolve comment',
+        description: formatTrpcError(
+          error,
+          'The comment thread could not be resolved. Please try again.'
+        ),
+        action: {
+          label: 'Retry',
+          onClick: () => resolveComment.mutate(variables),
+        },
+      });
     },
   });
 
   const reopenComment = trpc.comment.reopen.useMutation({
+    meta: { suppressGlobalErrorToast: true },
     onSuccess: () => {
       utils.comment.list.invalidate();
+    },
+    onError: (error, variables) => {
+      toast.error({
+        title: 'Could not reopen comment',
+        description: formatTrpcError(
+          error,
+          'The comment thread could not be reopened. Please try again.'
+        ),
+        action: {
+          label: 'Retry',
+          onClick: () => reopenComment.mutate(variables),
+        },
+      });
     },
   });
 
   const deleteComment = trpc.comment.delete.useMutation({
+    meta: { suppressGlobalErrorToast: true },
     onSuccess: () => {
       setConfirmingDelete(false);
       invalidateCommentsAndPage();
     },
+    onError: (error, variables) => {
+      toast.error({
+        title: 'Could not delete comment',
+        description: formatTrpcError(
+          error,
+          'The comment could not be deleted. Please try again.'
+        ),
+        action: {
+          label: 'Retry',
+          onClick: () => deleteComment.mutate(variables),
+        },
+      });
+    },
   });
 
   const addReaction = trpc.comment.addReaction.useMutation({
+    meta: { suppressGlobalErrorToast: true },
+    onMutate: (variables) => {
+      setPendingReactionEmoji(variables.emoji);
+    },
     onSuccess: () => {
       utils.comment.list.invalidate();
+    },
+    onError: (error, variables) => {
+      toast.error({
+        title: 'Could not add reaction',
+        description: formatTrpcError(
+          error,
+          'Your reaction could not be saved. Please try again.'
+        ),
+        action: {
+          label: 'Retry',
+          onClick: () => addReaction.mutate(variables),
+        },
+      });
+    },
+    onSettled: (_data, _error, variables) => {
+      setPendingReactionEmoji((current) =>
+        current === variables.emoji ? null : current
+      );
     },
   });
 
   const removeReaction = trpc.comment.removeReaction.useMutation({
+    meta: { suppressGlobalErrorToast: true },
+    onMutate: (variables) => {
+      setPendingReactionEmoji(variables.emoji);
+    },
     onSuccess: () => {
       utils.comment.list.invalidate();
+    },
+    onError: (error, variables) => {
+      toast.error({
+        title: 'Could not remove reaction',
+        description: formatTrpcError(
+          error,
+          'Your reaction could not be removed. Please try again.'
+        ),
+        action: {
+          label: 'Retry',
+          onClick: () => removeReaction.mutate(variables),
+        },
+      });
+    },
+    onSettled: (_data, _error, variables) => {
+      setPendingReactionEmoji((current) =>
+        current === variables.emoji ? null : current
+      );
     },
   });
 
@@ -210,7 +302,7 @@ export function CommentThread({
   const reactions = comment.reactions ?? [];
   const thumbsReaction = reactions.find((r) => r.emoji === THUMBS_UP_EMOJI);
   const otherReactions = reactions.filter((r) => r.emoji !== THUMBS_UP_EMOJI);
-  const reactionPending = addReaction.isPending || removeReaction.isPending;
+  const isThumbsPending = pendingReactionEmoji === THUMBS_UP_EMOJI;
 
   return (
     <div className={cn('group', isResolved && 'opacity-70')}>
@@ -331,14 +423,14 @@ export function CommentThread({
                     Boolean(thumbsReaction?.reactedByMe)
                   )
                 }
-                disabled={reactionPending}
+                disabled={isThumbsPending}
                 aria-label={
                   thumbsReaction?.reactedByMe
                     ? 'Remove like reaction'
                     : 'Like comment'
                 }
                 aria-pressed={Boolean(thumbsReaction?.reactedByMe)}
-                className="inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-xs transition-colors"
+                className="inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-xs transition-colors disabled:opacity-50"
                 style={{
                   backgroundColor: thumbsReaction?.reactedByMe
                     ? 'var(--accent-light)'
@@ -348,34 +440,45 @@ export function CommentThread({
                     : 'var(--text-tertiary)',
                 }}
               >
-                <ThumbsUp className="h-3 w-3" />
+                {isThumbsPending ? (
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                ) : (
+                  <ThumbsUp className="h-3 w-3" />
+                )}
                 {(thumbsReaction?.count ?? 0) > 0 && (
                   <span>{thumbsReaction?.count}</span>
                 )}
               </button>
 
-              {otherReactions.map((r) => (
-                <button
-                  key={r.emoji}
-                  type="button"
-                  onClick={() => handleToggleReaction(r.emoji, r.reactedByMe)}
-                  disabled={reactionPending}
-                  aria-label={`Reaction ${r.emoji} (${r.count})`}
-                  aria-pressed={r.reactedByMe}
-                  className="inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-xs"
-                  style={{
-                    backgroundColor: r.reactedByMe
-                      ? 'var(--accent-light)'
-                      : 'var(--bg-secondary)',
-                    color: r.reactedByMe
-                      ? 'var(--accent-text)'
-                      : 'var(--text-secondary)',
-                  }}
-                >
-                  <span>{r.emoji}</span>
-                  <span>{r.count}</span>
-                </button>
-              ))}
+              {otherReactions.map((r) => {
+                const isEmojiPending = pendingReactionEmoji === r.emoji;
+                return (
+                  <button
+                    key={r.emoji}
+                    type="button"
+                    onClick={() => handleToggleReaction(r.emoji, r.reactedByMe)}
+                    disabled={isEmojiPending}
+                    aria-label={`Reaction ${r.emoji} (${r.count})`}
+                    aria-pressed={r.reactedByMe}
+                    className="inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-xs disabled:opacity-50"
+                    style={{
+                      backgroundColor: r.reactedByMe
+                        ? 'var(--accent-light)'
+                        : 'var(--bg-secondary)',
+                      color: r.reactedByMe
+                        ? 'var(--accent-text)'
+                        : 'var(--text-secondary)',
+                    }}
+                  >
+                    {isEmojiPending ? (
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                    ) : (
+                      <span>{r.emoji}</span>
+                    )}
+                    <span>{r.count}</span>
+                  </button>
+                );
+              })}
 
               <button
                 type="button"
@@ -417,10 +520,14 @@ export function CommentThread({
                   }
                   disabled={resolveComment.isPending}
                   aria-label="Resolve comment thread"
-                  className="flex items-center gap-1 text-xs hover:text-[var(--teal-text)]"
+                  className="flex items-center gap-1 text-xs hover:text-[var(--teal-text)] disabled:opacity-50"
                   style={{ color: 'var(--text-tertiary)' }}
                 >
-                  <CheckCircle2 className="h-3 w-3" />
+                  {resolveComment.isPending ? (
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                  ) : (
+                    <CheckCircle2 className="h-3 w-3" />
+                  )}
                   <span>Resolve</span>
                 </button>
               )}
@@ -433,10 +540,14 @@ export function CommentThread({
                   }
                   disabled={reopenComment.isPending}
                   aria-label="Reopen comment thread"
-                  className="flex items-center gap-1 text-xs hover:text-[var(--text-primary)]"
+                  className="flex items-center gap-1 text-xs hover:text-[var(--text-primary)] disabled:opacity-50"
                   style={{ color: 'var(--text-tertiary)' }}
                 >
-                  <RotateCcw className="h-3 w-3" />
+                  {reopenComment.isPending ? (
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                  ) : (
+                    <RotateCcw className="h-3 w-3" />
+                  )}
                   <span>Reopen</span>
                 </button>
               )}
@@ -453,8 +564,11 @@ export function CommentThread({
                         })
                       }
                       disabled={deleteComment.isPending}
-                      className="rounded px-1.5 py-0.5 text-xs font-medium text-[var(--danger-text)] hover:bg-[var(--danger-bg-subtle)] disabled:opacity-50"
+                      className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs font-medium text-[var(--danger-text)] hover:bg-[var(--danger-bg-subtle)] disabled:opacity-50"
                     >
+                      {deleteComment.isPending && (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      )}
                       {deleteComment.isPending
                         ? 'Deleting...'
                         : 'Confirm delete'}

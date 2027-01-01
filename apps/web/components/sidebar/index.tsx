@@ -8,6 +8,7 @@ import { trpc } from '@/lib/trpc';
 import { flushPendingPageSaves } from '@/lib/pending-save-coordinator';
 import { formatTrpcError } from '@/lib/format-error';
 import { QueryErrorState } from '@/components/ui/query-error-state';
+import { toast } from '@/lib/toast-store';
 import { PageTree } from './page-tree';
 import {
   Plus,
@@ -98,6 +99,10 @@ export function Sidebar({
   const [activeId, setActiveId] = useState<string | null>(null);
   const [activePageTitle, setActivePageTitle] = useState<string | null>(null);
   const [overId, setOverId] = useState<string | null>(null);
+  const [pendingMovePageIds, setPendingMovePageIds] = useState<Set<string>>(
+    () => new Set()
+  );
+  const pendingMoveTitlesRef = useRef<Map<string, string>>(new Map());
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 8 } })
@@ -138,9 +143,39 @@ export function Sidebar({
   const utils = trpc.useUtils();
 
   const movePage = trpc.page.move.useMutation({
+    meta: { suppressGlobalErrorToast: true },
+    onMutate: (variables) => {
+      setPendingMovePageIds((prev) => {
+        const next = new Set(prev);
+        next.add(variables.pageId);
+        return next;
+      });
+    },
     onSuccess: () => {
       utils.page.list.invalidate();
       utils.page.getByPath.invalidate();
+    },
+    onError: (error, variables) => {
+      const movedTitle = pendingMoveTitlesRef.current.get(variables.pageId);
+      const fallback = movedTitle
+        ? `${movedTitle} could not be moved. Check your connection and try again.`
+        : 'The page could not be moved. Check your connection and try again.';
+      toast.error({
+        title: 'Could not move page',
+        description: formatTrpcError(error, fallback),
+        action: {
+          label: 'Retry',
+          onClick: () => movePage.mutate(variables),
+        },
+      });
+    },
+    onSettled: (_data, _error, variables) => {
+      setPendingMovePageIds((prev) => {
+        if (!prev.has(variables.pageId)) return prev;
+        const next = new Set(prev);
+        next.delete(variables.pageId);
+        return next;
+      });
     },
   });
 
@@ -166,6 +201,10 @@ export function Sidebar({
 
     const droppedOverId = String(over.id);
     const pageId = String(active.id);
+    const draggedTitle = active.data.current?.title;
+    if (typeof draggedTitle === 'string' && draggedTitle.trim()) {
+      pendingMoveTitlesRef.current.set(pageId, draggedTitle);
+    }
 
     if (droppedOverId.startsWith('space:')) {
       const spaceId = droppedOverId.replace('space:', '');
@@ -510,6 +549,7 @@ export function Sidebar({
                     workspaceId={workspaceId}
                     isGuest={isGuest}
                     pathname={pathname}
+                    pendingMovePageIds={pendingMovePageIds}
                   />
                 ))}
               </nav>
@@ -645,6 +685,7 @@ function SpaceWithPages({
   workspaceId,
   isGuest,
   pathname,
+  pendingMovePageIds,
 }: {
   space: {
     id: string;
@@ -658,6 +699,7 @@ function SpaceWithPages({
   workspaceId: string;
   isGuest: boolean;
   pathname: string;
+  pendingMovePageIds: ReadonlySet<string>;
 }) {
   const [expanded, setExpanded] = useState(true);
   const [hovered, setHovered] = useState(false);
@@ -683,12 +725,26 @@ function SpaceWithPages({
   );
 
   const createPage = trpc.page.create.useMutation({
+    meta: { suppressGlobalErrorToast: true },
     onSuccess: (newPage) => {
       utils.page.list.invalidate();
       const pagePath = newPage.filePath
         .replace(`${space.slug}/`, '')
         .replace(/\.md$/, '');
       router.push(`/${workspaceSlug}/${space.slug}/${pagePath}`);
+    },
+    onError: (error, variables) => {
+      toast.error({
+        title: 'Could not create page',
+        description: formatTrpcError(
+          error,
+          `A new page could not be created in ${space.name}. Check your connection and try again.`
+        ),
+        action: {
+          label: 'Retry',
+          onClick: () => createPage.mutate(variables),
+        },
+      });
     },
   });
 
@@ -857,7 +913,7 @@ function SpaceWithPages({
             disabled={createPage.isPending}
             aria-label={`New page in ${space.name}`}
             title="New page"
-            className="opacity-0 group-hover/space:opacity-100 group-focus-within/space:opacity-100 max-md:opacity-100 transition-opacity"
+            className={`${createPage.isPending ? 'opacity-100' : 'opacity-0 group-hover/space:opacity-100 group-focus-within/space:opacity-100 max-md:opacity-100'} transition-opacity`}
             style={{
               width: 20,
               height: 20,
@@ -868,7 +924,7 @@ function SpaceWithPages({
               background: 'transparent',
               border: 'none',
               padding: 0,
-              cursor: 'pointer',
+              cursor: createPage.isPending ? 'default' : 'pointer',
               color: 'var(--text-tertiary)',
               borderRadius: 4,
             }}
@@ -914,6 +970,7 @@ function SpaceWithPages({
             spaceSlug={space.slug}
             spaceId={space.id}
             canEdit={canEdit}
+            pendingPageIds={pendingMovePageIds}
           />
         </div>
       )}
@@ -939,6 +996,7 @@ function CreateSpaceButton({ workspaceId }: { workspaceId: string }) {
   }, [showForm]);
 
   const createSpace = trpc.space.create.useMutation({
+    meta: { suppressGlobalErrorToast: true },
     onSuccess: () => {
       utils.space.list.invalidate();
       setName('');

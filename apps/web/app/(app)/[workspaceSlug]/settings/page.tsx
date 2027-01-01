@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { trpc } from '@/lib/trpc';
 import { cn } from '@/lib/cn';
 import { formatTrpcError } from '@/lib/format-error';
+import { toast } from '@/lib/toast-store';
 import { useDocumentTitle } from '@/lib/use-document-title';
 import { FormField } from '@/components/ui/form-field';
 import {
@@ -260,6 +261,7 @@ function WorkspaceNameForm({
   }
 
   const updateWorkspace = trpc.workspace.update.useMutation({
+    meta: { suppressGlobalErrorToast: true },
     onSuccess: () => {
       utils.workspace.getBySlug.invalidate();
       utils.workspace.list.invalidate();
@@ -343,11 +345,43 @@ function SpacesAccessSection({ workspaceId }: { workspaceId: string }) {
   const { data: spaces, isLoading } = trpc.space.list.useQuery({ workspaceId });
   const { data: members } = trpc.workspace.members.useQuery({ workspaceId });
   const [expandedSpaceId, setExpandedSpaceId] = useState<string | null>(null);
+  const [pendingSpaceIds, setPendingSpaceIds] = useState<Set<string>>(
+    () => new Set()
+  );
   const utils = trpc.useUtils();
 
   const updateSpace = trpc.space.update.useMutation({
+    meta: { suppressGlobalErrorToast: true },
+    onMutate: (variables) => {
+      setPendingSpaceIds((prev) => {
+        const next = new Set(prev);
+        next.add(variables.spaceId);
+        return next;
+      });
+    },
     onSuccess: () => {
       utils.space.list.invalidate();
+    },
+    onError: (error, variables) => {
+      toast.error({
+        title: 'Could not update space visibility',
+        description: formatTrpcError(
+          error,
+          'Space visibility could not be updated. Check your connection and try again.'
+        ),
+        action: {
+          label: 'Retry',
+          onClick: () => updateSpace.mutate(variables),
+        },
+      });
+    },
+    onSettled: (_data, _error, variables) => {
+      setPendingSpaceIds((prev) => {
+        if (!prev.has(variables.spaceId)) return prev;
+        const next = new Set(prev);
+        next.delete(variables.spaceId);
+        return next;
+      });
     },
   });
 
@@ -379,6 +413,7 @@ function SpacesAccessSection({ workspaceId }: { workspaceId: string }) {
           {spaces.map((space) => {
             const isPrivate = space.visibility === 'private';
             const isExpanded = expandedSpaceId === space.id;
+            const isUpdatingSpace = pendingSpaceIds.has(space.id);
             return (
               <li key={space.id} className="py-3">
                 <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
@@ -415,9 +450,12 @@ function SpacesAccessSection({ workspaceId }: { workspaceId: string }) {
                           visibility: isPrivate ? 'open' : 'private',
                         })
                       }
-                      disabled={updateSpace.isPending}
-                      className="rounded-md border border-[var(--border-mid)] bg-[var(--bg-secondary)] px-2.5 py-1 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-tertiary)] disabled:opacity-50"
+                      disabled={isUpdatingSpace}
+                      className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border-mid)] bg-[var(--bg-secondary)] px-2.5 py-1 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-tertiary)] disabled:opacity-50"
                     >
+                      {isUpdatingSpace && (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      )}
                       {isPrivate ? 'Make open' : 'Make private'}
                     </button>
                     <button

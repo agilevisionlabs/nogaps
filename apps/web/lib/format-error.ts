@@ -208,6 +208,19 @@ export function classifyQueryError(
   };
 }
 
+const INTERNAL_ERROR_PATTERNS = [
+  /\n\s+at\s+/,
+  /\b(?:PostgresError|QueryFailedError|DrizzleError|SQLSTATE)\b/i,
+  /\b(?:relation|column|constraint)\s+"[^"]+"\s+(?:does not exist|violates)/i,
+  /\b(?:duplicate key value violates|violates foreign key constraint|syntax error at or near)\b/i,
+  /\b(?:ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN)\b/,
+  /^(?:INTERNAL_SERVER_ERROR|BAD_GATEWAY|SERVICE_UNAVAILABLE|TIMEOUT|PRECONDITION_FAILED|UNPROCESSABLE_CONTENT|PARSE_ERROR)$/,
+];
+
+function isInternalErrorMessage(message: string): boolean {
+  return INTERNAL_ERROR_PATTERNS.some((pattern) => pattern.test(message));
+}
+
 export function formatTrpcError(
   error: { message?: string | null } | null | undefined,
   fallback = 'Something went wrong'
@@ -229,7 +242,7 @@ export function formatTrpcError(
             typeof (item as { message?: unknown }).message === 'string'
           ) {
             const msg = (item as { message: string }).message.trim();
-            if (msg && !seen.has(msg)) {
+            if (msg && !seen.has(msg) && !isInternalErrorMessage(msg)) {
               seen.add(msg);
               messages.push(msg);
             }
@@ -242,6 +255,10 @@ export function formatTrpcError(
     } catch {
       // Fall through to raw message
     }
+  }
+
+  if (isInternalErrorMessage(raw)) {
+    return fallback;
   }
 
   return raw;
