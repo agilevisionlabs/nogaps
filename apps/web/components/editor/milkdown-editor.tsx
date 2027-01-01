@@ -54,6 +54,7 @@ import { $prose } from '@milkdown/utils';
 import { lift } from '@milkdown/prose/commands';
 import { keymap } from '@milkdown/prose/keymap';
 import {
+  type EditorState,
   NodeSelection,
   Plugin,
   PluginKey,
@@ -94,6 +95,11 @@ import {
   type CollabConnectionStatus,
   type CollabPeer,
 } from './collab-provider';
+import {
+  areFormattingStatesEqual,
+  readEditorFormattingState,
+  type EditorFormattingState,
+} from './formatting-state';
 
 import './editor-styles.css';
 
@@ -101,6 +107,7 @@ const nogapsSlash = slashFactory('nogaps');
 const pageLinkTriggerKey = new PluginKey('nogaps-page-link-trigger');
 const docOriginTrackerKey = new PluginKey('nogaps-doc-origin-tracker');
 const imageClickPluginKey = new PluginKey('nogaps-image-click');
+const formattingStateSyncKey = new PluginKey('nogaps-formatting-state-sync');
 
 const blockquoteExitKeymap = $prose(() =>
   keymap({
@@ -393,6 +400,7 @@ export interface MilkdownEditorProps {
   className?: string;
   onEditorReady?: (getInstance: () => any) => void;
   editorHandleRef?: React.MutableRefObject<MilkdownEditorHandle | null>;
+  onFormattingStateChange?: (state: EditorFormattingState) => void;
   onCollabStatusChange?: (status: CollabConnectionStatus) => void;
   onCollabPeersChange?: (peers: CollabPeer[]) => void;
   onCollabAuthError?: (message: string) => void;
@@ -423,6 +431,7 @@ function MilkdownEditorInner({
   editable = true,
   onEditorReady,
   editorHandleRef,
+  onFormattingStateChange,
   onCollabStatusChange,
   onCollabPeersChange,
   onCollabAuthError,
@@ -433,6 +442,8 @@ function MilkdownEditorInner({
   const onChangeRef = useRef(onChange);
   const onDirtyRef = useRef(onDirty);
   const pageContextRef = useRef(pageContext);
+  const onFormattingStateChangeRef = useRef(onFormattingStateChange);
+  const lastFormattingStateRef = useRef<EditorFormattingState | null>(null);
   const onCollabStatusChangeRef = useRef(onCollabStatusChange);
   const onCollabPeersChangeRef = useRef(onCollabPeersChange);
   const onCollabAuthErrorRef = useRef(onCollabAuthError);
@@ -484,6 +495,10 @@ function MilkdownEditorInner({
   useEffect(() => {
     pageContextRef.current = pageContext;
   }, [pageContext]);
+
+  useEffect(() => {
+    onFormattingStateChangeRef.current = onFormattingStateChange;
+  }, [onFormattingStateChange]);
 
   useEffect(() => {
     onCollabStatusChangeRef.current = onCollabStatusChange;
@@ -854,6 +869,33 @@ function MilkdownEditorInner({
       syncSelectedImageStateFromCtx(ctx);
     });
   }, [getLiveEditor, setSelectedImage, syncSelectedImageStateFromCtx]);
+
+  const emitFormattingState = useCallback((state: EditorState) => {
+    const callback = onFormattingStateChangeRef.current;
+    if (!callback) return;
+    const next = readEditorFormattingState(state);
+    const prev = lastFormattingStateRef.current;
+    if (prev && areFormattingStatesEqual(prev, next)) {
+      return;
+    }
+    lastFormattingStateRef.current = next;
+    callback(next);
+  }, []);
+
+  const syncFormattingStateFromCtx = useCallback(
+    (ctx: any) => {
+      if (!onFormattingStateChangeRef.current) return;
+      queueMicrotask(() => {
+        try {
+          const view = ctx.get(editorViewCtx);
+          emitFormattingState(view.state);
+        } catch {
+          // Editor may not be mounted yet or may have unmounted
+        }
+      });
+    },
+    [emitFormattingState]
+  );
 
   const scheduleImageToolbarSync = useCallback(
     (ctx: any, selectionOverride?: unknown) => {
@@ -1306,21 +1348,25 @@ function MilkdownEditorInner({
             .mounted((ctx) => {
               if (editable) {
                 scheduleImageToolbarSync(ctx);
+                syncFormattingStateFromCtx(ctx);
               }
             })
             .updated((ctx) => {
               if (editable) {
                 scheduleImageToolbarSync(ctx);
+                syncFormattingStateFromCtx(ctx);
               }
             })
             .selectionUpdated((ctx, currentSelection) => {
               if (editable) {
                 scheduleImageToolbarSync(ctx, currentSelection);
+                syncFormattingStateFromCtx(ctx);
               }
             })
             .focus((ctx) => {
               if (editable) {
                 scheduleImageToolbarSync(ctx);
+                syncFormattingStateFromCtx(ctx);
               }
             })
             .blur(() => {
@@ -1505,9 +1551,24 @@ function MilkdownEditorInner({
         .use(redundantListMarkerInputRule)
         .use(blockquoteExitKeymap);
 
+      const formattingStateSyncPlugin = $prose(
+        () =>
+          new Plugin({
+            key: formattingStateSyncKey,
+            view() {
+              return {
+                update(view) {
+                  emitFormattingState(view.state);
+                },
+              };
+            },
+          })
+      );
+
       if (editable) {
         editor.use(pageLinkTriggerPlugin);
         editor.use(imageClickPlugin);
+        editor.use(formattingStateSyncPlugin);
       }
 
       if (hasImageUpload) {
@@ -1549,6 +1610,8 @@ function MilkdownEditorInner({
       scheduleImageToolbarSync,
       setSelectedImage,
       syncSelectedImageStateFromCtx,
+      emitFormattingState,
+      syncFormattingStateFromCtx,
       uploadImages,
       runSlashCommand,
     ]
@@ -1956,6 +2019,7 @@ export const MilkdownEditor = memo(function MilkdownEditor({
   className,
   onEditorReady,
   editorHandleRef,
+  onFormattingStateChange,
   onCollabStatusChange,
   onCollabPeersChange,
   onCollabAuthError,
@@ -2040,6 +2104,7 @@ export const MilkdownEditor = memo(function MilkdownEditor({
           editable={editable}
           onEditorReady={onEditorReady}
           editorHandleRef={editorHandleRef}
+          onFormattingStateChange={onFormattingStateChange}
           onCollabStatusChange={onCollabStatusChange}
           onCollabPeersChange={onCollabPeersChange}
           onCollabAuthError={onCollabAuthError}
