@@ -31,7 +31,9 @@ export interface SidebarWorkspaceSummary {
   id: string;
   name: string;
   slug: string;
+  storageBackend: string;
   role: WorkspaceRole;
+  currentUserId: string;
   currentUser: {
     id: string;
     name: string | null;
@@ -66,7 +68,7 @@ export const getAuthorizedWorkspaceBySlug = cache(
   async (workspaceSlug: string, userId: string) => {
     const workspace = await adminDb.query.workspaces.findFirst({
       where: eq(workspaces.slug, workspaceSlug),
-      columns: { id: true, name: true, slug: true },
+      columns: { id: true, name: true, slug: true, storageBackend: true },
     });
 
     if (!workspace) {

@@ -15,6 +15,7 @@ import Link from 'next/link';
 import { trpc } from '@/lib/trpc';
 import { formatTrpcError } from '@/lib/format-error';
 import { useCollabUrl } from '@/components/runtime-config';
+import { useWorkspace } from '@/components/workspace-shell';
 import { useDocumentTitle } from '@/lib/use-document-title';
 import { openMobileNav, registerCustomMobileHeader } from '@/lib/mobile-nav';
 import { registerPendingSaveFlusher } from '@/lib/pending-save-coordinator';
@@ -231,25 +232,7 @@ function PageViewContent() {
   const view = rawView === 'history' || rawView === 'comments' ? rawView : null;
   const isRestoredParam = searchParams.get('restored') === '1';
 
-  const {
-    data: workspace,
-    isLoading: wsLoading,
-    error: wsError,
-    refetch: refetchWorkspace,
-    isFetching: wsFetching,
-  } = trpc.workspace.getBySlug.useQuery({
-    slug: workspaceSlug,
-  });
-
-  const {
-    data: space,
-    error: spaceError,
-    refetch: refetchSpace,
-    isFetching: spaceFetching,
-  } = trpc.space.getBySlug.useQuery(
-    { workspaceId: workspace?.id ?? '', slug: spaceSlug },
-    { enabled: !!workspace?.id }
-  );
+  const workspace = useWorkspace();
 
   const filePath = `${spaceSlug}/${pagePathStr}.md`;
 
@@ -259,10 +242,10 @@ function PageViewContent() {
     error: pageError,
     refetch: refetchPage,
     isFetching: pageFetching,
-  } = trpc.page.getByPath.useQuery(
-    { workspaceId: workspace?.id ?? '', filePath },
-    { enabled: !!workspace?.id }
-  );
+  } = trpc.page.getByPath.useQuery({
+    workspaceId: workspace.id,
+    filePath,
+  });
 
   // Lift title & live path state keyed to the current route filePath so
   // navigating to another page resets them without an effect.
@@ -412,9 +395,8 @@ function PageViewContent() {
     return () => document.removeEventListener('keydown', handleKeyDown);
   }, [isPanelOpen, handleClosePanel]);
 
-  const workspaceId = workspace?.id;
+  const workspaceId = workspace.id;
   const handleDocReset = useCallback(async () => {
-    if (!workspaceId) return;
     const targetFilePath = liveFilePath ?? filePath;
     await utils.page.getByPath.invalidate({ workspaceId, filePath });
     if (targetFilePath !== filePath) {
@@ -443,34 +425,10 @@ function PageViewContent() {
     setLocalRestoredNotice(true);
   }, [utils, workspaceId, filePath, liveFilePath]);
 
-  useDocumentTitle([liveTitle ?? page?.title, page?.spaceName ?? space?.name]);
+  useDocumentTitle([liveTitle ?? page?.title, page?.spaceName]);
 
-  // 1. Terminal error states (checked before loading spin so errors never hang)
-  if (wsError) {
-    return (
-      <QueryErrorState
-        error={wsError}
-        resource="workspace"
-        onRetry={refetchWorkspace}
-        isRetrying={wsFetching}
-        actionHref="/dashboard"
-        actionLabel="Go to dashboard"
-      />
-    );
-  }
-
-  if (!wsLoading && !workspace) {
-    return (
-      <QueryErrorState
-        error={{ data: { code: 'NOT_FOUND' } }}
-        resource="workspace"
-        actionHref="/dashboard"
-        actionLabel="Go to dashboard"
-      />
-    );
-  }
-
-  if (wsLoading || (workspace && pageLoading && !pageError)) {
+  // 1. Loading & terminal error states
+  if (pageLoading && !pageError) {
     return <PageLoadingFallback />;
   }
 
@@ -481,9 +439,6 @@ function PageViewContent() {
         resource="page"
         onRetry={() => {
           void refetchPage();
-          if (spaceError) {
-            void refetchSpace();
-          }
         }}
         isRetrying={pageFetching}
         actionHref={`/${workspaceSlug}`}
@@ -492,20 +447,7 @@ function PageViewContent() {
     );
   }
 
-  if (spaceError && !page) {
-    return (
-      <QueryErrorState
-        error={spaceError}
-        resource="space"
-        onRetry={refetchSpace}
-        isRetrying={spaceFetching}
-        actionHref={`/${workspaceSlug}`}
-        actionLabel="Return to workspace"
-      />
-    );
-  }
-
-  if (!page || !workspace) {
+  if (!page) {
     return (
       <QueryErrorState
         error={{ data: { code: 'NOT_FOUND' } }}
@@ -527,7 +469,7 @@ function PageViewContent() {
     .replace(/\.md$/, '');
   const basePath = `/${workspaceSlug}/${effectiveSpaceSlug}/${effectivePagePath}`;
   const displayTitle = liveTitle ?? page.title;
-  const spaceDisplayName = page.spaceName ?? space?.name ?? spaceSlug;
+  const spaceDisplayName = page.spaceName ?? spaceSlug;
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden">
