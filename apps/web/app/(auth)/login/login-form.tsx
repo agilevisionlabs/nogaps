@@ -1,12 +1,12 @@
 'use client';
 
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { signIn } from 'next-auth/react';
 import { AlertCircle, Mail } from 'lucide-react';
 import { FormField } from '@/components/ui/form-field';
 import {
-  AUTH_ERROR_MESSAGES,
   RESEND_COOLDOWN_SECONDS,
+  getAuthErrorMessage,
   getSafeCallbackUrl,
   isEmailAuthError,
   resolveAuthError,
@@ -28,7 +28,11 @@ export function LoginForm({
   const [pendingMethod, setPendingMethod] = useState<PendingMethod>('idle');
   const [cooldownSeconds, setCooldownSeconds] = useState(0);
   const [localError, setLocalError] = useState<LocalAuthError | null>(null);
+  const [statusAnnouncement, setStatusAnnouncement] = useState('');
   const errorBannerId = useId();
+  const confirmationHeadingRef = useRef<HTMLHeadingElement>(null);
+  const emailInputRef = useRef<HTMLInputElement>(null);
+  const wasSentRef = useRef(false);
 
   const safeCallbackUrl = getSafeCallbackUrl(callbackUrl);
   const activeError = resolveAuthError(localError, errorCode);
@@ -43,12 +47,24 @@ export function LoginForm({
     return () => window.clearTimeout(timer);
   }, [cooldownSeconds]);
 
+  useEffect(() => {
+    if (sentEmail) {
+      wasSentRef.current = true;
+      confirmationHeadingRef.current?.focus();
+    } else if (wasSentRef.current) {
+      wasSentRef.current = false;
+      emailInputRef.current?.focus();
+    }
+  }, [sentEmail]);
+
   async function requestMagicLink(rawEmail: string) {
     if (pendingMethod !== 'idle') return;
     const trimmedEmail = rawEmail.trim();
     if (!trimmedEmail) return;
 
+    const isResend = sentEmail !== null;
     setLocalError(null);
+    setStatusAnnouncement('');
     setPendingMethod('email');
     try {
       const result = await signIn('email', {
@@ -61,7 +77,7 @@ export function LoginForm({
         setLocalError({
           source: 'email',
           message:
-            AUTH_ERROR_MESSAGES[result.error] ??
+            getAuthErrorMessage(result.error) ??
             'Could not send sign-in link. Please try again.',
         });
         return;
@@ -78,6 +94,11 @@ export function LoginForm({
       setEmail(trimmedEmail);
       setSentEmail(trimmedEmail);
       setCooldownSeconds(RESEND_COOLDOWN_SECONDS);
+      setStatusAnnouncement(
+        isResend
+          ? `A new sign-in link was sent to ${trimmedEmail}.`
+          : `Check your email. We sent a sign-in link to ${trimmedEmail}.`
+      );
     } catch {
       setLocalError({
         source: 'email',
@@ -102,6 +123,7 @@ export function LoginForm({
     if (isPending) return;
     setSentEmail(null);
     setLocalError(null);
+    setStatusAnnouncement('');
   }
 
   async function handleGoogle() {
@@ -116,7 +138,7 @@ export function LoginForm({
         setLocalError({
           source: 'google',
           message:
-            AUTH_ERROR_MESSAGES[result.error] ??
+            getAuthErrorMessage(result.error) ??
             'Could not start Google sign-in. Please try again or use email.',
         });
         setPendingMethod('idle');
@@ -196,8 +218,17 @@ export function LoginForm({
           </div>
         )}
 
+        <div
+          role="status"
+          aria-live="polite"
+          aria-atomic="true"
+          className="sr-only"
+        >
+          {statusAnnouncement}
+        </div>
+
         {sentEmail ? (
-          <div className="space-y-4" aria-live="polite">
+          <div className="space-y-4">
             <div
               className="rounded-xl p-4"
               style={{
@@ -213,12 +244,14 @@ export function LoginForm({
                   style={{ color: 'var(--accent-text)' }}
                 />
                 <div className="min-w-0">
-                  <p
+                  <h2
+                    ref={confirmationHeadingRef}
+                    tabIndex={-1}
                     className="text-sm leading-snug font-semibold"
                     style={{ color: 'var(--text-primary)' }}
                   >
                     Check your email
-                  </p>
+                  </h2>
                   <p
                     className="mt-1 text-[13.5px] leading-relaxed"
                     style={{ color: 'var(--text-secondary)' }}
@@ -290,6 +323,7 @@ export function LoginForm({
               {(controlProps) => (
                 <input
                   {...controlProps}
+                  ref={emailInputRef}
                   type="email"
                   autoComplete="email"
                   placeholder="you@company.com"

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   AUTH_ERROR_MESSAGES,
   RESEND_COOLDOWN_SECONDS,
+  getAuthErrorMessage,
   getSafeCallbackUrl,
   isEmailAuthError,
   resolveAuthError,
@@ -64,5 +65,21 @@ describe('login-helpers', () => {
       ),
       'Custom Google error'
     );
+  });
+
+  it('ignores prototype keys in error code lookups', () => {
+    for (const key of [
+      '__proto__',
+      'constructor',
+      'toString',
+      'valueOf',
+      'hasOwnProperty',
+    ]) {
+      assert.equal(getAuthErrorMessage(key), undefined);
+      assert.equal(
+        resolveAuthError(null, key),
+        'Sign-in failed. Please try again.'
+      );
+    }
   });
 });

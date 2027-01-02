@@ -31,6 +31,12 @@ export function getSafeCallbackUrl(raw: string): string {
   return raw;
 }
 
+export function getAuthErrorMessage(errorCode: string): string | undefined {
+  return Object.hasOwn(AUTH_ERROR_MESSAGES, errorCode)
+    ? AUTH_ERROR_MESSAGES[errorCode]
+    : undefined;
+}
+
 export function resolveAuthError(
   localError: LocalAuthError | null,
   errorCode: string | null
@@ -41,7 +47,7 @@ export function resolveAuthError(
   if (!errorCode) {
     return null;
   }
-  return AUTH_ERROR_MESSAGES[errorCode] ?? 'Sign-in failed. Please try again.';
+  return getAuthErrorMessage(errorCode) ?? 'Sign-in failed. Please try again.';
 }
 
 export function isEmailAuthError(
