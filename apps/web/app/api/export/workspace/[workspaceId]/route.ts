@@ -25,7 +25,7 @@ import {
 import { buildAccessiblePagesFilter } from '@/server/access';
 import { enforceRateLimit } from '@/server/rate-limit';
 
-const uuidSchema = z.string().uuid();
+const uuidSchema = z.uuid();
 
 export async function GET(
   request: NextRequest,
