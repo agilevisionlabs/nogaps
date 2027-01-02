@@ -1747,6 +1747,27 @@ function PageEditor({
   const currentFilePathRef = useRef(initialFilePath);
   const [currentFilePath, setCurrentFilePath] = useState(initialFilePath);
 
+  // Sync title & filePath when the active page is renamed externally (e.g. from
+  // the sidebar) while PageEditor stays mounted under the same page.id key.
+  useEffect(() => {
+    const prevSavedTitle = savedTitleRef.current;
+    if (initialTitle !== prevSavedTitle) {
+      savedTitleRef.current = initialTitle;
+      if (titleRef.current === prevSavedTitle) {
+        titleRef.current = initialTitle;
+        setTitle(initialTitle);
+        onTitleChange?.(initialTitle);
+      }
+    }
+  }, [initialTitle, onTitleChange]);
+
+  useEffect(() => {
+    if (initialFilePath !== currentFilePathRef.current) {
+      currentFilePathRef.current = initialFilePath;
+      setCurrentFilePath(initialFilePath);
+    }
+  }, [initialFilePath]);
+
   // Autofocus and select Title on new blank pages (Untitled, empty body)
   useEffect(() => {
     if (canEdit && initialTitle === 'Untitled' && initialContent === '') {

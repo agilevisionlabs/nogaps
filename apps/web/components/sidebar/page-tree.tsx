@@ -338,6 +338,35 @@ const PageTreeNode = memo(function PageTreeNode({
             },
           };
         });
+        if (isActive) {
+          const existingPage = utils.page.getByPath.getData({
+            workspaceId,
+            filePath: page.filePath,
+          });
+          const patchPage = (
+            prev: typeof existingPage | undefined
+          ): typeof existingPage | undefined => {
+            const base = prev ?? existingPage;
+            if (!base) return prev;
+            return {
+              ...base,
+              title: updated.title,
+              filePath: updated.filePath,
+              canonicalFilePath: updated.filePath,
+              lastModifiedAt: updated.lastModifiedAt ?? base.lastModifiedAt,
+            };
+          };
+          utils.page.getByPath.setData(
+            { workspaceId, filePath: updated.filePath },
+            patchPage
+          );
+          if (page.filePath !== updated.filePath) {
+            utils.page.getByPath.setData(
+              { workspaceId, filePath: page.filePath },
+              patchPage
+            );
+          }
+        }
       }
       utils.page.list.invalidate({ workspaceId, spaceId });
       utils.workspace.bootstrap.invalidate({ workspaceId });
@@ -504,7 +533,10 @@ const PageTreeNode = memo(function PageTreeNode({
 
   const submitRename = useCallback(
     async (rawTitle: string) => {
-      if (renameInFlightRef.current) return;
+      if (renameInFlightRef.current) {
+        setRenaming(false);
+        return;
+      }
 
       const trimmed = rawTitle.trim();
       if (!trimmed || trimmed === page.title) {
@@ -835,7 +867,9 @@ const PageTreeNode = memo(function PageTreeNode({
                 }}
               >
                 <DropdownMenu.Item
+                  disabled={isItemPending}
                   onSelect={() => {
+                    if (isItemPending) return;
                     setRenameError(null);
                     setFailedRenameTitle(null);
                     setRenameValue(page.title);
@@ -846,11 +880,14 @@ const PageTreeNode = memo(function PageTreeNode({
                     padding: '6px 12px',
                     color: 'var(--text-secondary)',
                     borderRadius: 'var(--radius-sm)',
-                    cursor: 'pointer',
+                    cursor: isItemPending ? 'not-allowed' : 'pointer',
+                    opacity: isItemPending ? 0.5 : 1,
                     outline: 'none',
                   }}
                   onMouseEnter={(e) => {
-                    e.currentTarget.style.background = 'var(--bg-secondary)';
+                    if (!isItemPending) {
+                      e.currentTarget.style.background = 'var(--bg-secondary)';
+                    }
                   }}
                   onMouseLeave={(e) => {
                     e.currentTarget.style.background = 'transparent';

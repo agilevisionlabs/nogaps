@@ -143,7 +143,14 @@ describe('page.rename router and PageTreeNode contracts', () => {
       'PageTreeNode should not fetch stale page content before renaming'
     );
     assert.ok(pageTreeSource.includes('renameInFlightRef'));
+    assert.ok(
+      pageTreeSource.includes(
+        'if (renameInFlightRef.current) {\n        setRenaming(false);\n        return;\n      }'
+      )
+    );
     assert.ok(pageTreeSource.includes('disabled={isRenaming}'));
+    assert.ok(pageTreeSource.includes('disabled={isItemPending}'));
+    assert.ok(pageTreeSource.includes('utils.page.getByPath.setData('));
     assert.ok(pageTreeSource.includes('await flushPendingPageSaves();'));
     assert.ok(
       pageTreeSource.includes(
@@ -172,5 +179,32 @@ describe('page.rename router and PageTreeNode contracts', () => {
       ),
       'Failed to rename page'
     );
+  });
+
+  it('PageEditor re-syncs title, titleRef, savedTitleRef, and currentFilePath on external rename', async () => {
+    const pageViewSource = await fs.readFile(
+      path.join(
+        process.cwd(),
+        'apps/web/app/(app)/[workspaceSlug]/[spaceSlug]/[...pagePath]/page.tsx'
+      ),
+      'utf8'
+    );
+
+    assert.ok(
+      pageViewSource.includes('const prevSavedTitle = savedTitleRef.current;')
+    );
+    assert.ok(pageViewSource.includes('if (initialTitle !== prevSavedTitle)'));
+    assert.ok(pageViewSource.includes('savedTitleRef.current = initialTitle;'));
+    assert.ok(pageViewSource.includes('titleRef.current = initialTitle;'));
+    assert.ok(pageViewSource.includes('setTitle(initialTitle);'));
+    assert.ok(
+      pageViewSource.includes(
+        'if (initialFilePath !== currentFilePathRef.current)'
+      )
+    );
+    assert.ok(
+      pageViewSource.includes('currentFilePathRef.current = initialFilePath;')
+    );
+    assert.ok(pageViewSource.includes('setCurrentFilePath(initialFilePath);'));
   });
 });
