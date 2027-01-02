@@ -9,6 +9,7 @@ import { withWorkspace, adminDb } from '@nogaps/db';
 import {
   shareLinks,
   pages,
+  PAGE_METADATA_COLUMNS,
   workspaces,
   pagePermissions,
   workspaceMembers,
@@ -165,7 +166,7 @@ async function loadPublicShareContent(
   // Load page metadata
   const page = await withWorkspace(workspace.id, async (db) => {
     const [found] = await db
-      .select()
+      .select(PAGE_METADATA_COLUMNS)
       .from(pages)
       .where(
         and(
@@ -210,7 +211,7 @@ export const sharingRouter = router({
   createLink: workspaceProcedure
     .input(
       createShareLinkBaseSchema
-        .extend({ workspaceId: z.string().uuid() })
+        .extend({ workspaceId: z.uuid() })
         .refine((data) => !(data.password && data.allowIndexing), {
           message: 'Password-protected links cannot allow search indexing',
           path: ['allowIndexing'],
@@ -373,9 +374,7 @@ export const sharingRouter = router({
     }),
 
   listLinks: workspaceProcedure
-    .input(
-      z.object({ workspaceId: z.string().uuid(), pageId: z.string().uuid() })
-    )
+    .input(z.object({ workspaceId: z.uuid(), pageId: z.uuid() }))
     .query(async ({ ctx, input }) => {
       const userRole = ctx.membership.role as WorkspaceRole;
       assertNotGuest(userRole);
@@ -416,9 +415,7 @@ export const sharingRouter = router({
     }),
 
   deleteLink: workspaceProcedure
-    .input(
-      z.object({ workspaceId: z.string().uuid(), linkId: z.string().uuid() })
-    )
+    .input(z.object({ workspaceId: z.uuid(), linkId: z.uuid() }))
     .mutation(async ({ ctx, input }) => {
       const userRole = ctx.membership.role as WorkspaceRole;
       const actorId = getUserId(ctx);
@@ -624,7 +621,7 @@ export const sharingRouter = router({
       );
       const result = await loadPublishedPage(input.slug, input.password, {
         unlockCookieValue: cookieVal,
-        includeNavLinks: false,
+        includeNavLinks: true,
       });
 
       switch (result.status) {
@@ -653,6 +650,7 @@ export const sharingRouter = router({
             publishedAt: result.publishedAt,
             updatedAt: result.updatedAt,
             authors: result.authors,
+            navLinks: result.navLinks,
           };
         case 'needs-password':
           throw new TRPCError({
@@ -686,9 +684,7 @@ export const sharingRouter = router({
   // ─── Page Permissions ───────────────────────────────────────────────────
 
   listPagePermissions: workspaceProcedure
-    .input(
-      z.object({ workspaceId: z.string().uuid(), pageId: z.string().uuid() })
-    )
+    .input(z.object({ workspaceId: z.uuid(), pageId: z.uuid() }))
     .query(async ({ ctx, input }) => {
       const userRole = ctx.membership.role as WorkspaceRole;
       assertNotGuest(userRole);
@@ -726,9 +722,9 @@ export const sharingRouter = router({
   addPagePermission: workspaceProcedure
     .input(
       z.object({
-        workspaceId: z.string().uuid(),
-        pageId: z.string().uuid(),
-        userId: z.string().uuid(),
+        workspaceId: z.uuid(),
+        pageId: z.uuid(),
+        userId: z.uuid(),
         level: z.enum(['editor', 'viewer']),
       })
     )
@@ -784,8 +780,8 @@ export const sharingRouter = router({
   removePagePermission: workspaceProcedure
     .input(
       z.object({
-        workspaceId: z.string().uuid(),
-        permissionId: z.string().uuid(),
+        workspaceId: z.uuid(),
+        permissionId: z.uuid(),
       })
     )
     .mutation(async ({ ctx, input }) => {
@@ -835,8 +831,8 @@ export const sharingRouter = router({
   listPageInvitations: workspaceProcedure
     .input(
       z.object({
-        workspaceId: z.string().uuid(),
-        pageId: z.string().uuid(),
+        workspaceId: z.uuid(),
+        pageId: z.uuid(),
       })
     )
     .query(async ({ ctx, input }) => {
@@ -896,9 +892,9 @@ export const sharingRouter = router({
   inviteToPage: workspaceProcedure
     .input(
       z.object({
-        workspaceId: z.string().uuid(),
-        pageId: z.string().uuid(),
-        email: z.string().email(),
+        workspaceId: z.uuid(),
+        pageId: z.uuid(),
+        email: z.email(),
         level: z.enum(['editor', 'viewer']),
         replaceExisting: z.boolean().default(false),
       })

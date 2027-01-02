@@ -7,6 +7,7 @@ import {
   getFirstAccessiblePageInSpace,
   toPageUrlPath,
 } from '@/server/sidebar-bootstrap';
+import { EmptyStateShell } from '@/components/ui/empty-state-shell';
 import { EmptyWorkspace } from './empty-workspace';
 
 /**
@@ -94,39 +95,17 @@ export default async function WorkspaceHomePage({
 
   if (role === 'guest') {
     return (
-      <div className="flex h-full items-center justify-center">
-        <div className="w-full max-w-sm text-center">
-          <h2
-            className="text-lg font-semibold"
-            style={{ color: 'var(--text-primary)' }}
-          >
-            No spaces shared with you yet
-          </h2>
-          <p
-            className="mt-1 text-sm"
-            style={{ color: 'var(--text-secondary)' }}
-          >
-            Ask a workspace admin to add you to a space or share a page with
-            you.
-          </p>
-        </div>
-      </div>
+      <EmptyStateShell
+        title="No spaces shared with you yet"
+        description="Ask a workspace admin to add you to a space or share a page with you."
+      />
     );
   }
 
   return (
-    <div className="flex h-full items-center justify-center">
-      <div className="w-full max-w-sm text-center">
-        <h2
-          className="text-lg font-semibold"
-          style={{ color: 'var(--text-primary)' }}
-        >
-          No spaces available yet
-        </h2>
-        <p className="mt-1 text-sm" style={{ color: 'var(--text-secondary)' }}>
-          Ask a workspace admin to create a space or add you to a private space.
-        </p>
-      </div>
-    </div>
+    <EmptyStateShell
+      title="No spaces available yet"
+      description="Ask a workspace admin to create a space or add you to a private space."
+    />
   );
 }

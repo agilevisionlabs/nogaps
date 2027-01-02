@@ -1,6 +1,9 @@
+import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import git, { type ReadCommitResult, type TreeObject } from 'isomorphic-git';
 import type { StorageBackend } from './interface';
 import type {
@@ -11,15 +14,38 @@ import type {
   TreeNode,
 } from './types';
 
+const execFileAsync = promisify(execFile);
+
+const GIT_LOG_MAX_BUFFER = 10 * 1024 * 1024; // 10 MiB
+const GIT_LOG_TIMEOUT_MS = 10_000;
+const FALLBACK_ERROR_CODES = new Set([
+  'ENOENT',
+  'EACCES',
+  'EPERM',
+  'ENOTDIR',
+  'ETIMEDOUT',
+  'ERR_CHILD_PROCESS_STDIO_MAXBUFFER',
+]);
+
 export interface GitBackendOptions {
   repoPath: string;
+  /** Optional git binary path (defaults to `'git'`). Primarily for testing fallback behavior. */
+  gitBinary?: string;
+  /** Optional timeout in milliseconds for native `git log` (defaults to 10_000). */
+  gitLogTimeoutMs?: number;
 }
 
 export class GitBackend implements StorageBackend {
   private readonly repoPath: string;
+  private readonly gitBinary: string;
+  private readonly gitLogTimeoutMs: number;
+  private nativeGitAvailable: boolean | null = null;
+  private loggedFallbackWarning = false;
 
   constructor(opts: GitBackendOptions) {
     this.repoPath = path.resolve(opts.repoPath);
+    this.gitBinary = opts.gitBinary ?? 'git';
+    this.gitLogTimeoutMs = opts.gitLogTimeoutMs ?? GIT_LOG_TIMEOUT_MS;
   }
 
   // ---------------------------------------------------------------------------
@@ -227,59 +253,53 @@ export class GitBackend implements StorageBackend {
   // Revision history
   // ---------------------------------------------------------------------------
 
+  /**
+   * List revisions that touched `filePath`, walking the first-parent mainline
+   * history from `HEAD`. Merge commits that introduce changes to `filePath`
+   * relative to their first parent appear as a single mainline revision; side-
+   * branch commits are not expanded. Both the native `git log` fast path and
+   * the `isomorphic-git` fallback enforce these identical semantics.
+   */
   async listRevisions(
     filePath: string,
     opts?: PaginationOpts
   ): Promise<Revision[]> {
     const normalized = this.validateAndNormalizePath(filePath);
-    const offset = Math.max(0, opts?.offset ?? 0);
-    const limit = opts?.limit;
+    const offset = Number.isFinite(opts?.offset)
+      ? Math.max(0, Math.floor(opts!.offset!))
+      : 0;
+    const limit =
+      opts?.limit !== undefined && Number.isFinite(opts.limit)
+        ? Math.floor(opts.limit)
+        : undefined;
     if (limit !== undefined && limit <= 0) {
       return [];
     }
 
-    const cache: Record<string, unknown> = {};
-    const log = await git.log({ fs, dir: this.repoPath, cache });
-
-    const commitTreeMap = new Map<string, string>();
-    for (const entry of log) {
-      commitTreeMap.set(entry.oid, entry.commit.tree);
+    // Avoid spawning a subprocess on empty or uninitialized repositories.
+    const headOid = await this.resolveHeadOid();
+    if (headOid === null) {
+      return [];
     }
 
-    const pathSegments = normalized.split('/');
-    const treeCache = new Map<string, TreeObject | null>();
-    const blobOidByTree = new Map<string, string | null>();
-    const targetCount = limit !== undefined ? offset + limit : undefined;
+    // Directory paths are trees, not file blobs; short-circuit before git log.
+    const isCurrentDir = await this.isWorkingTreeDirectory(normalized);
+    if (isCurrentDir) {
+      return [];
+    }
 
-    // Filter commits that touched the given path by comparing tree-entry OIDs.
-    const revisions: Revision[] = [];
-
-    for (const entry of log) {
-      const touched = await this.commitTouchesPath(
-        entry,
-        pathSegments,
-        commitTreeMap,
-        cache,
-        treeCache,
-        blobOidByTree
+    if (this.nativeGitAvailable !== false) {
+      const nativeResult = await this.tryListRevisionsNative(
+        normalized,
+        offset,
+        limit
       );
-      if (touched) {
-        revisions.push({
-          id: entry.oid,
-          message: entry.commit.message,
-          authorId: '',
-          authorName: entry.commit.author.name,
-          timestamp: new Date(entry.commit.author.timestamp * 1000),
-        });
-        if (targetCount !== undefined && revisions.length >= targetCount) {
-          break;
-        }
+      if (nativeResult !== null) {
+        return nativeResult;
       }
     }
 
-    return limit !== undefined
-      ? revisions.slice(offset, offset + limit)
-      : revisions.slice(offset);
+    return this.listRevisionsFallback(headOid, normalized, offset, limit);
   }
 
   // ---------------------------------------------------------------------------
@@ -496,129 +516,300 @@ export class GitBackend implements StorageBackend {
     return nodes;
   }
 
-  /** Check whether a commit changed a specific file path relative to its first parent. */
-  private async commitTouchesPath(
-    entry: ReadCommitResult,
-    pathSegments: string[],
-    commitTreeMap: Map<string, string>,
-    cache: Record<string, unknown>,
-    treeCache: Map<string, TreeObject | null>,
-    blobOidByTree: Map<string, string | null>
-  ): Promise<boolean> {
+  /** Resolve HEAD to a commit OID, returning null for empty or uninitialized repos. */
+  private async resolveHeadOid(): Promise<string | null> {
     try {
-      const parents = entry.commit.parent;
-      const currentTreeOid = entry.commit.tree;
+      return await git.resolveRef({ fs, dir: this.repoPath, ref: 'HEAD' });
+    } catch {
+      return null;
+    }
+  }
 
-      if (parents.length === 0) {
-        // Root commit — file is "touched" if it exists in this commit.
-        const currentBlobOid = await this.resolveBlobOidInTree(
-          currentTreeOid,
-          pathSegments,
-          cache,
-          treeCache,
-          blobOidByTree
-        );
-        return currentBlobOid !== null;
-      }
-
-      const parentOid = parents[0];
-      let parentTreeOid = commitTreeMap.get(parentOid);
-      if (parentTreeOid === undefined) {
-        const parentCommit = await git
-          .readCommit({ fs, dir: this.repoPath, oid: parentOid, cache })
-          .catch(() => null);
-        if (parentCommit) {
-          parentTreeOid = parentCommit.commit.tree;
-          commitTreeMap.set(parentOid, parentTreeOid);
-        }
-      }
-
-      if (parentTreeOid === currentTreeOid) {
-        return false;
-      }
-
-      const currentBlobOid = await this.resolveBlobOidInTree(
-        currentTreeOid,
-        pathSegments,
-        cache,
-        treeCache,
-        blobOidByTree
-      );
-      const parentBlobOid =
-        parentTreeOid !== undefined
-          ? await this.resolveBlobOidInTree(
-              parentTreeOid,
-              pathSegments,
-              cache,
-              treeCache,
-              blobOidByTree
-            )
-          : null;
-
-      return currentBlobOid !== parentBlobOid;
+  /** Check whether a normalized path currently exists as a directory in the working tree. */
+  private async isWorkingTreeDirectory(normalized: string): Promise<boolean> {
+    try {
+      const st = await fsp.lstat(path.join(this.repoPath, normalized));
+      return st.isDirectory();
     } catch {
       return false;
     }
   }
 
-  /** Resolve a normalized path's blob OID by walking tree entries without inflating blobs. */
+  /**
+   * Execute native `git log` along the first-parent lineage with NUL-delimited
+   * fields and `--raw` verification.
+   * Returns `null` only when native git is unavailable or exceeds subprocess
+   * safety limits (missing/unexecutable binary, timeout, killed, or maxBuffer),
+   * permanently disabling native git for this instance and signaling fallback.
+   * Genuine git errors (e.g. corrupt repository, dubious ownership, non-zero
+   * exit) are rethrown so callers observe hard repository failures.
+   */
+  private async tryListRevisionsNative(
+    normalized: string,
+    offset: number,
+    limit: number | undefined
+  ): Promise<Revision[] | null> {
+    const args: string[] = [
+      '--literal-pathspecs',
+      'log',
+      '--first-parent',
+      '-m',
+      '--raw',
+      '--no-renames',
+      '-z',
+      '--format=%H%x00%an%x00%at%x00%B',
+    ];
+    if (offset > 0) {
+      args.push('--skip', String(offset));
+    }
+    if (limit !== undefined) {
+      args.push('--max-count', String(limit));
+    }
+    args.push('--', normalized);
+
+    try {
+      const { stdout } = await execFileAsync(this.gitBinary, args, {
+        cwd: this.repoPath,
+        env: buildSanitizedGitEnv(),
+        shell: false,
+        encoding: 'utf8',
+        maxBuffer: GIT_LOG_MAX_BUFFER,
+        timeout: this.gitLogTimeoutMs,
+      });
+      this.nativeGitAvailable = true;
+      return parseNativeGitLogOutput(stdout, normalized);
+    } catch (err: unknown) {
+      if (isExecFileFallbackError(err)) {
+        this.nativeGitAvailable = false;
+        if (!this.loggedFallbackWarning) {
+          this.loggedFallbackWarning = true;
+          console.warn(
+            `[GitBackend] Native git log unavailable (${describeFallbackReason(err)}); falling back to isomorphic-git for listRevisions`
+          );
+        }
+        return null;
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * Incremental isomorphic-git first-parent walker with subtree OID short-circuiting.
+   * Used when native `git` is unavailable or hits subprocess resource limits.
+   */
+  private async listRevisionsFallback(
+    headOid: string,
+    normalized: string,
+    offset: number,
+    limit: number | undefined
+  ): Promise<Revision[]> {
+    const cache: Record<string, unknown> = {};
+    const pathSegments = normalized.split('/');
+    const treeCache = new Map<string, TreeObject | null>();
+    const targetCount = limit !== undefined ? offset + limit : undefined;
+    const revisions: Revision[] = [];
+
+    let currentCommit: ReadCommitResult | null = await git.readCommit({
+      fs,
+      dir: this.repoPath,
+      oid: headOid,
+      cache,
+    });
+
+    while (currentCommit !== null) {
+      const parents = currentCommit.commit.parent;
+      let parentCommit: ReadCommitResult | null = null;
+      let touched: boolean;
+
+      if (parents.length === 0) {
+        const blobOid = await this.resolveBlobOidInTree(
+          currentCommit.commit.tree,
+          pathSegments,
+          0,
+          cache,
+          treeCache
+        );
+        touched = blobOid !== null;
+      } else {
+        parentCommit = await git.readCommit({
+          fs,
+          dir: this.repoPath,
+          oid: parents[0],
+          cache,
+        });
+        touched = await this.commitTreesDifferAtPath(
+          currentCommit.commit.tree,
+          parentCommit.commit.tree,
+          pathSegments,
+          cache,
+          treeCache
+        );
+      }
+
+      if (touched) {
+        revisions.push({
+          id: currentCommit.oid,
+          message: currentCommit.commit.message,
+          authorId: '',
+          authorName: currentCommit.commit.author.name,
+          timestamp: new Date(currentCommit.commit.author.timestamp * 1000),
+        });
+        if (targetCount !== undefined && revisions.length >= targetCount) {
+          break;
+        }
+      }
+
+      currentCommit = parentCommit;
+    }
+
+    return limit !== undefined
+      ? revisions.slice(offset, offset + limit)
+      : revisions.slice(offset);
+  }
+
+  /**
+   * Compare two commit root trees at `pathSegments`, short-circuiting whenever
+   * an intermediate subtree OID matches between current and parent commits.
+   */
+  private async commitTreesDifferAtPath(
+    currentRootTreeOid: string,
+    parentRootTreeOid: string | undefined,
+    pathSegments: string[],
+    cache: Record<string, unknown>,
+    treeCache: Map<string, TreeObject | null>
+  ): Promise<boolean> {
+    try {
+      if (parentRootTreeOid === undefined) {
+        const curBlob = await this.resolveBlobOidInTree(
+          currentRootTreeOid,
+          pathSegments,
+          0,
+          cache,
+          treeCache
+        );
+        return curBlob !== null;
+      }
+
+      let curTreeOid = currentRootTreeOid;
+      let parTreeOid = parentRootTreeOid;
+
+      for (let i = 0; i < pathSegments.length; i++) {
+        if (curTreeOid === parTreeOid) {
+          return false;
+        }
+
+        const segment = pathSegments[i];
+        const [curEntries, parEntries] = await Promise.all([
+          this.readTreeCached(curTreeOid, cache, treeCache),
+          this.readTreeCached(parTreeOid, cache, treeCache),
+        ]);
+
+        const curMatch = curEntries?.find((item) => item.path === segment);
+        const parMatch = parEntries?.find((item) => item.path === segment);
+
+        if (i === pathSegments.length - 1) {
+          const curBlob = curMatch?.type === 'blob' ? curMatch.oid : null;
+          const parBlob = parMatch?.type === 'blob' ? parMatch.oid : null;
+          return curBlob !== parBlob;
+        }
+
+        const curNext = curMatch?.type === 'tree' ? curMatch.oid : null;
+        const parNext = parMatch?.type === 'tree' ? parMatch.oid : null;
+
+        if (curNext === parNext) {
+          return false;
+        }
+        if (curNext === null) {
+          const parBlob = await this.resolveBlobOidInTree(
+            parNext!,
+            pathSegments,
+            i + 1,
+            cache,
+            treeCache
+          );
+          return parBlob !== null;
+        }
+        if (parNext === null) {
+          const curBlob = await this.resolveBlobOidInTree(
+            curNext,
+            pathSegments,
+            i + 1,
+            cache,
+            treeCache
+          );
+          return curBlob !== null;
+        }
+
+        curTreeOid = curNext;
+        parTreeOid = parNext;
+      }
+
+      return false;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Read a git tree object with per-call memoization. */
+  private async readTreeCached(
+    treeOid: string,
+    cache: Record<string, unknown>,
+    treeCache: Map<string, TreeObject | null>
+  ): Promise<TreeObject | null> {
+    let entries = treeCache.get(treeOid);
+    if (entries === undefined) {
+      try {
+        const result = await git.readTree({
+          fs,
+          dir: this.repoPath,
+          oid: treeOid,
+          cache,
+        });
+        entries = result.tree;
+      } catch {
+        entries = null;
+      }
+      treeCache.set(treeOid, entries);
+    }
+    return entries;
+  }
+
+  /** Resolve a normalized path's blob OID starting at `startIndex` without inflating blobs. */
   private async resolveBlobOidInTree(
     rootTreeOid: string,
     pathSegments: string[],
+    startIndex: number,
     cache: Record<string, unknown>,
-    treeCache: Map<string, TreeObject | null>,
-    blobOidByTree: Map<string, string | null>
+    treeCache: Map<string, TreeObject | null>
   ): Promise<string | null> {
-    const cached = blobOidByTree.get(rootTreeOid);
-    if (cached !== undefined) {
-      return cached;
-    }
-
     let currentTreeOid = rootTreeOid;
-    for (let i = 0; i < pathSegments.length; i++) {
+    for (let i = startIndex; i < pathSegments.length; i++) {
       const segment = pathSegments[i];
-      let entries = treeCache.get(currentTreeOid);
-      if (entries === undefined) {
-        try {
-          const result = await git.readTree({
-            fs,
-            dir: this.repoPath,
-            oid: currentTreeOid,
-            cache,
-          });
-          entries = result.tree;
-        } catch {
-          entries = null;
-        }
-        treeCache.set(currentTreeOid, entries);
-      }
-
+      const entries = await this.readTreeCached(
+        currentTreeOid,
+        cache,
+        treeCache
+      );
       if (!entries) {
-        blobOidByTree.set(rootTreeOid, null);
         return null;
       }
 
       const match = entries.find((item) => item.path === segment);
       if (!match) {
-        blobOidByTree.set(rootTreeOid, null);
         return null;
       }
 
       if (i === pathSegments.length - 1) {
-        const blobOid = match.type === 'blob' ? match.oid : null;
-        blobOidByTree.set(rootTreeOid, blobOid);
-        return blobOid;
+        return match.type === 'blob' ? match.oid : null;
       }
 
       if (match.type !== 'tree') {
-        blobOidByTree.set(rootTreeOid, null);
         return null;
       }
 
       currentTreeOid = match.oid;
     }
 
-    blobOidByTree.set(rootTreeOid, null);
     return null;
   }
 
@@ -660,4 +851,116 @@ export class FileNotFoundError extends Error {
 
 function isNodeError(err: unknown): err is NodeJS.ErrnoException {
   return err instanceof Error && 'code' in err;
+}
+
+function isExecFileFallbackError(err: unknown): boolean {
+  if (!(err instanceof Error)) {
+    return false;
+  }
+  const code = (err as NodeJS.ErrnoException).code;
+  if (typeof code === 'string' && FALLBACK_ERROR_CODES.has(code)) {
+    return true;
+  }
+  return (err as { killed?: boolean }).killed === true;
+}
+
+function describeFallbackReason(err: unknown): string {
+  if (err instanceof Error) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (typeof code === 'string' && code.length > 0) {
+      return code;
+    }
+    const killed = (err as { killed?: boolean }).killed;
+    const signal = (err as { signal?: string | null }).signal;
+    if (killed) {
+      return signal ? `killed by ${signal}` : 'killed';
+    }
+  }
+  return 'unknown error';
+}
+
+/**
+ * Build a sanitized environment for native `git` invocations by stripping
+ * ambient `GIT_*` overrides (such as `GIT_DIR`, `GIT_WORK_TREE`,
+ * `GIT_OBJECT_DIRECTORY`, `GIT_CONFIG_*`) and disabling system/global config.
+ */
+function buildSanitizedGitEnv(): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  for (const key of Object.keys(env)) {
+    if (key.startsWith('GIT_')) {
+      delete env[key];
+    }
+  }
+  env.GIT_CONFIG_NOSYSTEM = '1';
+  env.GIT_CONFIG_GLOBAL = os.devNull;
+  env.GIT_TERMINAL_PROMPT = '0';
+  return env;
+}
+
+const RAW_DIFF_ENTRY_RE = /^\n?:([0-7]{6}) ([0-7]{6}) /;
+
+/**
+ * Parse NUL-delimited `git log --raw --no-renames -z --format=%H%x00%an%x00%at%x00%B`
+ * output into `Revision[]`, filtering out directory-only pathspec matches.
+ */
+function parseNativeGitLogOutput(
+  stdout: string,
+  normalizedPath: string
+): Revision[] {
+  if (stdout.length === 0) {
+    return [];
+  }
+
+  const tokens = stdout.split('\0');
+  const revisions: Revision[] = [];
+  let i = 0;
+
+  while (i < tokens.length) {
+    const id = tokens[i];
+    if (id === '') {
+      i++;
+      continue;
+    }
+    if (i + 3 >= tokens.length) {
+      break;
+    }
+
+    const authorName = tokens[i + 1];
+    const timestampSec = Number(tokens[i + 2]);
+    const message = tokens[i + 3];
+    let j = i + 4;
+    let matchedTargetFile = false;
+
+    while (j + 1 < tokens.length) {
+      const meta = tokens[j];
+      const match = RAW_DIFF_ENTRY_RE.exec(meta);
+      if (!match) {
+        break;
+      }
+      const oldMode = match[1];
+      const newMode = match[2];
+      const changedPath = tokens[j + 1];
+      if (
+        changedPath === normalizedPath &&
+        (oldMode.startsWith('100') || newMode.startsWith('100'))
+      ) {
+        matchedTargetFile = true;
+      }
+      j += 2;
+    }
+
+    if (matchedTargetFile) {
+      revisions.push({
+        id,
+        message,
+        authorId: '',
+        authorName,
+        timestamp: new Date(timestampSec * 1000),
+      });
+    }
+
+    i = j;
+  }
+
+  return revisions;
 }

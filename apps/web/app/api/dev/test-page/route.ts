@@ -9,6 +9,7 @@ import {
 } from '@nogaps/db';
 import { auth } from '@nogaps/auth';
 import { serializePage, stripMarkdownForExcerpt } from '@nogaps/markdown';
+import { slugify } from '@nogaps/shared';
 import { createWorkspaceStorageBackend } from '@/server/storage-backend';
 
 function isE2EEnabled() {
@@ -79,14 +80,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'space not found' }, { status: 404 });
   }
 
-  const slug =
-    title
-      .toLowerCase()
-      .trim()
-      .replace(/[^\w\s-]/g, '')
-      .replace(/[\s_]+/g, '-')
-      .replace(/-+/g, '-')
-      .replace(/^-+|-+$/g, '') || 'untitled';
+  const slug = slugify(title) || 'untitled';
   const uniqueSlug = `${slug}-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
   const filePath = `${space.gitPath}/${uniqueSlug}.md`;
 

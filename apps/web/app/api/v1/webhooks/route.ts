@@ -1,6 +1,6 @@
 import { type NextRequest } from 'next/server';
 import { z } from 'zod';
-import { withApiWorkspace } from '@/server/api-auth';
+import { requireApiAuth, withApiWorkspace } from '@/server/api-auth';
 import { jsonOk, jsonError } from '@/server/api-response';
 import { hasMinRole } from '@nogaps/permissions';
 import type { WebhookEventType } from '@nogaps/shared';
@@ -18,37 +18,38 @@ export async function GET(request: NextRequest) {
 }
 
 const createSchema = z.object({
-  url: z.string().url(),
+  url: z.url(),
   events: z.array(z.string()).min(1),
   description: z.string().max(200).optional(),
 });
 
 export async function POST(request: NextRequest) {
-  return withApiWorkspace(request, async (db, ctx) => {
-    if (!hasMinRole(ctx.userRole, 'admin')) {
-      return jsonError('Admin role required', 403);
-    }
+  const ctx = await requireApiAuth(request);
+  if (ctx instanceof Response) return ctx;
 
-    const body = await request.json().catch(() => null);
-    const parsed = createSchema.safeParse(body);
-    if (!parsed.success) {
-      return jsonError(parsed.error.issues[0].message, 400);
-    }
+  if (!hasMinRole(ctx.userRole, 'admin')) {
+    return jsonError('Admin role required', 403);
+  }
 
-    try {
-      const result = await createWebhookEndpoint(db, {
-        workspaceId: ctx.workspaceId,
-        url: parsed.data.url,
-        events: parsed.data.events as WebhookEventType[],
-        description: parsed.data.description,
-      });
+  const body = await request.json().catch(() => null);
+  const parsed = createSchema.safeParse(body);
+  if (!parsed.success) {
+    return jsonError(parsed.error.issues[0].message, 400);
+  }
 
-      return jsonOk(result, 201);
-    } catch (err) {
-      return jsonError(
-        err instanceof Error ? err.message : 'Failed to create webhook',
-        400
-      );
-    }
-  });
+  try {
+    const result = await createWebhookEndpoint({
+      workspaceId: ctx.workspaceId,
+      url: parsed.data.url,
+      events: parsed.data.events as WebhookEventType[],
+      description: parsed.data.description,
+    });
+
+    return jsonOk(result, 201);
+  } catch (err) {
+    return jsonError(
+      err instanceof Error ? err.message : 'Failed to create webhook',
+      400
+    );
+  }
 }

@@ -24,8 +24,8 @@ export const createSpaceSchema = z.object({
 
 export const createPageSchema = z.object({
   title: z.string().min(1).max(200),
-  spaceId: z.string().uuid(),
-  parentPageId: z.string().uuid().optional(),
+  spaceId: z.uuid(),
+  parentPageId: z.uuid().optional(),
   content: z.string().max(2_000_000).default(''),
 });
 
@@ -35,20 +35,20 @@ export const updatePageSchema = z.object({
 });
 
 export const createCommentSchema = z.object({
-  pageId: z.string().uuid(),
+  pageId: z.uuid(),
   body: z.string().min(1).max(10000),
   blockId: z.string().optional(),
-  parentId: z.string().uuid().optional(),
+  parentId: z.uuid().optional(),
 });
 
 export const createShareLinkBaseSchema = z.object({
-  pageId: z.string().uuid().optional(),
-  spaceId: z.string().uuid().optional(),
+  pageId: z.uuid().optional(),
+  spaceId: z.uuid().optional(),
   mode: z.enum(['link', 'published']),
   scope: z.enum(['page', 'page_and_children', 'space']).default('page'),
   password: z.string().min(10).max(128).optional(),
   allowIndexing: z.boolean().default(false),
-  expiresAt: z.string().datetime().optional(),
+  expiresAt: z.iso.datetime().optional(),
 });
 
 export const createShareLinkSchema = createShareLinkBaseSchema.refine(
@@ -60,13 +60,13 @@ export const createShareLinkSchema = createShareLinkBaseSchema.refine(
 );
 
 export const inviteMemberSchema = z.object({
-  email: z.string().email(),
+  email: z.email(),
   role: z.enum(['admin', 'member', 'guest']).default('member'),
 });
 
 export const searchSchema = z.object({
   query: z.string().min(1).max(200),
-  spaceId: z.string().uuid().optional(),
+  spaceId: z.uuid().optional(),
   limit: z.number().int().min(1).max(100).optional(),
   offset: z.number().int().min(0).max(10_000).optional(),
 });
