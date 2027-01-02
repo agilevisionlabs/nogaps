@@ -101,13 +101,19 @@ function SpacesSettingsContent({ workspaceId }: { workspaceId: string }) {
     error: spacesError,
     refetch: refetchSpaces,
     isFetching: spacesFetching,
-  } = trpc.space.list.useQuery({ workspaceId });
+  } = trpc.space.list.useQuery(
+    { workspaceId },
+    { meta: { resource: 'spaces' } }
+  );
   const {
     data: members,
     error: membersError,
     refetch: refetchMembers,
     isFetching: membersFetching,
-  } = trpc.workspace.members.useQuery({ workspaceId });
+  } = trpc.workspace.members.useQuery(
+    { workspaceId },
+    { meta: { resource: 'members' } }
+  );
 
   const [prevInitialSpaceId, setPrevInitialSpaceId] = useState(initialSpaceId);
   const [editingSpaceId, setEditingSpaceId] = useState<string | null>(
@@ -888,10 +894,13 @@ function SpaceMembersPanel({
     error: spaceMembersError,
     refetch: refetchSpaceMembers,
     isFetching: spaceMembersFetching,
-  } = trpc.space.listMembers.useQuery({
-    workspaceId,
-    spaceId,
-  });
+  } = trpc.space.listMembers.useQuery(
+    {
+      workspaceId,
+      spaceId,
+    },
+    { meta: { resource: 'members' } }
+  );
 
   const addMember = trpc.space.addMember.useMutation({
     onSuccess: () => {

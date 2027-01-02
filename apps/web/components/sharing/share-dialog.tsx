@@ -291,14 +291,20 @@ function InvitePeopleSection({
     error: membersError,
     refetch: refetchMembers,
     isFetching: membersFetching,
-  } = trpc.workspace.members.useQuery({ workspaceId });
+  } = trpc.workspace.members.useQuery(
+    { workspaceId },
+    { meta: { resource: 'members' } }
+  );
   const {
     data: permissions,
     isLoading: permissionsLoading,
     error: permissionsError,
     refetch: refetchPermissions,
     isFetching: permissionsFetching,
-  } = trpc.sharing.listPagePermissions.useQuery({ workspaceId, pageId });
+  } = trpc.sharing.listPagePermissions.useQuery(
+    { workspaceId, pageId },
+    { meta: { resource: 'page_permissions' } }
+  );
   const {
     data: pendingInvitations,
     error: invitationsError,
@@ -306,7 +312,7 @@ function InvitePeopleSection({
     isFetching: invitationsFetching,
   } = trpc.sharing.listPageInvitations.useQuery(
     { workspaceId, pageId },
-    { enabled: isAdmin }
+    { enabled: isAdmin, meta: { resource: 'invitations' } }
   );
 
   const addPermission = trpc.sharing.addPagePermission.useMutation({
@@ -1004,10 +1010,13 @@ function CopyLinkSection({
     error: linksError,
     refetch: refetchLinks,
     isFetching: linksFetching,
-  } = trpc.sharing.listLinks.useQuery({
-    workspaceId,
-    pageId,
-  });
+  } = trpc.sharing.listLinks.useQuery(
+    {
+      workspaceId,
+      pageId,
+    },
+    { meta: { resource: 'share_links' } }
+  );
 
   const hasLinksError = Boolean(linksError && links === undefined);
 
@@ -1380,7 +1389,10 @@ function MakePublicSection({
     error: linksError,
     refetch: refetchLinks,
     isFetching: linksFetching,
-  } = trpc.sharing.listLinks.useQuery({ workspaceId, pageId });
+  } = trpc.sharing.listLinks.useQuery(
+    { workspaceId, pageId },
+    { meta: { resource: 'share_links' } }
+  );
 
   const hasLinksError = Boolean(linksError && links === undefined);
 

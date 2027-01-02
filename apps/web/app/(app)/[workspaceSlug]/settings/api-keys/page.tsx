@@ -424,7 +424,10 @@ function KeysList({ workspaceId }: { workspaceId: string }) {
     error,
     refetch,
     isFetching,
-  } = trpc.apiKeys.list.useQuery({ workspaceId });
+  } = trpc.apiKeys.list.useQuery(
+    { workspaceId },
+    { meta: { resource: 'api_keys' } }
+  );
   const utils = trpc.useUtils();
   const [hideRevoked, setHideRevoked] = useState(false);
   const [confirmAction, setConfirmAction] = useState<{

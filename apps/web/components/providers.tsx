@@ -8,7 +8,7 @@ import {
   QueryClientProvider,
 } from '@tanstack/react-query';
 import { trpc, createTRPCClient } from '@/lib/trpc';
-import { formatTrpcError } from '@/lib/format-error';
+import { formatTrpcError, type QueryErrorResource } from '@/lib/format-error';
 import { handleQueryCacheError } from '@/lib/query-cache-error';
 import { toast } from '@/lib/toast-store';
 import { ToastProvider } from '@/components/ui/toast';
@@ -20,6 +20,7 @@ declare module '@tanstack/react-query' {
     };
     queryMeta: {
       suppressGlobalErrorToast?: boolean;
+      resource?: QueryErrorResource;
     };
   }
 }

@@ -3,6 +3,7 @@
 import { useEffect, useId, useState } from 'react';
 import { trpc } from '@/lib/trpc';
 import { classifyQueryError, formatTrpcError } from '@/lib/format-error';
+import { getPollingBackoffInterval } from '@/lib/query-cache-error';
 import { useDocumentTitle } from '@/lib/use-document-title';
 import { FormField } from '@/components/ui/form-field';
 import { QueryErrorState } from '@/components/ui/query-error-state';
@@ -85,6 +86,7 @@ function Body({ workspaceId }: { workspaceId: string }) {
   } = trpc.githubIntegrations.get.useQuery(
     { workspaceId },
     {
+      meta: { resource: 'github_integration' },
       refetchInterval: (q) =>
         q.state.data?.lastSyncStatus === 'running' ? 1500 : false,
     }
@@ -645,7 +647,8 @@ function RecentRuns({ workspaceId }: { workspaceId: string }) {
   } = trpc.githubIntegrations.recentRuns.useQuery(
     { workspaceId, limit: 10 },
     {
-      refetchInterval: (q) => (q.state.error ? false : 5000),
+      meta: { resource: 'github_integration' },
+      refetchInterval: (q) => getPollingBackoffInterval(q.state, 5000, 30_000),
     }
   );
 

@@ -338,9 +338,12 @@ function EndpointsList({ workspaceId }: { workspaceId: string }) {
     error,
     refetch,
     isFetching,
-  } = trpc.webhooks.list.useQuery({
-    workspaceId,
-  });
+  } = trpc.webhooks.list.useQuery(
+    {
+      workspaceId,
+    },
+    { meta: { resource: 'webhooks' } }
+  );
   const utils = trpc.useUtils();
   const [confirmAction, setConfirmAction] = useState<{
     endpointId: string;
@@ -723,11 +726,14 @@ function DeliveriesPanel({
     error,
     refetch,
     isFetching,
-  } = trpc.webhooks.listDeliveries.useQuery({
-    workspaceId,
-    endpointId,
-    limit: 20,
-  });
+  } = trpc.webhooks.listDeliveries.useQuery(
+    {
+      workspaceId,
+      endpointId,
+      limit: 20,
+    },
+    { meta: { resource: 'webhooks' } }
+  );
 
   return (
     <div className="mt-3 rounded-md border border-[var(--border-weak)] bg-[var(--bg-secondary)] p-3">

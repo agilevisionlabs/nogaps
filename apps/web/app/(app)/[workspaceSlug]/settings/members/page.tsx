@@ -97,17 +97,23 @@ function MembersSection({
     error: membersError,
     refetch: refetchMembers,
     isFetching: membersFetching,
-  } = trpc.workspace.members.useQuery({
-    workspaceId,
-  });
+  } = trpc.workspace.members.useQuery(
+    {
+      workspaceId,
+    },
+    { meta: { resource: 'members' } }
+  );
   const {
     data: invitations,
     error: invitationsError,
     refetch: refetchInvitations,
     isFetching: invitationsFetching,
-  } = trpc.workspace.listInvitations.useQuery({
-    workspaceId,
-  });
+  } = trpc.workspace.listInvitations.useQuery(
+    {
+      workspaceId,
+    },
+    { meta: { resource: 'invitations' } }
+  );
   const utils = trpc.useUtils();
   const [showInvite, setShowInvite] = useState(false);
   const [confirmRemoveMemberId, setConfirmRemoveMemberId] = useState<

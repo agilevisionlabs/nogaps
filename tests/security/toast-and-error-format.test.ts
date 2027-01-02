@@ -8,7 +8,10 @@ import {
   formatTrpcError,
   type QueryErrorResource,
 } from '@/lib/format-error';
-import { handleQueryCacheError } from '@/lib/query-cache-error';
+import {
+  getPollingBackoffInterval,
+  handleQueryCacheError,
+} from '@/lib/query-cache-error';
 import {
   MAX_VISIBLE_TOASTS,
   clearToasts,
@@ -266,6 +269,101 @@ describe('handleQueryCacheError', () => {
     );
     assert.equal(shown, false);
     assert.equal(getToastsSnapshot().length, 0);
+  });
+
+  it('uses query.meta.resource copy instead of generic content copy', () => {
+    const shown = handleQueryCacheError(
+      { data: { code: 'INTERNAL_SERVER_ERROR' } },
+      {
+        queryHash: '["webhooks.list",{"workspaceId":"ws-1"}]',
+        meta: { resource: 'webhooks' },
+        state: { data: [] },
+      }
+    );
+    assert.equal(shown, true);
+    const toasts = getToastsSnapshot();
+    assert.equal(toasts.length, 1);
+    assert.equal(toasts[0]?.title, 'Unable to load webhooks');
+    assert.match(toasts[0]?.description ?? '', /webhook endpoints/i);
+
+    const notFoundShown = handleQueryCacheError(
+      { data: { code: 'NOT_FOUND', httpStatus: 404 } },
+      {
+        queryHash: '["sharing.listLinks",{"pageId":"p-1"}]',
+        meta: { resource: 'share_links' },
+        state: { data: [] },
+      }
+    );
+    assert.equal(notFoundShown, true);
+    const updated = getToastsSnapshot();
+    assert.equal(updated.length, 2);
+    assert.equal(updated[1]?.title, 'Share links not found');
+  });
+
+  it('deduplicates repeated background failure toasts per queryHash', () => {
+    const query = {
+      queryHash: '["githubIntegrations.recentRuns",{"workspaceId":"ws-1"}]',
+      meta: { resource: 'github_integration' as const },
+      state: { data: [{ id: 'run-1' }] },
+    };
+
+    handleQueryCacheError({ data: { code: 'INTERNAL_SERVER_ERROR' } }, query);
+    handleQueryCacheError({ data: { code: 'INTERNAL_SERVER_ERROR' } }, query);
+    handleQueryCacheError({ data: { code: 'INTERNAL_SERVER_ERROR' } }, query);
+
+    const toasts = getToastsSnapshot();
+    assert.equal(toasts.length, 1);
+    assert.equal(toasts[0]?.id, `query-error:${query.queryHash}`);
+    assert.equal(toasts[0]?.title, 'Unable to load GitHub Sync');
+  });
+});
+
+describe('getPollingBackoffInterval', () => {
+  it('returns base interval when there is no error', () => {
+    assert.equal(
+      getPollingBackoffInterval({ error: null, errorUpdateCount: 0 }, 5000),
+      5000
+    );
+    assert.equal(
+      getPollingBackoffInterval({ error: null, errorUpdateCount: 3 }, 5000),
+      5000
+    );
+  });
+
+  it('backs off exponentially on error and caps at maxMs without disabling polling', () => {
+    const err = new Error('network blip');
+    assert.equal(
+      getPollingBackoffInterval(
+        { error: err, errorUpdateCount: 1 },
+        5000,
+        30000
+      ),
+      10000
+    );
+    assert.equal(
+      getPollingBackoffInterval(
+        { error: err, errorUpdateCount: 2 },
+        5000,
+        30000
+      ),
+      20000
+    );
+    assert.equal(
+      getPollingBackoffInterval(
+        { error: err, errorUpdateCount: 3 },
+        5000,
+        30000
+      ),
+      30000
+    );
+    assert.equal(
+      getPollingBackoffInterval(
+        { error: err, errorUpdateCount: 20 },
+        5000,
+        30000
+      ),
+      30000
+    );
   });
 });
 
