@@ -4,13 +4,19 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { trpc } from '@/lib/trpc';
 import { Loader2, Lock, FileX } from 'lucide-react';
+import type { MarkdownHeading } from '@nogaps/markdown';
 import { FormField } from '@/components/ui/form-field';
+import { PublishedDocumentShell } from '@/components/published/published-document-shell';
 
 export interface ShareLinkPageData {
   title: string;
   html: string;
+  headings: MarkdownHeading[];
+  readingTimeMinutes: number;
   workspaceName: string;
   allowIndexing: boolean;
+  updatedAt: string;
+  authors: string[];
 }
 
 export function ShareLinkClient({
@@ -168,50 +174,16 @@ export function ShareLinkClient({
     );
   }
 
-  // HTML is pre-sanitized server-side by renderMarkdown in published-page.ts / sharing.ts
-  const htmlMarkup = { __html: unlockedPage.html };
-
+  // HTML is pre-sanitized server-side by renderMarkdownDocument in published-page.ts / sharing.ts
   return (
-    <div
-      className="flex min-h-screen flex-col"
-      style={{ background: 'var(--bg-primary)' }}
-    >
-      <main className="mx-auto w-full max-w-prose flex-1 px-6 py-12 sm:px-8 sm:py-16">
-        <h1
-          className="text-3xl font-bold tracking-tight"
-          style={{ color: 'var(--text-primary)' }}
-        >
-          {unlockedPage.title}
-        </h1>
-
-        <article
-          className="nogaps-content mt-8"
-          dangerouslySetInnerHTML={htmlMarkup}
-        />
-      </main>
-
-      <footer
-        className="py-6 text-center"
-        style={{ borderTop: '0.5px solid var(--border-weak)' }}
-      >
-        <p className="text-xs" style={{ color: 'var(--text-tertiary)' }}>
-          Published on{' '}
-          <span
-            className="font-medium"
-            style={{ color: 'var(--text-secondary)' }}
-          >
-            {unlockedPage.workspaceName}
-          </span>
-          {' \u00b7 '}
-          <Link
-            href="/login"
-            className="underline-offset-2 hover:underline"
-            style={{ color: 'var(--text-secondary)' }}
-          >
-            Sign in
-          </Link>
-        </p>
-      </footer>
-    </div>
+    <PublishedDocumentShell
+      title={unlockedPage.title}
+      html={unlockedPage.html}
+      headings={unlockedPage.headings}
+      readingTimeMinutes={unlockedPage.readingTimeMinutes}
+      workspaceName={unlockedPage.workspaceName}
+      updatedAt={unlockedPage.updatedAt}
+      authors={unlockedPage.authors}
+    />
   );
 }
