@@ -130,9 +130,11 @@ describe('Starred pages schema, migration, optimistic cache helper, and router',
     );
 
     const starButtonIndex = pageTreeSrc.indexOf('aria-pressed={isStarred}');
-    const editMenuIndex = pageTreeSrc.indexOf(
-      '{canEdit && !renaming && !isItemPending && ('
-    );
+    const editMenuMatch =
+      /\{canEdit && !renaming && !isItemPending && \(\s*<DropdownMenu\.Root/.exec(
+        pageTreeSrc
+      );
+    const editMenuIndex = editMenuMatch?.index ?? -1;
     assert.ok(
       starButtonIndex !== -1 &&
         editMenuIndex !== -1 &&
