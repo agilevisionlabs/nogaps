@@ -22,8 +22,8 @@
 - **Markdown-first WYSIWYG editor** — Built on [Milkdown](https://milkdown.dev/) (ProseMirror, CommonMark + GFM), with Markdown shortcuts, interactive tables, Mermaid diagrams, slash commands, and portable page/attachment links.
 - **Git & S3 storage backends** — Store pages, frontmatter, and attachments in Git repositories (with full revision history and diffs) or S3-compatible object storage (AWS S3 / RustFS).
 - **Real-time collaboration** — Multi-user live editing powered by Yjs and Hocuspocus with HKDF-scoped WebSocket authentication.
-- **Multi-tenant access control** — PostgreSQL Row-Level Security (RLS) across all tenant tables, workspace roles (`owner`, `admin`, `member`, `guest`), open & private spaces, and hierarchical page permissions.
-- **Publishing & sharing** — Publish pages to clean, SEO-ready static HTML URLs (`/pub/...`) or share privately via expiring, optionally password-protected links.
+- **Multi-tenant access control** — PostgreSQL Row-Level Security (RLS) across all tenant tables, workspace roles (`owner`, `admin`, `member`, `guest`), open & private spaces, and hierarchical page permissions ([Permissions and Roles guide](./docs/guides/permissions-and-roles.md)).
+- **Publishing & sharing** — Publish pages to clean, SEO-ready static HTML URLs (`/pub/...`) or share privately via expiring, optionally password-protected links ([Publishing and Sharing guide](./docs/guides/publishing-and-sharing.md)).
 - **AI & developer integrations** —
   - **MCP Server** (`/api/mcp`, Streamable HTTP) for AI agents to search, inspect outlines, grep, read, create, and patch pages.
   - **REST API v1** (`/api/v1/*`) with scoped API keys (`ngp_` prefix, SHA-256 hashed) and Redis/Valkey-backed rate limiting.
@@ -91,6 +91,11 @@ docker/           Local dev & Tailscale VPS Docker Compose stacks
 scripts/          Local bootstrap, seeding & VPS setup scripts
 tests/            Security regression tests & Playwright E2E suites
 ```
+
+## Documentation
+
+- [Permissions and Roles](./docs/guides/permissions-and-roles.md) — Workspace roles (`owner`, `admin`, `member`, `guest`), role-capability matrix, open vs. private spaces, recursive page inheritance, breadcrumb filtering, and guest restrictions.
+- [Publishing and Sharing](./docs/guides/publishing-and-sharing.md) — Member grants, admin-only email invites, private `/pub/link/[token]` share links (passwords, expiration, rate limits), public publishing (`/pub/...`), 60-second ISR caching, and SEO rules.
 
 ## Environment Variables
 
