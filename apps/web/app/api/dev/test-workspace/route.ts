@@ -13,6 +13,7 @@ import {
 } from '@nogaps/db';
 import { auth } from '@nogaps/auth';
 import { serializePage, stripMarkdownForExcerpt } from '@nogaps/markdown';
+import { slugify } from '@nogaps/shared';
 import {
   buildWorkspaceGitRepoPath,
   createWorkspaceStorageBackend,
@@ -26,7 +27,7 @@ function isE2EEnabled() {
 }
 
 const memberInputSchema = z.object({
-  email: z.string().email(),
+  email: z.email(),
   name: z.string().min(1).max(100).optional(),
   role: z.enum(['owner', 'admin', 'member', 'guest']).default('member'),
 });
@@ -44,7 +45,7 @@ const spaceInputSchema = z.object({
   members: z
     .array(
       z.object({
-        email: z.string().email(),
+        email: z.email(),
         role: z.enum(['editor', 'viewer']),
       })
     )
@@ -59,7 +60,7 @@ const pageInputSchema = z.object({
   permissions: z
     .array(
       z.object({
-        email: z.string().email(),
+        email: z.email(),
         level: z.enum(['editor', 'viewer']),
       })
     )
@@ -75,15 +76,15 @@ const createTestWorkspaceSchema = z.object({
     .regex(/^[a-z0-9-]+$/)
     .optional(),
   storageBackend: z.enum(['git', 's3']).default('git'),
-  ownerEmail: z.string().email().optional(),
+  ownerEmail: z.email().optional(),
   members: z.array(memberInputSchema).optional(),
   spaces: z.array(spaceInputSchema).optional(),
   pages: z.array(pageInputSchema).optional(),
   pagePermissions: z
     .array(
       z.object({
-        pageId: z.string().uuid(),
-        email: z.string().email(),
+        pageId: z.uuid(),
+        email: z.email(),
         level: z.enum(['editor', 'viewer']),
       })
     )
@@ -119,18 +120,6 @@ async function upsertVerifiedUser(emailRaw: string, name?: string) {
     })
     .returning();
   return created;
-}
-
-function slugifyTitle(title: string): string {
-  return (
-    title
-      .toLowerCase()
-      .trim()
-      .replace(/[^\w\s-]/g, '')
-      .replace(/[\s_]+/g, '-')
-      .replace(/-+/g, '-')
-      .replace(/^-+|-+$/g, '') || 'untitled'
-  );
 }
 
 export async function POST(request: NextRequest) {
@@ -312,7 +301,7 @@ export async function POST(request: NextRequest) {
         );
       }
 
-      const baseSlug = slugifyTitle(p.title);
+      const baseSlug = slugify(p.title) || 'untitled';
       let filePath = `${space.gitPath}/${baseSlug}.md`;
       if (existingPaths.has(filePath)) {
         let counter = 2;

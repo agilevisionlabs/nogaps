@@ -1,21 +1,11 @@
 import { env } from './env';
+import { authorizeCollabDocumentEdit } from './auth';
 import { hkdfSync } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { Server } from '@hocuspocus/server';
 import { jwtVerify } from 'jose';
 import { z } from 'zod';
 import { withWorkspace } from '@nogaps/db';
-import {
-  canPerformAction,
-  hasMinRole,
-  resolveEffectiveLevel,
-} from '@nogaps/permissions';
-import type {
-  PermissionLevel,
-  SpaceRole,
-  SpaceVisibility,
-  WorkspaceRole,
-} from '@nogaps/shared';
 
 const COLLAB_HKDF_INFO = 'nogaps:collab-jwt:v1';
 const COLLAB_JWT_ISSUER = 'nogaps-web';
@@ -29,7 +19,7 @@ const COLLAB_RESET_PURPOSE = 'collab-reset';
 
 const MAX_RESET_BODY_BYTES = 16 * 1024;
 
-const uuidSchema = z.string().uuid();
+const uuidSchema = z.uuid();
 const secretKey = new Uint8Array(
   hkdfSync('sha256', env.AUTH_SECRET, '', COLLAB_HKDF_INFO, 32)
 );
@@ -191,115 +181,13 @@ const server = new Server({
 
     // Re-verify active workspace membership and live edit_page permission
     // via RLS-scoped withWorkspace (never adminDb).
-    const authorized = await withWorkspace(workspaceId, async (db) => {
-      const membership = await db.query.workspaceMembers.findFirst({
-        where: (wm, { and, eq }) =>
-          and(eq(wm.workspaceId, workspaceId), eq(wm.userId, userId)),
-      });
-
-      if (!membership) {
-        return false;
-      }
-
-      const page = await db.query.pages.findFirst({
-        where: (p, { and, eq, isNull }) =>
-          and(
-            eq(p.workspaceId, workspaceId),
-            eq(p.filePath, pagePath),
-            isNull(p.deletedAt)
-          ),
-        with: {
-          space: true,
-        },
-      });
-
-      if (!page || !page.space) {
-        return false;
-      }
-
-      const userRole = membership.role as WorkspaceRole;
-      if (hasMinRole(userRole, 'admin')) {
-        return true;
-      }
-
-      const [spaceMember, userPagePerms] = await Promise.all([
-        db.query.spaceMembers.findFirst({
-          where: (sm, { and, eq }) =>
-            and(
-              eq(sm.workspaceId, workspaceId),
-              eq(sm.spaceId, page.space.id),
-              eq(sm.userId, userId)
-            ),
-        }),
-        db.query.pagePermissions.findMany({
-          where: (pp, { and, eq }) =>
-            and(
-              eq(pp.workspaceId, workspaceId),
-              eq(pp.principalId, userId),
-              eq(pp.principalType, 'user')
-            ),
-        }),
-      ]);
-
-      let pageRole: PermissionLevel | null = null;
-      if (userPagePerms.length > 0) {
-        const permByPageId = new Map<string, PermissionLevel>();
-        for (const perm of userPagePerms) {
-          if (perm.level === 'editor' || perm.level === 'viewer') {
-            permByPageId.set(perm.pageId, perm.level);
-          }
-        }
-
-        const visited = new Set<string>([page.id]);
-        let currentId: string | null = page.id;
-        let currentParentId: string | null = page.parentPageId;
-        let depth = 0;
-
-        while (currentId && depth < 50) {
-          const direct = permByPageId.get(currentId);
-          if (direct === 'editor') {
-            pageRole = 'editor';
-            break;
-          }
-          if (direct === 'viewer' && !pageRole) {
-            pageRole = 'viewer';
-          }
-
-          if (!currentParentId || visited.has(currentParentId)) {
-            break;
-          }
-          visited.add(currentParentId);
-
-          const parent = await db.query.pages.findFirst({
-            where: (p, { and, eq, isNull }) =>
-              and(
-                eq(p.workspaceId, workspaceId),
-                eq(p.id, currentParentId!),
-                isNull(p.deletedAt)
-              ),
-            columns: { id: true, parentPageId: true },
-          });
-
-          if (!parent) {
-            break;
-          }
-          currentId = parent.id;
-          currentParentId = parent.parentPageId;
-          depth += 1;
-        }
-      }
-
-      const effectiveLevel = resolveEffectiveLevel({
-        workspaceRole: userRole,
-        spaceVisibility: (page.space.visibility === 'private'
-          ? 'private'
-          : 'open') as SpaceVisibility,
-        spaceRole: (spaceMember?.role as SpaceRole | undefined) ?? null,
-        pageRole,
-      });
-
-      return canPerformAction(effectiveLevel, 'edit_page');
-    });
+    const authorized = await withWorkspace(workspaceId, (db) =>
+      authorizeCollabDocumentEdit(db, {
+        workspaceId,
+        userId,
+        pagePath,
+      })
+    );
 
     if (!authorized) {
       throw new Error('User is not authorized to edit this document');

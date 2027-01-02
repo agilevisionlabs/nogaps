@@ -5,7 +5,7 @@ import { jsonOk, jsonError } from '@/server/api-response';
 import { hasMinRole } from '@nogaps/permissions';
 import { rotateWebhookSecret } from '@/server/webhooks';
 
-const uuidSchema = z.string().uuid();
+const uuidSchema = z.uuid();
 
 export async function POST(
   request: NextRequest,

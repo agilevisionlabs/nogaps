@@ -21,9 +21,7 @@ export interface CommentReactionSummary {
 
 export const commentRouter = router({
   list: workspaceProcedure
-    .input(
-      z.object({ workspaceId: z.string().uuid(), pageId: z.string().uuid() })
-    )
+    .input(z.object({ workspaceId: z.uuid(), pageId: z.uuid() }))
     .query(async ({ ctx, input }) => {
       const userRole = ctx.membership.role as WorkspaceRole;
       const currentUserId = ctx.user?.id ?? '';
@@ -118,7 +116,7 @@ export const commentRouter = router({
     }),
 
   create: workspaceProcedure
-    .input(createCommentSchema.extend({ workspaceId: z.string().uuid() }))
+    .input(createCommentSchema.extend({ workspaceId: z.uuid() }))
     .mutation(async ({ ctx, input }) => {
       const userRole = ctx.membership.role as WorkspaceRole;
       const userId = ctx.user?.id;
@@ -205,8 +203,8 @@ export const commentRouter = router({
   update: workspaceProcedure
     .input(
       z.object({
-        workspaceId: z.string().uuid(),
-        commentId: z.string().uuid(),
+        workspaceId: z.uuid(),
+        commentId: z.uuid(),
         body: z.string().min(1).max(10000),
       })
     )
@@ -274,9 +272,7 @@ export const commentRouter = router({
     }),
 
   delete: workspaceProcedure
-    .input(
-      z.object({ workspaceId: z.string().uuid(), commentId: z.string().uuid() })
-    )
+    .input(z.object({ workspaceId: z.uuid(), commentId: z.uuid() }))
     .mutation(async ({ ctx, input }) => {
       const userRole = ctx.membership.role as WorkspaceRole;
       const userId = ctx.user?.id;
@@ -379,9 +375,7 @@ export const commentRouter = router({
     }),
 
   resolve: workspaceProcedure
-    .input(
-      z.object({ workspaceId: z.string().uuid(), commentId: z.string().uuid() })
-    )
+    .input(z.object({ workspaceId: z.uuid(), commentId: z.uuid() }))
     .mutation(async ({ ctx, input }) => {
       const userRole = ctx.membership.role as WorkspaceRole;
       const userId = ctx.user?.id;
@@ -462,9 +456,7 @@ export const commentRouter = router({
     }),
 
   reopen: workspaceProcedure
-    .input(
-      z.object({ workspaceId: z.string().uuid(), commentId: z.string().uuid() })
-    )
+    .input(z.object({ workspaceId: z.uuid(), commentId: z.uuid() }))
     .mutation(async ({ ctx, input }) => {
       const userRole = ctx.membership.role as WorkspaceRole;
       const userId = ctx.user?.id;
@@ -539,8 +531,8 @@ export const commentRouter = router({
   addReaction: workspaceProcedure
     .input(
       z.object({
-        workspaceId: z.string().uuid(),
-        commentId: z.string().uuid(),
+        workspaceId: z.uuid(),
+        commentId: z.uuid(),
         emoji: z.string().min(1).max(32),
       })
     )
@@ -618,8 +610,8 @@ export const commentRouter = router({
   removeReaction: workspaceProcedure
     .input(
       z.object({
-        workspaceId: z.string().uuid(),
-        commentId: z.string().uuid(),
+        workspaceId: z.uuid(),
+        commentId: z.uuid(),
         emoji: z.string().min(1).max(32),
       })
     )

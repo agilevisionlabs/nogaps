@@ -37,13 +37,8 @@ export function registerPageTools(server: McpServer) {
       description:
         'List all accessible pages in the current workspace, optionally filtered by space. Returns metadata only — use get_page for content.',
       inputSchema: z.object({
-        spaceId: z
-          .string()
-          .uuid()
-          .optional()
-          .describe('Filter to pages in this space'),
+        spaceId: z.uuid().optional().describe('Filter to pages in this space'),
         parentPageId: z
-          .string()
           .uuid()
           .optional()
           .describe('Filter to direct children of this parent page'),
@@ -102,7 +97,7 @@ export function registerPageTools(server: McpServer) {
       description:
         'Fetch a single page including its full markdown content and frontmatter.',
       inputSchema: z.object({
-        id: z.string().uuid(),
+        id: z.uuid(),
       }),
       annotations: { readOnlyHint: true },
     },
@@ -166,8 +161,8 @@ export function registerPageTools(server: McpServer) {
         'Create a new page in the given space, optionally as a child of an existing page.',
       inputSchema: z.object({
         title: z.string().min(1).max(200),
-        spaceId: z.string().uuid(),
-        parentPageId: z.string().uuid().optional(),
+        spaceId: z.uuid(),
+        parentPageId: z.uuid().optional(),
         content: z.string().max(2_000_000).default(''),
       }),
     },
@@ -290,7 +285,7 @@ export function registerPageTools(server: McpServer) {
       description:
         'Update a page title and/or replace its full markdown content.',
       inputSchema: z.object({
-        id: z.string().uuid(),
+        id: z.uuid(),
         title: z.string().min(1).max(200).optional(),
         content: z
           .string()
@@ -403,7 +398,7 @@ export function registerPageTools(server: McpServer) {
       description:
         'Apply one or more targeted exact-text replacements to a page without rewriting the full markdown body. Prefer this over update_page when editing specific sections or table rows. Fails atomically if any oldText is missing or ambiguous.',
       inputSchema: z.object({
-        id: z.string().uuid(),
+        id: z.uuid(),
         edits: z
           .array(
             z.object({
@@ -546,7 +541,7 @@ export function registerPageTools(server: McpServer) {
     {
       title: 'Delete page',
       description: 'Soft-delete a page. The page can be restored via the UI.',
-      inputSchema: z.object({ id: z.string().uuid() }),
+      inputSchema: z.object({ id: z.uuid() }),
       annotations: { destructiveHint: true },
     },
     async ({ id }, { http }) =>

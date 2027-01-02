@@ -7,7 +7,7 @@ import { requirePageAccessById } from '@/server/access';
 import { toNextErrorResponse } from '@/server/http-error';
 import { comments } from '@nogaps/db';
 
-const uuidSchema = z.string().uuid();
+const uuidSchema = z.uuid();
 
 export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
@@ -49,10 +49,10 @@ export async function GET(request: NextRequest) {
 }
 
 const createSchema = z.object({
-  pageId: z.string().uuid(),
+  pageId: z.uuid(),
   body: z.string().min(1).max(10000),
   blockId: z.string().optional(),
-  parentId: z.string().uuid().optional(),
+  parentId: z.uuid().optional(),
 });
 
 export async function POST(request: NextRequest) {
