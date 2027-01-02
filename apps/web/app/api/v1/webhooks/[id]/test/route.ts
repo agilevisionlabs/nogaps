@@ -1,6 +1,6 @@
 import { type NextRequest } from 'next/server';
 import { z } from 'zod';
-import { withApiWorkspace } from '@/server/api-auth';
+import { requireApiAuth } from '@/server/api-auth';
 import { jsonOk, jsonError } from '@/server/api-response';
 import { hasMinRole } from '@nogaps/permissions';
 import { testWebhookEndpoint } from '@/server/webhooks';
@@ -16,20 +16,21 @@ export async function POST(
     return jsonError('Invalid webhook ID', 400);
   }
 
-  return withApiWorkspace(request, async (_db, ctx) => {
-    if (!hasMinRole(ctx.userRole, 'admin')) {
-      return jsonError('Admin role required', 403);
-    }
+  const ctx = await requireApiAuth(request);
+  if (ctx instanceof Response) return ctx;
 
-    try {
-      const result = await testWebhookEndpoint(id, ctx.workspaceId);
-      return jsonOk(result);
-    } catch (err) {
-      const message = err instanceof Error ? err.message : 'Test failed';
-      return jsonError(
-        message,
-        message === 'Webhook endpoint not found' ? 404 : 400
-      );
-    }
-  });
+  if (!hasMinRole(ctx.userRole, 'admin')) {
+    return jsonError('Admin role required', 403);
+  }
+
+  try {
+    const result = await testWebhookEndpoint(id, ctx.workspaceId);
+    return jsonOk(result);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Test failed';
+    return jsonError(
+      message,
+      message === 'Webhook endpoint not found' ? 404 : 400
+    );
+  }
 }
