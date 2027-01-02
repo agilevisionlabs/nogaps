@@ -235,7 +235,7 @@ export const workspaceRouter = router({
 
   // ─── Batched sidebar bootstrap (workspace + spaces + grouped pages) ────
   bootstrap: workspaceProcedure
-    .input(z.object({ workspaceId: z.string().uuid() }))
+    .input(z.object({ workspaceId: z.uuid() }))
     .query(async ({ ctx }) => {
       const userId = ctx.user!.id!;
       const userRole = ctx.membership.role as WorkspaceRole;
@@ -343,7 +343,7 @@ export const workspaceRouter = router({
   update: workspaceProcedure
     .input(
       z.object({
-        workspaceId: z.string().uuid(),
+        workspaceId: z.uuid(),
         name: z.string().min(1).max(100).optional(),
         icon: z.string().optional(),
       })
@@ -375,7 +375,7 @@ export const workspaceRouter = router({
 
   // ─── List all members of the workspace ─────────────────────────────────
   members: workspaceProcedure
-    .input(z.object({ workspaceId: z.string().uuid() }))
+    .input(z.object({ workspaceId: z.uuid() }))
     .query(async ({ ctx }) => {
       if ((ctx.membership.role as WorkspaceRole) === 'guest') {
         throw new TRPCError({
@@ -413,7 +413,7 @@ export const workspaceRouter = router({
   invite: workspaceProcedure
     .input(
       inviteMemberSchema.extend({
-        workspaceId: z.string().uuid(),
+        workspaceId: z.uuid(),
         replaceExisting: z.boolean().default(false),
       })
     )
@@ -529,7 +529,7 @@ export const workspaceRouter = router({
 
   // ─── List pending invitations for the workspace ────────────────────────
   listInvitations: workspaceProcedure
-    .input(z.object({ workspaceId: z.string().uuid() }))
+    .input(z.object({ workspaceId: z.uuid() }))
     .query(async ({ ctx }) => {
       if (!hasMinRole(ctx.membership.role as WorkspaceRole, 'admin')) {
         throw new TRPCError({
@@ -579,8 +579,8 @@ export const workspaceRouter = router({
   regenerateInvitation: workspaceProcedure
     .input(
       z.object({
-        workspaceId: z.string().uuid(),
-        invitationId: z.string().uuid(),
+        workspaceId: z.uuid(),
+        invitationId: z.uuid(),
       })
     )
     .mutation(async ({ ctx, input }) => {
@@ -640,8 +640,8 @@ export const workspaceRouter = router({
   revokeInvitation: workspaceProcedure
     .input(
       z.object({
-        workspaceId: z.string().uuid(),
-        invitationId: z.string().uuid(),
+        workspaceId: z.uuid(),
+        invitationId: z.uuid(),
       })
     )
     .mutation(async ({ ctx, input }) => {
@@ -948,7 +948,7 @@ export const workspaceRouter = router({
 
   // ─── Accept a workspace invitation by ID (for authenticated dashboard) ──
   acceptInviteById: protectedProcedure
-    .input(z.object({ invitationId: z.string().uuid() }))
+    .input(z.object({ invitationId: z.uuid() }))
     .mutation(async ({ ctx, input }) => {
       const userId = ctx.user?.id;
       if (!userId) {
@@ -1070,8 +1070,8 @@ export const workspaceRouter = router({
   updateMemberRole: workspaceProcedure
     .input(
       z.object({
-        workspaceId: z.string().uuid(),
-        userId: z.string().uuid(),
+        workspaceId: z.uuid(),
+        userId: z.uuid(),
         role: z.enum(['admin', 'member', 'guest']),
       })
     )
@@ -1143,8 +1143,8 @@ export const workspaceRouter = router({
   removeMember: workspaceProcedure
     .input(
       z.object({
-        workspaceId: z.string().uuid(),
-        userId: z.string().uuid(),
+        workspaceId: z.uuid(),
+        userId: z.uuid(),
       })
     )
     .mutation(async ({ ctx, input }) => {

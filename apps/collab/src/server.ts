@@ -19,7 +19,7 @@ const COLLAB_RESET_PURPOSE = 'collab-reset';
 
 const MAX_RESET_BODY_BYTES = 16 * 1024;
 
-const uuidSchema = z.string().uuid();
+const uuidSchema = z.uuid();
 const secretKey = new Uint8Array(
   hkdfSync('sha256', env.AUTH_SECRET, '', COLLAB_HKDF_INFO, 32)
 );

@@ -169,9 +169,7 @@ function getActor(
 
 export const pageRouter = router({
   list: workspaceProcedure
-    .input(
-      z.object({ workspaceId: z.string().uuid(), spaceId: z.string().uuid() })
-    )
+    .input(z.object({ workspaceId: z.uuid(), spaceId: z.uuid() }))
     .query(async ({ ctx, input }) => {
       const userRole = ctx.membership.role as WorkspaceRole;
       const { space, hasFullSpaceAccess, grantedPageIds } =
@@ -210,9 +208,7 @@ export const pageRouter = router({
     }),
 
   get: workspaceProcedure
-    .input(
-      z.object({ workspaceId: z.string().uuid(), pageId: z.string().uuid() })
-    )
+    .input(z.object({ workspaceId: z.uuid(), pageId: z.uuid() }))
     .query(async ({ ctx, input }) => {
       const userRole = ctx.membership.role as WorkspaceRole;
       const { page, effectiveLevel } = await requirePageAccessById({
@@ -245,7 +241,7 @@ export const pageRouter = router({
     }),
 
   getByPath: workspaceProcedure
-    .input(z.object({ workspaceId: z.string().uuid(), filePath: z.string() }))
+    .input(z.object({ workspaceId: z.uuid(), filePath: z.string() }))
     .query(async ({ ctx, input }) => {
       const userRole = ctx.membership.role as WorkspaceRole;
       const userId = ctx.user!.id!;
@@ -540,8 +536,8 @@ export const pageRouter = router({
   getFilePathById: workspaceProcedure
     .input(
       z.object({
-        workspaceId: z.string().uuid(),
-        pageId: z.string().uuid(),
+        workspaceId: z.uuid(),
+        pageId: z.uuid(),
       })
     )
     .query(async ({ ctx, input }) => {
@@ -559,10 +555,10 @@ export const pageRouter = router({
   searchByTitle: workspaceProcedure
     .input(
       z.object({
-        workspaceId: z.string().uuid(),
+        workspaceId: z.uuid(),
         query: z.string().max(200),
         limit: z.number().int().min(1).max(20).default(10),
-        excludePageId: z.string().uuid().optional(),
+        excludePageId: z.uuid().optional(),
       })
     )
     .query(async ({ ctx, input }) => {
@@ -611,7 +607,7 @@ export const pageRouter = router({
     }),
 
   create: workspaceProcedure
-    .input(createPageSchema.extend({ workspaceId: z.string().uuid() }))
+    .input(createPageSchema.extend({ workspaceId: z.uuid() }))
     .mutation(async ({ ctx, input }) => {
       const userRole = ctx.membership.role as WorkspaceRole;
       const actor = getActor(ctx.user);
@@ -734,8 +730,8 @@ export const pageRouter = router({
   update: workspaceProcedure
     .input(
       z
-        .object({ workspaceId: z.string().uuid(), pageId: z.string().uuid() })
-        .merge(updatePageSchema)
+        .object({ workspaceId: z.uuid(), pageId: z.uuid() })
+        .extend(updatePageSchema.shape)
     )
     .mutation(async ({ ctx, input }) => {
       const userRole = ctx.membership.role as WorkspaceRole;
@@ -897,9 +893,7 @@ export const pageRouter = router({
     }),
 
   delete: workspaceProcedure
-    .input(
-      z.object({ workspaceId: z.string().uuid(), pageId: z.string().uuid() })
-    )
+    .input(z.object({ workspaceId: z.uuid(), pageId: z.uuid() }))
     .mutation(async ({ ctx, input }) => {
       const userRole = ctx.membership.role as WorkspaceRole;
       const actor = getActor(ctx.user);
@@ -961,10 +955,10 @@ export const pageRouter = router({
   move: workspaceProcedure
     .input(
       z.object({
-        workspaceId: z.string().uuid(),
-        pageId: z.string().uuid(),
-        parentPageId: z.string().uuid().nullable().optional(),
-        spaceId: z.string().uuid().optional(),
+        workspaceId: z.uuid(),
+        pageId: z.uuid(),
+        parentPageId: z.uuid().nullable().optional(),
+        spaceId: z.uuid().optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {
@@ -1303,8 +1297,8 @@ export const pageRouter = router({
   history: workspaceProcedure
     .input(
       z.object({
-        workspaceId: z.string().uuid(),
-        pageId: z.string().uuid(),
+        workspaceId: z.uuid(),
+        pageId: z.uuid(),
         limit: z.number().int().min(1).max(100).optional(),
         offset: z.number().int().min(0).optional(),
       })
@@ -1330,8 +1324,8 @@ export const pageRouter = router({
   historyContent: workspaceProcedure
     .input(
       z.object({
-        workspaceId: z.string().uuid(),
-        pageId: z.string().uuid(),
+        workspaceId: z.uuid(),
+        pageId: z.uuid(),
         revisionId: z
           .string()
           .min(1)
@@ -1365,8 +1359,8 @@ export const pageRouter = router({
   restore: workspaceProcedure
     .input(
       z.object({
-        workspaceId: z.string().uuid(),
-        pageId: z.string().uuid(),
+        workspaceId: z.uuid(),
+        pageId: z.uuid(),
         revisionId: z
           .string()
           .min(1)
@@ -1436,8 +1430,8 @@ export const pageRouter = router({
   reorder: workspaceProcedure
     .input(
       z.object({
-        workspaceId: z.string().uuid(),
-        pageIds: z.array(z.string().uuid()).max(500),
+        workspaceId: z.uuid(),
+        pageIds: z.array(z.uuid()).max(500),
       })
     )
     .mutation(async ({ ctx, input }) => {

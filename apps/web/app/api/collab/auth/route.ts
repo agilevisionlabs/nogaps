@@ -17,7 +17,7 @@ const COLLAB_JWT_ISSUER = 'nogaps-web';
 const COLLAB_JWT_AUDIENCE = 'nogaps-collab';
 const COLLAB_JWT_PURPOSE = 'collab';
 
-const uuidSchema = z.string().uuid();
+const uuidSchema = z.uuid();
 const collabAuthBodySchema = z.object({
   workspaceId: uuidSchema,
   pagePath: z.string().min(1).max(1000),
