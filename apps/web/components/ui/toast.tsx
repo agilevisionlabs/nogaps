@@ -1,17 +1,71 @@
 'use client';
 
-import { useEffect, useSyncExternalStore } from 'react';
+import React, { useEffect, useRef, useSyncExternalStore } from 'react';
 import { AlertCircle, CheckCircle2, Info, Loader2, X } from 'lucide-react';
 import {
   dismissLatestToast,
   dismissToast,
   getToastsSnapshot,
+  pauseToast,
+  resumeToast,
   subscribeToasts,
   type ToastItem,
   type ToastVariant,
 } from '@/lib/toast-store';
 
 const EMPTY_TOASTS: readonly ToastItem[] = [];
+
+export const OPEN_OVERLAY_SELECTOR = [
+  '[role="dialog"]',
+  '[role="alertdialog"]',
+  '[role="menu"]',
+  '[role="listbox"]',
+  '[aria-modal="true"]',
+  'dialog[open]',
+  '[data-radix-popper-content-wrapper]',
+].join(', ');
+
+export interface ToastKeyDownEventLike {
+  key: string;
+  defaultPrevented: boolean;
+}
+
+export interface OverlayQueryDocumentLike {
+  querySelector: (selectors: string) => unknown;
+}
+
+export function hasOpenOverlay(
+  doc: OverlayQueryDocumentLike | undefined = typeof document !== 'undefined'
+    ? document
+    : undefined
+): boolean {
+  if (!doc) return false;
+  if (doc.querySelector(OPEN_OVERLAY_SELECTOR)) {
+    return true;
+  }
+  try {
+    return Boolean(doc.querySelector(':popover-open'));
+  } catch {
+    return false;
+  }
+}
+
+export function handleToastKeyDown(
+  event: ToastKeyDownEventLike,
+  options?: {
+    dismissLatest?: () => void;
+    doc?: OverlayQueryDocumentLike;
+  }
+): boolean {
+  if (event.key !== 'Escape' || event.defaultPrevented) {
+    return false;
+  }
+  if (hasOpenOverlay(options?.doc)) {
+    return false;
+  }
+  (options?.dismissLatest ?? dismissLatestToast)();
+  return true;
+}
 
 const VARIANT_STYLES: Record<
   ToastVariant,
@@ -53,15 +107,40 @@ function ToastIcon({ variant }: { variant: ToastVariant }) {
   }
 }
 
-function ToastCard({ item }: { item: ToastItem }) {
+export function ToastCard({ item }: { item: ToastItem }) {
   const { accentBorder } = VARIANT_STYLES[item.variant];
   const isError = item.variant === 'error';
+  const isHoveredRef = useRef(false);
+  const isFocusedRef = useRef(false);
 
   return (
+    // eslint-disable-next-line jsx-a11y/no-static-element-interactions -- pauses auto-dismiss on hover/focus per WCAG 2.2 SC 2.2.1
     <div
       role={isError ? 'alert' : 'status'}
       aria-live={isError ? 'assertive' : 'polite'}
       aria-atomic="true"
+      onMouseEnter={() => {
+        isHoveredRef.current = true;
+        pauseToast(item.id);
+      }}
+      onMouseLeave={() => {
+        isHoveredRef.current = false;
+        if (!isFocusedRef.current) {
+          resumeToast(item.id);
+        }
+      }}
+      onFocus={() => {
+        isFocusedRef.current = true;
+        pauseToast(item.id);
+      }}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+          isFocusedRef.current = false;
+          if (!isHoveredRef.current) {
+            resumeToast(item.id);
+          }
+        }
+      }}
       className={`pointer-events-auto flex w-full items-start gap-3 rounded-xl border border-[var(--border-mid)] border-l-4 ${accentBorder} bg-[var(--bg-primary)] p-4 shadow-[0_8px_24px_rgba(31,30,28,0.08)] dark:shadow-[0_8px_24px_rgba(0,0,0,0.35)]`}
     >
       <ToastIcon variant={item.variant} />
@@ -74,7 +153,7 @@ function ToastCard({ item }: { item: ToastItem }) {
             type="button"
             onClick={() => dismissToast(item.id)}
             aria-label="Close notification"
-            className="-mr-1 -mt-0.5 rounded-lg p-0.5 text-[var(--text-tertiary)] transition-colors hover:bg-[var(--bg-secondary)] hover:text-[var(--text-primary)]"
+            className="-mr-1 -mt-1 inline-flex min-h-6 min-w-6 shrink-0 items-center justify-center rounded-lg p-1 text-[var(--text-tertiary)] transition-colors hover:bg-[var(--bg-secondary)] hover:text-[var(--text-primary)]"
           >
             <X className="h-4 w-4" aria-hidden="true" />
           </button>
@@ -118,9 +197,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (items.length === 0) return;
     function handleKeyDown(event: KeyboardEvent) {
-      if (event.key === 'Escape') {
-        dismissLatestToast();
-      }
+      handleToastKeyDown(event);
     }
     window.addEventListener('keydown', handleKeyDown);
     return () => {
@@ -132,6 +209,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
     <>
       {children}
       <div
+        role="region"
         aria-label="Notifications"
         className="pointer-events-none fixed bottom-6 right-6 z-50 flex w-[min(380px,calc(100vw-2rem))] flex-col gap-2.5"
       >
