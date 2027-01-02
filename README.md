@@ -17,6 +17,16 @@
 
 ---
 
+## User Documentation
+
+New to NoGaps? Start with the [User Documentation Hub](./docs/index.md) or jump directly to a task-oriented guide:
+
+- [Getting Started](./docs/guides/getting-started.md) — Sign in at `/login`, select a workspace on `/dashboard`, and create your first page.
+- [Spaces and Navigation](./docs/guides/spaces-and-navigation.md) — Open and private spaces, drag-and-drop page tree reordering, and the `Cmd+K` / `Ctrl+K` command palette.
+- [Editor and Markdown](./docs/guides/editor-and-markdown.md) — All 11 slash commands, `[[` internal page links, image uploads (up to 25 MiB) and layout controls, 16 code block languages, Mermaid diagrams, and table hover menus.
+- [Collaboration and Comments](./docs/guides/collaboration-and-comments.md) — Real-time Yjs multi-user editing and docked or inline threaded comments.
+- [Version History and Export](./docs/guides/version-history-and-export.md) — Revision diff, preview, and restore plus workspace and space ZIP exports.
+
 ## Features
 
 - **Markdown-first WYSIWYG editor** — Built on [Milkdown](https://milkdown.dev/) (ProseMirror, CommonMark + GFM), with Markdown shortcuts, interactive tables, Mermaid diagrams, slash commands, and portable page/attachment links.
