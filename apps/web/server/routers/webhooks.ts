@@ -16,7 +16,7 @@ import {
 
 export const webhooksRouter = router({
   list: workspaceProcedure
-    .input(z.object({ workspaceId: z.string().uuid() }))
+    .input(z.object({ workspaceId: z.uuid() }))
     .query(async ({ ctx }) => {
       if (!hasMinRole(ctx.membership.role as WorkspaceRole, 'admin')) {
         throw new TRPCError({
@@ -33,8 +33,8 @@ export const webhooksRouter = router({
   create: workspaceProcedure
     .input(
       z.object({
-        workspaceId: z.string().uuid(),
-        url: z.string().url(),
+        workspaceId: z.uuid(),
+        url: z.url(),
         events: z.array(z.string()).min(1),
         description: z.string().max(200).optional(),
       })
@@ -48,14 +48,12 @@ export const webhooksRouter = router({
       }
 
       try {
-        return await withWorkspace(ctx.workspace.id, (db) =>
-          createWebhookEndpoint(db, {
-            workspaceId: ctx.workspace.id,
-            url: input.url,
-            events: input.events as WebhookEventType[],
-            description: input.description,
-          })
-        );
+        return await createWebhookEndpoint({
+          workspaceId: ctx.workspace.id,
+          url: input.url,
+          events: input.events as WebhookEventType[],
+          description: input.description,
+        });
       } catch (err) {
         if (err instanceof TRPCError) throw err;
         throw new TRPCError({
@@ -71,9 +69,9 @@ export const webhooksRouter = router({
   update: workspaceProcedure
     .input(
       z.object({
-        workspaceId: z.string().uuid(),
-        endpointId: z.string().uuid(),
-        url: z.string().url().optional(),
+        workspaceId: z.uuid(),
+        endpointId: z.uuid(),
+        url: z.url().optional(),
         events: z.array(z.string()).min(1).optional(),
         description: z.string().max(200).optional(),
         enabled: z.boolean().optional(),
@@ -90,14 +88,12 @@ export const webhooksRouter = router({
       const { endpointId, workspaceId: _workspaceId, ...updates } = input;
       let updated: boolean;
       try {
-        updated = await withWorkspace(ctx.workspace.id, (db) =>
-          updateWebhookEndpoint(db, ctx.workspace.id, endpointId, {
-            url: updates.url,
-            events: updates.events as WebhookEventType[] | undefined,
-            description: updates.description,
-            enabled: updates.enabled,
-          })
-        );
+        updated = await updateWebhookEndpoint(ctx.workspace.id, endpointId, {
+          url: updates.url,
+          events: updates.events as WebhookEventType[] | undefined,
+          description: updates.description,
+          enabled: updates.enabled,
+        });
       } catch (err) {
         if (err instanceof TRPCError) throw err;
         throw new TRPCError({
@@ -120,8 +116,8 @@ export const webhooksRouter = router({
   delete: workspaceProcedure
     .input(
       z.object({
-        workspaceId: z.string().uuid(),
-        endpointId: z.string().uuid(),
+        workspaceId: z.uuid(),
+        endpointId: z.uuid(),
       })
     )
     .mutation(async ({ ctx, input }) => {
@@ -147,8 +143,8 @@ export const webhooksRouter = router({
   rotateSecret: workspaceProcedure
     .input(
       z.object({
-        workspaceId: z.string().uuid(),
-        endpointId: z.string().uuid(),
+        workspaceId: z.uuid(),
+        endpointId: z.uuid(),
       })
     )
     .mutation(async ({ ctx, input }) => {
@@ -174,8 +170,8 @@ export const webhooksRouter = router({
   listDeliveries: workspaceProcedure
     .input(
       z.object({
-        workspaceId: z.string().uuid(),
-        endpointId: z.string().uuid(),
+        workspaceId: z.uuid(),
+        endpointId: z.uuid(),
         limit: z.number().int().min(1).max(100).default(20),
       })
     )
@@ -207,8 +203,8 @@ export const webhooksRouter = router({
   test: workspaceProcedure
     .input(
       z.object({
-        workspaceId: z.string().uuid(),
-        endpointId: z.string().uuid(),
+        workspaceId: z.uuid(),
+        endpointId: z.uuid(),
       })
     )
     .mutation(async ({ ctx, input }) => {

@@ -13,7 +13,7 @@ import {
 
 export const apiKeysRouter = router({
   list: workspaceProcedure
-    .input(z.object({ workspaceId: z.string().uuid() }))
+    .input(z.object({ workspaceId: z.uuid() }))
     .query(async ({ ctx }) => {
       if (!hasMinRole(ctx.membership.role as WorkspaceRole, 'admin')) {
         throw new TRPCError({
@@ -30,9 +30,9 @@ export const apiKeysRouter = router({
   create: workspaceProcedure
     .input(
       z.object({
-        workspaceId: z.string().uuid(),
+        workspaceId: z.uuid(),
         name: z.string().min(1).max(100),
-        expiresAt: z.string().datetime().nullable().optional(),
+        expiresAt: z.iso.datetime().nullable().optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {
@@ -56,8 +56,8 @@ export const apiKeysRouter = router({
   revoke: workspaceProcedure
     .input(
       z.object({
-        workspaceId: z.string().uuid(),
-        keyId: z.string().uuid(),
+        workspaceId: z.uuid(),
+        keyId: z.uuid(),
       })
     )
     .mutation(async ({ ctx, input }) => {
@@ -83,8 +83,8 @@ export const apiKeysRouter = router({
   delete: workspaceProcedure
     .input(
       z.object({
-        workspaceId: z.string().uuid(),
-        keyId: z.string().uuid(),
+        workspaceId: z.uuid(),
+        keyId: z.uuid(),
       })
     )
     .mutation(async ({ ctx, input }) => {

@@ -30,7 +30,7 @@ import { listAccessibleSpaces, requireSpaceNavigationAccess } from '../access';
 export const spaceRouter = router({
   // ─── List accessible spaces ───────────────────────────────────────────
   list: workspaceProcedure
-    .input(z.object({ workspaceId: z.string().uuid() }))
+    .input(z.object({ workspaceId: z.uuid() }))
     .query(async ({ ctx }) => {
       const userRole = ctx.membership.role as WorkspaceRole;
       const userId = ctx.user!.id!;
@@ -111,7 +111,7 @@ export const spaceRouter = router({
   getBySlug: workspaceProcedure
     .input(
       z.object({
-        workspaceId: z.string().uuid(),
+        workspaceId: z.uuid(),
         slug: z.string(),
       })
     )
@@ -174,7 +174,7 @@ export const spaceRouter = router({
   create: workspaceProcedure
     .input(
       createSpaceSchema.extend({
-        workspaceId: z.string().uuid(),
+        workspaceId: z.uuid(),
       })
     )
     .mutation(async ({ ctx, input }) => {
@@ -288,8 +288,8 @@ export const spaceRouter = router({
   update: workspaceProcedure
     .input(
       z.object({
-        workspaceId: z.string().uuid(),
-        spaceId: z.string().uuid(),
+        workspaceId: z.uuid(),
+        spaceId: z.uuid(),
         name: z.string().trim().min(1).max(100).optional(),
         icon: z.string().max(32).nullable().optional(),
         description: z.string().max(500).nullable().optional(),
@@ -387,8 +387,8 @@ export const spaceRouter = router({
   delete: workspaceProcedure
     .input(
       z.object({
-        workspaceId: z.string().uuid(),
-        spaceId: z.string().uuid(),
+        workspaceId: z.uuid(),
+        spaceId: z.uuid(),
       })
     )
     .mutation(async ({ ctx, input }) => {
@@ -436,8 +436,8 @@ export const spaceRouter = router({
   reorder: workspaceProcedure
     .input(
       z.object({
-        workspaceId: z.string().uuid(),
-        spaceIds: z.array(z.string().uuid()).max(200),
+        workspaceId: z.uuid(),
+        spaceIds: z.array(z.uuid()).max(200),
       })
     )
     .mutation(async ({ ctx, input }) => {
@@ -472,8 +472,8 @@ export const spaceRouter = router({
   listMembers: workspaceProcedure
     .input(
       z.object({
-        workspaceId: z.string().uuid(),
-        spaceId: z.string().uuid(),
+        workspaceId: z.uuid(),
+        spaceId: z.uuid(),
       })
     )
     .query(async ({ ctx, input }) => {
@@ -526,9 +526,9 @@ export const spaceRouter = router({
   addMember: workspaceProcedure
     .input(
       z.object({
-        workspaceId: z.string().uuid(),
-        spaceId: z.string().uuid(),
-        userId: z.string().uuid(),
+        workspaceId: z.uuid(),
+        spaceId: z.uuid(),
+        userId: z.uuid(),
         role: z.enum(['editor', 'viewer']),
       })
     )
@@ -597,9 +597,9 @@ export const spaceRouter = router({
   removeMember: workspaceProcedure
     .input(
       z.object({
-        workspaceId: z.string().uuid(),
-        spaceId: z.string().uuid(),
-        userId: z.string().uuid(),
+        workspaceId: z.uuid(),
+        spaceId: z.uuid(),
+        userId: z.uuid(),
       })
     )
     .mutation(async ({ ctx, input }) => {

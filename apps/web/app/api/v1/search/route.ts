@@ -6,7 +6,7 @@ import { jsonOk, jsonError } from '@/server/api-response';
 import { buildAccessiblePagesFilter } from '@/server/access';
 import { pages } from '@nogaps/db';
 
-const uuidSchema = z.string().uuid();
+const uuidSchema = z.uuid();
 
 export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
