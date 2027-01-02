@@ -6,6 +6,7 @@ import { formatTrpcError } from '@/lib/format-error';
 import { cn } from '@/lib/cn';
 import { toast } from '@/lib/toast-store';
 import { FormField } from '@/components/ui/form-field';
+import { handleCommentTextareaKeyDown } from './comment-keyboard';
 import {
   Trash2,
   CheckCircle2,
@@ -270,9 +271,8 @@ export const CommentThread = memo(function CommentThread({
     },
   });
 
-  function handleReply(e: React.FormEvent) {
-    e.preventDefault();
-    if (!replyBody.trim() || isDeleted) return;
+  function submitReply() {
+    if (!replyBody.trim() || isDeleted || createComment.isPending) return;
     createComment.mutate({
       workspaceId,
       pageId: comment.pageId,
@@ -281,14 +281,35 @@ export const CommentThread = memo(function CommentThread({
     });
   }
 
-  function handleEditSubmit(e: React.FormEvent) {
+  function cancelReply() {
+    setShowReplyForm(false);
+    setReplyBody('');
+    createComment.reset();
+  }
+
+  function handleReply(e: React.FormEvent) {
     e.preventDefault();
-    if (!editBody.trim() || isDeleted) return;
+    submitReply();
+  }
+
+  function submitEdit() {
+    if (!editBody.trim() || isDeleted || updateComment.isPending) return;
     updateComment.mutate({
       workspaceId,
       commentId: comment.id,
       body: editBody.trim(),
     });
+  }
+
+  function cancelEdit() {
+    setIsEditing(false);
+    setEditBody(comment.body);
+    updateComment.reset();
+  }
+
+  function handleEditSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    submitEdit();
   }
 
   function handleToggleReaction(emoji: string, reactedByMe: boolean) {
@@ -369,6 +390,14 @@ export const CommentThread = memo(function CommentThread({
                     ref={editTextareaRef}
                     value={editBody}
                     onChange={(e) => setEditBody(e.target.value)}
+                    onKeyDown={(e) =>
+                      handleCommentTextareaKeyDown(e, {
+                        value: editBody,
+                        isPending: updateComment.isPending,
+                        onSubmit: submitEdit,
+                        onCancel: cancelEdit,
+                      })
+                    }
                     rows={2}
                     className="block w-full rounded-md border px-3 py-2 text-sm shadow-sm focus:outline-none focus:ring-1"
                     style={{
@@ -390,10 +419,7 @@ export const CommentThread = memo(function CommentThread({
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    setIsEditing(false);
-                    setEditBody(comment.body);
-                  }}
+                  onClick={cancelEdit}
                   className="rounded-md px-3 py-1 text-xs"
                   style={{ color: 'var(--text-tertiary)' }}
                 >
@@ -620,6 +646,14 @@ export const CommentThread = memo(function CommentThread({
                 ref={replyTextareaRef}
                 value={replyBody}
                 onChange={(e) => setReplyBody(e.target.value)}
+                onKeyDown={(e) =>
+                  handleCommentTextareaKeyDown(e, {
+                    value: replyBody,
+                    isPending: createComment.isPending,
+                    onSubmit: submitReply,
+                    onCancel: cancelReply,
+                  })
+                }
                 placeholder="Write a reply..."
                 rows={2}
                 className="block w-full rounded-md border px-3 py-2 text-sm shadow-sm focus:outline-none focus:ring-1"
@@ -646,10 +680,7 @@ export const CommentThread = memo(function CommentThread({
             </button>
             <button
               type="button"
-              onClick={() => {
-                setShowReplyForm(false);
-                setReplyBody('');
-              }}
+              onClick={cancelReply}
               className="rounded-md px-3 py-1 text-xs"
               style={{ color: 'var(--text-tertiary)' }}
             >

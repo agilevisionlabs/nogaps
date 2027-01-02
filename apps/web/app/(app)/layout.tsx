@@ -1,6 +1,7 @@
 import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { auth } from '@nogaps/auth';
+import { CurrentUserProvider } from '@/components/current-user-context';
 import { RuntimeConfigProvider } from '@/components/runtime-config';
 
 function getSafeCallbackUrl(raw: string | null): string | null {
@@ -33,9 +34,15 @@ export default async function AppLayout({
     process.env.NEXT_PUBLIC_COLLAB_URL?.trim() ||
     '';
 
+  const currentUser = {
+    id: session.user?.id,
+    name: session.user?.name ?? null,
+    email: session.user?.email ?? null,
+  };
+
   return (
     <RuntimeConfigProvider collabUrl={collabUrl}>
-      {children}
+      <CurrentUserProvider user={currentUser}>{children}</CurrentUserProvider>
     </RuntimeConfigProvider>
   );
 }
