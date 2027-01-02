@@ -574,13 +574,6 @@ const PageTreeNode = memo(function PageTreeNode({
         ref={combinedRef}
         className="group flex items-center"
         aria-busy={isItemPending || undefined}
-        onPointerDown={
-          canEdit && !renaming
-            ? (e) => {
-                listeners?.onPointerDown?.(e);
-              }
-            : undefined
-        }
         style={{
           padding: `5px 6px 5px ${paddingLeft}px`,
           borderRadius: 'var(--radius-sm)',
@@ -623,13 +616,9 @@ const PageTreeNode = memo(function PageTreeNode({
             {...attributes}
             {...listeners}
             onClick={(e) => e.stopPropagation()}
-            onPointerDown={(e) => {
-              e.stopPropagation();
-              listeners?.onPointerDown?.(e);
-            }}
             aria-label={`Drag ${page.title} to move`}
             title="Drag to move"
-            className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 max-md:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--accent)]"
+            className="touch-none opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 max-md:opacity-100 touch:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--accent)]"
             style={{
               width: 16,
               height: 18,
@@ -759,7 +748,7 @@ const PageTreeNode = memo(function PageTreeNode({
                 onPointerDown={(e) => e.stopPropagation()}
                 aria-label={`Page actions for ${page.title}`}
                 title="Page actions"
-                className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 max-md:opacity-100"
+                className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 max-md:opacity-100 touch:opacity-100"
                 style={{
                   width: 20,
                   height: 20,

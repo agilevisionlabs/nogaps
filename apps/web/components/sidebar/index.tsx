@@ -45,7 +45,8 @@ import {
   DragOverlay,
   KeyboardCode,
   KeyboardSensor,
-  PointerSensor,
+  MouseSensor,
+  TouchSensor,
   useSensor,
   useSensors,
   type Announcements,
@@ -196,7 +197,10 @@ export function Sidebar({
   const hasMovedOverTargetRef = useRef(false);
 
   const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 8 } }),
+    useSensor(MouseSensor, { activationConstraint: { distance: 8 } }),
+    useSensor(TouchSensor, {
+      activationConstraint: { delay: 250, tolerance: 5 },
+    }),
     useSensor(KeyboardSensor, {
       coordinateGetter: treeKeyboardCoordinateGetter,
     })
@@ -712,7 +716,7 @@ export function Sidebar({
 
         {/* ── Scrollable area ── */}
         <div
-          className="flex-1 overflow-y-auto"
+          className="flex-1 overflow-y-auto touch-pan-y"
           style={{ padding: '0 8px 8px' }}
         >
           {dragError && (
@@ -1289,7 +1293,7 @@ function SpaceWithPages({
             disabled={createPage.isPending}
             aria-label={`New page in ${space.name}`}
             title="New page"
-            className={`${createPage.isPending ? 'opacity-100' : 'opacity-0 group-hover/space:opacity-100 group-focus-within/space:opacity-100 max-md:opacity-100'} transition-opacity`}
+            className={`${createPage.isPending ? 'opacity-100' : 'opacity-0 group-hover/space:opacity-100 group-focus-within/space:opacity-100 max-md:opacity-100 touch:opacity-100'} transition-opacity`}
             style={{
               width: 20,
               height: 20,
@@ -1340,7 +1344,7 @@ function SpaceWithPages({
                 onClick={(e) => e.stopPropagation()}
                 aria-label={`Space actions for ${space.name}`}
                 title="Space actions"
-                className="opacity-0 group-hover/space:opacity-100 group-focus-within/space:opacity-100 max-md:opacity-100 transition-opacity"
+                className="opacity-0 group-hover/space:opacity-100 group-focus-within/space:opacity-100 max-md:opacity-100 touch:opacity-100 transition-opacity"
                 style={{
                   width: 20,
                   height: 20,
