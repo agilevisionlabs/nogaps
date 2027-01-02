@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { Download, Loader2, Save } from 'lucide-react';
 import { trpc } from '@/lib/trpc';
 import { formatTrpcError } from '@/lib/format-error';
@@ -68,6 +69,7 @@ function WorkspaceNameForm({
 }) {
   const [prevInitialName, setPrevInitialName] = useState(initialName);
   const [name, setName] = useState(initialName);
+  const router = useRouter();
   const utils = trpc.useUtils();
 
   if (prevInitialName !== initialName) {
@@ -77,9 +79,9 @@ function WorkspaceNameForm({
 
   const updateWorkspace = trpc.workspace.update.useMutation({
     onSuccess: () => {
-      utils.workspace.getBySlug.invalidate();
       utils.workspace.bootstrap.invalidate({ workspaceId });
       utils.workspace.list.invalidate();
+      router.refresh();
     },
   });
 
