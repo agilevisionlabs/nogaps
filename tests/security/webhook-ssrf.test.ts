@@ -231,12 +231,12 @@ describe('Webhook SSRF, Encryption & Queue Security Regression Suite', () => {
       role: 'owner',
     });
 
-    const ep1 = await createWebhookEndpoint(adminDb, {
+    const ep1 = await createWebhookEndpoint({
       workspaceId: ws.id,
       url: 'https://example.com/hook-1',
       events: ['page.created'],
     });
-    const ep2 = await createWebhookEndpoint(adminDb, {
+    const ep2 = await createWebhookEndpoint({
       workspaceId: ws.id,
       url: 'https://example.com/hook-2',
       events: ['page.created'],

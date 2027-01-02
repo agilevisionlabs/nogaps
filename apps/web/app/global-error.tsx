@@ -74,7 +74,6 @@ export default function GlobalError({
                 <RefreshCw className="h-4 w-4" aria-hidden="true" />
                 <span>Try again</span>
               </button>
-              {}
               <a
                 href="/dashboard"
                 className="inline-flex items-center justify-center rounded-lg px-4 py-2 text-sm font-medium transition-colors hover:!bg-[var(--bg-secondary,#f6f5f2)]"
