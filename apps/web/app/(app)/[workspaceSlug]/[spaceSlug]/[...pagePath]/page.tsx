@@ -84,7 +84,11 @@ import {
   AlertTriangle,
   Star,
 } from 'lucide-react';
-import { diffLines } from 'diff';
+import {
+  buildCollapsedDiffSegments,
+  buildDiffRows,
+  type DiffRow,
+} from '@/components/editor/revision-diff-hunks';
 import { CommentSection } from '@/components/comments/comment-section';
 import { ShareDialog } from '@/components/sharing/share-dialog';
 import type { WorkspaceRole } from '@nogaps/shared';
@@ -388,19 +392,20 @@ function PageViewContent() {
   useEffect(() => {
     if (!isPanelOpen) return;
     function handleKeyDown(e: KeyboardEvent) {
-      if (e.key !== 'Escape') return;
-      if (
-        typeof window !== 'undefined' &&
-        window.matchMedia('(min-width: 768px)').matches
-      ) {
-        return;
-      }
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
       const target = e.target as HTMLElement | null;
       if (
         target &&
         (target.tagName === 'TEXTAREA' ||
           target.tagName === 'INPUT' ||
           target.tagName === 'SELECT')
+      ) {
+        return;
+      }
+      if (
+        document.querySelector(
+          '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper]'
+        )
       ) {
         return;
       }
@@ -549,11 +554,11 @@ function PageViewContent() {
           />
         </div>
 
-        {/* Docked right-hand panel on desktop (>=768px), slide-over drawer on mobile (<768px) */}
+        {/* Docked right-hand panel on wide desktop (>=1280px), slide-over drawer below 1280px */}
         {isPanelOpen && (
           <>
             <div
-              className="fixed inset-0 z-30 bg-black/40 md:hidden"
+              className="fixed inset-0 z-30 bg-black/40 xl:hidden"
               aria-hidden="true"
               onClick={handleClosePanel}
             />
@@ -561,7 +566,7 @@ function PageViewContent() {
               aria-label={
                 view === 'comments' ? 'Comments panel' : 'Version history panel'
               }
-              className="fixed inset-y-0 right-0 z-40 flex w-full max-w-[420px] flex-col overflow-hidden shadow-xl md:static md:inset-auto md:z-auto md:h-full md:w-[400px] md:max-w-[420px] md:shrink-0 md:border-l md:shadow-none"
+              className="fixed inset-y-0 right-0 z-40 flex w-full max-w-[420px] flex-col overflow-hidden shadow-xl xl:static xl:inset-auto xl:z-auto xl:h-full xl:w-[400px] xl:max-w-[420px] xl:shrink-0 xl:border-l xl:shadow-none"
               style={{
                 background: 'var(--bg-primary)',
                 borderColor: 'var(--border-weak)',
@@ -1290,7 +1295,6 @@ const FormatToolbar = memo(function FormatToolbar({
   return (
     <div
       style={fmtBarStyle}
-      className="md:sticky md:top-[82px]"
       role="toolbar"
       aria-label="Formatting toolbar"
       data-editor-toolbar="true"
@@ -3550,12 +3554,85 @@ function PageEditor({
 
 /* ─── History ──────────────────────────────────────────────────────────── */
 
-type DiffRow = {
-  type: 'added' | 'removed' | 'unchanged';
-  oldLine: number | null;
-  newLine: number | null;
-  text: string;
-};
+function renderDiffRow(row: DiffRow, key: number | string) {
+  const bg =
+    row.type === 'added'
+      ? 'var(--diff-added-bg)'
+      : row.type === 'removed'
+        ? 'var(--diff-removed-bg)'
+        : 'transparent';
+  const marker =
+    row.type === 'added' ? '+' : row.type === 'removed' ? '-' : ' ';
+  const markerColor =
+    row.type === 'added'
+      ? 'var(--diff-added-text)'
+      : row.type === 'removed'
+        ? 'var(--diff-removed-text)'
+        : 'var(--text-tertiary)';
+  const textColor =
+    row.type === 'added'
+      ? 'var(--diff-added-text)'
+      : row.type === 'removed'
+        ? 'var(--diff-removed-text)'
+        : 'var(--text-primary)';
+  return (
+    <div
+      key={key}
+      style={{
+        display: 'grid',
+        gridTemplateColumns: '28px 28px 14px 1fr',
+        background: bg,
+        padding: '1px 8px 1px 0',
+        alignItems: 'baseline',
+      }}
+    >
+      <span
+        style={{
+          color: 'var(--text-tertiary)',
+          textAlign: 'right',
+          paddingRight: 6,
+          userSelect: 'none',
+          opacity: 0.7,
+        }}
+      >
+        {row.oldLine ?? ''}
+      </span>
+      <span
+        style={{
+          color: 'var(--text-tertiary)',
+          textAlign: 'right',
+          paddingRight: 6,
+          userSelect: 'none',
+          opacity: 0.7,
+        }}
+      >
+        {row.newLine ?? ''}
+      </span>
+      <span
+        style={{
+          color: markerColor,
+          fontWeight: 600,
+          userSelect: 'none',
+          textAlign: 'center',
+        }}
+      >
+        {marker}
+      </span>
+      <span
+        style={{
+          color: textColor,
+          whiteSpace: 'pre-wrap',
+          wordBreak: 'break-word',
+          paddingRight: 8,
+        }}
+      >
+        {row.text || '\u00a0'}
+      </span>
+    </div>
+  );
+}
+
+const EMPTY_EXPANDED_HUNKS = new Set<string>();
 
 function RevisionDiff({
   oldContent,
@@ -3564,45 +3641,27 @@ function RevisionDiff({
   oldContent: string;
   newContent: string;
 }) {
-  const rows = useMemo<DiffRow[]>(() => {
-    const parts = diffLines(oldContent, newContent);
-    const out: DiffRow[] = [];
-    let oldLineNum = 1;
-    let newLineNum = 1;
+  const diffKey = `${oldContent}\0${newContent}`;
+  const [expandedState, setExpandedState] = useState<{
+    key: string;
+    ids: Set<string>;
+  }>(() => ({ key: diffKey, ids: new Set() }));
 
-    for (const part of parts) {
-      const lines = part.value.split('\n');
-      if (lines.length > 0 && lines[lines.length - 1] === '') lines.pop();
+  const expandedHunks =
+    expandedState.key === diffKey ? expandedState.ids : EMPTY_EXPANDED_HUNKS;
 
-      for (const line of lines) {
-        if (part.added) {
-          out.push({
-            type: 'added',
-            oldLine: null,
-            newLine: newLineNum++,
-            text: line,
-          });
-        } else if (part.removed) {
-          out.push({
-            type: 'removed',
-            oldLine: oldLineNum++,
-            newLine: null,
-            text: line,
-          });
-        } else {
-          out.push({
-            type: 'unchanged',
-            oldLine: oldLineNum++,
-            newLine: newLineNum++,
-            text: line,
-          });
-        }
-      }
-    }
-    return out;
-  }, [oldContent, newContent]);
+  const rows = useMemo<DiffRow[]>(
+    () => buildDiffRows(oldContent, newContent),
+    [oldContent, newContent]
+  );
 
   const hasChanges = rows.some((r) => r.type !== 'unchanged');
+
+  const segments = useMemo(
+    () => (hasChanges ? buildCollapsedDiffSegments(rows) : []),
+    [hasChanges, rows]
+  );
+
   if (!hasChanges) {
     return (
       <div
@@ -3633,75 +3692,41 @@ function RevisionDiff({
         lineHeight: 1.5,
       }}
     >
-      {rows.map((row, i) => {
-        const bg =
-          row.type === 'added'
-            ? 'rgba(34,197,94,0.12)'
-            : row.type === 'removed'
-              ? 'rgba(239,68,68,0.12)'
-              : 'transparent';
-        const marker =
-          row.type === 'added' ? '+' : row.type === 'removed' ? '-' : ' ';
-        const markerColor =
-          row.type === 'added'
-            ? 'rgb(22,163,74)'
-            : row.type === 'removed'
-              ? 'rgb(220,38,38)'
-              : 'var(--text-tertiary)';
+      {segments.map((segment) => {
+        if (segment.kind === 'row') {
+          return renderDiffRow(segment.row, segment.rowIndex);
+        }
+        if (expandedHunks.has(segment.hunkId)) {
+          return segment.rows.map((row, offset) =>
+            renderDiffRow(row, segment.startIndex + offset)
+          );
+        }
+        const count = segment.rows.length;
         return (
-          <div
-            key={i}
+          <button
+            key={`hunk-${segment.hunkId}`}
+            type="button"
+            onClick={() =>
+              setExpandedState((prev) => {
+                const next = new Set(
+                  prev.key === diffKey ? prev.ids : EMPTY_EXPANDED_HUNKS
+                );
+                next.add(segment.hunkId);
+                return { key: diffKey, ids: next };
+              })
+            }
+            className="block w-full border-y px-3 py-1.5 text-center font-sans text-xs font-medium transition-colors hover:bg-[var(--diff-hunk-hover-bg)]"
             style={{
-              display: 'grid',
-              gridTemplateColumns: '28px 28px 14px 1fr',
-              background: bg,
-              padding: '1px 8px 1px 0',
-              alignItems: 'baseline',
+              background: 'var(--diff-hunk-bg)',
+              borderColor: 'var(--editor-border)',
+              color: 'var(--text-secondary)',
+              cursor: 'pointer',
             }}
           >
-            <span
-              style={{
-                color: 'var(--text-tertiary)',
-                textAlign: 'right',
-                paddingRight: 6,
-                userSelect: 'none',
-                opacity: 0.6,
-              }}
-            >
-              {row.oldLine ?? ''}
-            </span>
-            <span
-              style={{
-                color: 'var(--text-tertiary)',
-                textAlign: 'right',
-                paddingRight: 6,
-                userSelect: 'none',
-                opacity: 0.6,
-              }}
-            >
-              {row.newLine ?? ''}
-            </span>
-            <span
-              style={{
-                color: markerColor,
-                fontWeight: 600,
-                userSelect: 'none',
-                textAlign: 'center',
-              }}
-            >
-              {marker}
-            </span>
-            <span
-              style={{
-                color: 'var(--text-primary)',
-                whiteSpace: 'pre-wrap',
-                wordBreak: 'break-word',
-                paddingRight: 8,
-              }}
-            >
-              {row.text || '\u00a0'}
-            </span>
-          </div>
+            {count === 1
+              ? 'Show 1 unchanged line'
+              : `Show ${count} unchanged lines`}
+          </button>
         );
       })}
     </div>
@@ -3802,7 +3827,8 @@ function PageHistory({
       : defaultBaseId;
 
   const isComparingAgainstLive = effectiveBaseId === LIVE_DOCUMENT_BASE_ID;
-  const shouldTrackLiveContent = isComparingAgainstLive && viewMode === 'diff';
+  const shouldTrackLiveContent =
+    (isComparingAgainstLive && viewMode === 'diff') || selectedIndex === 0;
 
   useEffect(() => {
     if (!shouldTrackLiveContent) {
@@ -3936,6 +3962,12 @@ function PageHistory({
     return revisions.filter((r) => r.id !== selectedRevision);
   }, [revisions, selectedRevision]);
 
+  const isCurrentVersion =
+    selectedIndex === 0 &&
+    revisionContent != null &&
+    revisionContent.content.replace(/\r\n/g, '\n').trimEnd() ===
+      liveContent.replace(/\r\n/g, '\n').trimEnd();
+
   return (
     <div className="flex h-full min-h-0 flex-col">
       {/* Pinned panel header */}
@@ -3998,80 +4030,84 @@ function PageHistory({
               >
                 Versions
               </h3>
-              {revisions?.length === 0 && (
+              {!revisions || revisions.length === 0 ? (
                 <p style={{ fontSize: 13, color: 'var(--text-tertiary)' }}>
                   No history yet
                 </p>
-              )}
-              <div
-                className="max-h-52 space-y-1 overflow-y-auto rounded-lg border p-1.5"
-                style={{ borderColor: 'var(--border-weak)' }}
-              >
-                {revisions?.map((rev, idx) => (
-                  <button
-                    key={rev.id}
-                    type="button"
-                    onClick={() => {
-                      setSelectedRevisionState(rev.id);
-                      setConfirmingRestore(false);
-                    }}
-                    style={{
-                      width: '100%',
-                      textAlign: 'left',
-                      padding: '8px 10px',
-                      fontSize: 13,
-                      borderRadius: 'var(--radius-sm)',
-                      border: 'none',
-                      cursor: 'pointer',
-                      background:
-                        selectedRevision === rev.id
-                          ? 'var(--accent-light)'
-                          : 'transparent',
-                      color:
-                        selectedRevision === rev.id
-                          ? 'var(--accent-text)'
-                          : 'var(--text-secondary)',
-                    }}
-                    className={
-                      selectedRevision !== rev.id
-                        ? 'hover:bg-[var(--bg-secondary)]'
-                        : ''
-                    }
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span style={{ fontWeight: 500 }}>
-                        {new Date(rev.timestamp).toLocaleDateString(undefined, {
-                          month: 'short',
-                          day: 'numeric',
-                          hour: '2-digit',
-                          minute: '2-digit',
-                        })}
-                      </span>
-                      {idx === 0 && (
-                        <span
-                          className="rounded-full px-1.5 py-0.5 text-[10px] font-medium"
-                          style={{
-                            background: 'var(--bg-secondary)',
-                            color: 'var(--text-secondary)',
-                          }}
-                        >
-                          Latest
-                        </span>
-                      )}
-                    </div>
-                    <div
-                      style={{
-                        marginTop: 2,
-                        fontSize: 11,
-                        color: 'var(--text-tertiary)',
+              ) : (
+                <div
+                  className="max-h-52 space-y-1 overflow-y-auto rounded-lg border p-1.5"
+                  style={{ borderColor: 'var(--border-weak)' }}
+                >
+                  {revisions.map((rev, idx) => (
+                    <button
+                      key={rev.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedRevisionState(rev.id);
+                        setConfirmingRestore(false);
                       }}
+                      style={{
+                        width: '100%',
+                        textAlign: 'left',
+                        padding: '8px 10px',
+                        fontSize: 13,
+                        borderRadius: 'var(--radius-sm)',
+                        border: 'none',
+                        cursor: 'pointer',
+                        background:
+                          selectedRevision === rev.id
+                            ? 'var(--accent-light)'
+                            : 'transparent',
+                        color:
+                          selectedRevision === rev.id
+                            ? 'var(--accent-text)'
+                            : 'var(--text-secondary)',
+                      }}
+                      className={
+                        selectedRevision !== rev.id
+                          ? 'hover:bg-[var(--bg-secondary)]'
+                          : ''
+                      }
                     >
-                      {rev.authorName}
-                      {rev.message && ` \u2014 ${rev.message}`}
-                    </div>
-                  </button>
-                ))}
-              </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span style={{ fontWeight: 500 }}>
+                          {new Date(rev.timestamp).toLocaleDateString(
+                            undefined,
+                            {
+                              month: 'short',
+                              day: 'numeric',
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            }
+                          )}
+                        </span>
+                        {idx === 0 && (
+                          <span
+                            className="rounded-full px-1.5 py-0.5 text-[10px] font-medium"
+                            style={{
+                              background: 'var(--bg-secondary)',
+                              color: 'var(--text-secondary)',
+                            }}
+                          >
+                            Latest
+                          </span>
+                        )}
+                      </div>
+                      <div
+                        style={{
+                          marginTop: 2,
+                          fontSize: 11,
+                          color: 'var(--text-tertiary)',
+                        }}
+                      >
+                        {rev.authorName}
+                        {rev.message && ` \u2014 ${rev.message}`}
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
 
             {/* Selected revision controls & diff/preview */}
@@ -4175,7 +4211,27 @@ function PageHistory({
 
                   {canEdit && (
                     <div className="flex shrink-0 items-center gap-1.5">
-                      {confirmingRestore ? (
+                      {isCurrentVersion ? (
+                        <button
+                          type="button"
+                          disabled
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 5,
+                            padding: '5px 10px',
+                            fontSize: 12,
+                            fontWeight: 500,
+                            color: 'var(--text-tertiary)',
+                            background: 'var(--bg-secondary)',
+                            border: '1px solid var(--border-weak)',
+                            borderRadius: 'var(--radius-md)',
+                            cursor: 'not-allowed',
+                          }}
+                        >
+                          Current version
+                        </button>
+                      ) : confirmingRestore ? (
                         <>
                           <button
                             type="button"

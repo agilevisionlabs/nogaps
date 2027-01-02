@@ -129,14 +129,20 @@ describe('Starred pages schema, migration, optimistic cache helper, and router',
       'Sidebar must render Starred pages nav above Spaces nav'
     );
 
+    const starGuardIndex = pageTreeSrc.indexOf(
+      '{!renaming && !isItemPending && onToggleStar && ('
+    );
     const starButtonIndex = pageTreeSrc.indexOf('aria-pressed={isStarred}');
-    const editMenuIndex = pageTreeSrc.indexOf(
+    const editMenuIndex = pageTreeSrc.lastIndexOf(
       '{canEdit && !renaming && !isItemPending && ('
     );
     assert.ok(
-      starButtonIndex !== -1 &&
+      starGuardIndex !== -1 &&
+        starButtonIndex !== -1 &&
         editMenuIndex !== -1 &&
-        starButtonIndex < editMenuIndex,
+        starGuardIndex < starButtonIndex &&
+        starButtonIndex < editMenuIndex &&
+        !pageTreeSrc.slice(starGuardIndex, starButtonIndex).includes('canEdit'),
       'PageTreeNode must render star toggle outside the canEdit guard so viewers and guests can star pages'
     );
 
