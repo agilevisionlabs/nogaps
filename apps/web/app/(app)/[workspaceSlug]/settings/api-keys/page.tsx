@@ -6,6 +6,8 @@ import { formatTrpcError } from '@/lib/format-error';
 import { useDocumentTitle } from '@/lib/use-document-title';
 import { getSiteUrl } from '@/lib/site-url';
 import { FormField } from '@/components/ui/form-field';
+import { ConfirmAction } from '@/components/ui/confirm-action';
+import { QueryErrorState } from '@/components/ui/query-error-state';
 import {
   AdminOnlyNotice,
   useSettingsWorkspace,
@@ -107,7 +109,16 @@ function McpDocsSection() {
       <p className="mt-2 text-sm text-[var(--text-secondary)]">
         Connect AI agents (Claude Code, Cursor, Claude Desktop, etc.) to this
         workspace via the Model Context Protocol. Authentication uses the same
-        API keys as the REST API.
+        API keys as the REST API. See the{' '}
+        <a
+          href="https://nogaps.ai/"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="font-medium text-[var(--accent-text)] underline underline-offset-2 hover:opacity-80"
+        >
+          full REST API &amp; MCP documentation
+        </a>
+        .
       </p>
 
       <dl className="mt-5 space-y-4 text-sm">
@@ -179,8 +190,16 @@ function McpDocsSection() {
               desc="CRUD operations. Writes go through the workspace storage backend (Git or S3) and emit page.* webhooks."
             />
             <ToolRow
+              name="patch_page"
+              desc="Apply targeted exact-text replacements without rewriting the full markdown body."
+            />
+            <ToolRow
               name="search_pages"
               desc="Full-text search across the workspace, ranked by relevance."
+            />
+            <ToolRow
+              name="page_outline"
+              desc="List all Markdown headings with nesting paths and 1-indexed line ranges."
             />
             <ToolRow
               name="page_head / page_tail / page_section"
@@ -371,7 +390,7 @@ function CreateKeyForm({ workspaceId }: { workspaceId: string }) {
                 onChange={(e) => setName(e.target.value)}
                 placeholder="e.g. CI/CD pipeline"
                 maxLength={100}
-                className="block w-full rounded-md border border-[var(--border-mid)] bg-[var(--bg-primary)] px-3 py-1.5 text-sm text-[var(--text-primary)] shadow-sm focus:border-[var(--accent)]"
+                className="block w-full rounded-md border border-[var(--border-mid)] bg-[var(--bg-primary)] px-3 py-1.5 text-sm text-[var(--text-primary)] shadow-sm focus:border-[var(--accent-text)]"
               />
             )}
           </FormField>
@@ -406,7 +425,7 @@ function CreateKeyForm({ workspaceId }: { workspaceId: string }) {
           <p
             id={createErrorId}
             role="alert"
-            className="mt-2 text-xs text-red-600 dark:text-red-400"
+            className="mt-2 text-xs text-[var(--error-text)]"
           >
             {formatTrpcError(create.error)}
           </p>
@@ -417,24 +436,27 @@ function CreateKeyForm({ workspaceId }: { workspaceId: string }) {
 }
 
 function KeysList({ workspaceId }: { workspaceId: string }) {
-  const { data: keys, isLoading } = trpc.apiKeys.list.useQuery({ workspaceId });
+  const {
+    data: keys,
+    isLoading,
+    error,
+    refetch,
+    isFetching,
+  } = trpc.apiKeys.list.useQuery(
+    { workspaceId },
+    { meta: { resource: 'api_keys' } }
+  );
   const utils = trpc.useUtils();
   const [hideRevoked, setHideRevoked] = useState(false);
-  const [confirmAction, setConfirmAction] = useState<{
-    keyId: string;
-    action: 'revoke' | 'delete';
-  } | null>(null);
 
   const revoke = trpc.apiKeys.revoke.useMutation({
     onSuccess: () => {
-      setConfirmAction(null);
       utils.apiKeys.list.invalidate();
     },
   });
 
   const deleteKey = trpc.apiKeys.delete.useMutation({
     onSuccess: () => {
-      setConfirmAction(null);
       utils.apiKeys.list.invalidate();
     },
   });
@@ -444,6 +466,18 @@ function KeysList({ workspaceId }: { workspaceId: string }) {
       <div className="mt-6 flex justify-center">
         <Loader2 className="h-5 w-5 animate-spin text-[var(--text-tertiary)]" />
       </div>
+    );
+  }
+
+  if (error && keys === undefined) {
+    return (
+      <QueryErrorState
+        error={error}
+        resource="api_keys"
+        onRetry={() => refetch()}
+        isRetrying={isFetching}
+        className="mt-6 min-h-[240px]"
+      />
     );
   }
 
@@ -495,7 +529,7 @@ function KeysList({ workspaceId }: { workspaceId: string }) {
       )}
 
       {(revoke.error || deleteKey.error) && (
-        <p className="text-xs text-red-600 dark:text-red-400">
+        <p className="text-xs text-[var(--error-text)]">
           {formatTrpcError(revoke.error ?? deleteKey.error)}
         </p>
       )}
@@ -531,12 +565,6 @@ function KeysList({ workspaceId }: { workspaceId: string }) {
             <tbody className="divide-y divide-[var(--border-weak)]">
               {visibleKeys.map((key) => {
                 const status = getStatus(key);
-                const isConfirmingRevoke =
-                  confirmAction?.keyId === key.id &&
-                  confirmAction.action === 'revoke';
-                const isConfirmingDelete =
-                  confirmAction?.keyId === key.id &&
-                  confirmAction.action === 'delete';
 
                 return (
                   <tr key={key.id}>
@@ -562,77 +590,42 @@ function KeysList({ workspaceId }: { workspaceId: string }) {
                     </td>
                     <td className="px-4 py-3 text-right">
                       {!key.revokedAt ? (
-                        isConfirmingRevoke ? (
-                          <div className="inline-flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                revoke.mutate({ workspaceId, keyId: key.id })
-                              }
-                              disabled={revoke.isPending}
-                              className="rounded-md bg-red-600 px-2 py-1 text-xs font-medium text-white hover:bg-red-700 disabled:opacity-50"
-                            >
-                              Confirm revoke?
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setConfirmAction(null)}
-                              className="rounded-md px-2 py-1 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                            >
-                              Cancel
-                            </button>
-                          </div>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setConfirmAction({
-                                keyId: key.id,
-                                action: 'revoke',
-                              })
-                            }
-                            disabled={revoke.isPending}
-                            className="inline-flex items-center gap-1 rounded-md border border-red-300 px-2 py-1 text-xs font-medium text-red-600 hover:bg-red-50 disabled:opacity-50 dark:border-red-900/60 dark:text-red-400 dark:hover:bg-red-950/30"
-                          >
-                            <Ban className="h-3 w-3" />
-                            Revoke
-                          </button>
-                        )
-                      ) : isConfirmingDelete ? (
-                        <div className="inline-flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              deleteKey.mutate({ workspaceId, keyId: key.id })
-                            }
-                            disabled={deleteKey.isPending}
-                            className="rounded-md bg-red-600 px-2 py-1 text-xs font-medium text-white hover:bg-red-700 disabled:opacity-50"
-                          >
-                            Confirm delete?
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setConfirmAction(null)}
-                            className="rounded-md px-2 py-1 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                          >
-                            Cancel
-                          </button>
-                        </div>
+                        <ConfirmAction
+                          key="revoke"
+                          trigger={
+                            <>
+                              <Ban className="h-3 w-3" />
+                              Revoke
+                            </>
+                          }
+                          triggerClassName="inline-flex items-center gap-1 rounded-md border border-[var(--danger-border)] px-2 py-1 text-xs font-medium text-[var(--danger-text)] hover:bg-[var(--danger-bg-subtle)] disabled:opacity-50"
+                          confirmLabel="Confirm revoke?"
+                          groupAriaLabel={`Confirm revoking API key ${key.name}`}
+                          isPending={revoke.isPending}
+                          onConfirm={() =>
+                            revoke.mutateAsync({ workspaceId, keyId: key.id })
+                          }
+                        />
                       ) : (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setConfirmAction({
+                        <ConfirmAction
+                          key="delete"
+                          trigger={
+                            <>
+                              <Trash2 className="h-3 w-3" />
+                              Delete
+                            </>
+                          }
+                          triggerClassName="inline-flex items-center gap-1 rounded-md border border-[var(--danger-border)] px-2 py-1 text-xs font-medium text-[var(--danger-text)] hover:bg-[var(--danger-bg-subtle)] disabled:opacity-50"
+                          confirmLabel="Confirm delete?"
+                          groupAriaLabel={`Confirm deleting API key ${key.name}`}
+                          isPending={deleteKey.isPending}
+                          onConfirm={() =>
+                            deleteKey.mutateAsync({
+                              workspaceId,
                               keyId: key.id,
-                              action: 'delete',
                             })
                           }
-                          disabled={deleteKey.isPending}
-                          className="inline-flex items-center gap-1 rounded-md border border-red-300 px-2 py-1 text-xs font-medium text-red-600 hover:bg-red-50 disabled:opacity-50 dark:border-red-900/60 dark:text-red-400 dark:hover:bg-red-950/30"
-                        >
-                          <Trash2 className="h-3 w-3" />
-                          Delete
-                        </button>
+                        />
                       )}
                     </td>
                   </tr>

@@ -558,3 +558,125 @@ describe('Published Page Origin Caching & Query Consolidation', () => {
     }
   });
 });
+
+describe('Unified Public Unlock, Article, and Expired UI Primitives', () => {
+  it('sharing.getPublishedPage requests includeNavLinks: true and returns navLinks', async () => {
+    const sharingSrc = await fs.readFile(
+      path.resolve(process.cwd(), 'apps/web/server/routers/sharing.ts'),
+      'utf-8'
+    );
+    const getPublishedIdx = sharingSrc.indexOf(
+      'getPublishedPage: publicProcedure'
+    );
+    assert.notEqual(getPublishedIdx, -1);
+    const slice = sharingSrc.slice(getPublishedIdx, getPublishedIdx + 2000);
+    assert.match(slice, /includeNavLinks:\s*true/);
+    assert.match(slice, /navLinks:\s*result\.navLinks/);
+  });
+
+  it('PasswordGate and ShareLinkClient suppress global error toasts, format errors with formatTrpcError, and use shared public primitives without unmounting on pending', async () => {
+    const passwordGateSrc = await fs.readFile(
+      path.resolve(
+        process.cwd(),
+        'apps/web/app/pub/[workspaceSlug]/[...pagePath]/password-gate.tsx'
+      ),
+      'utf-8'
+    );
+    const shareLinkClientSrc = await fs.readFile(
+      path.resolve(
+        process.cwd(),
+        'apps/web/app/pub/link/[token]/share-link-client.tsx'
+      ),
+      'utf-8'
+    );
+
+    for (const [name, src] of [
+      ['PasswordGate', passwordGateSrc],
+      ['ShareLinkClient', shareLinkClientSrc],
+    ] as const) {
+      assert.match(
+        src,
+        /meta:\s*\{\s*suppressGlobalErrorToast:\s*true\s*\}/,
+        `${name} must suppress global error toasts`
+      );
+      assert.match(
+        src,
+        /formatTrpcError\(/,
+        `${name} must format errors through formatTrpcError`
+      );
+      assert.match(
+        src,
+        /<PasswordUnlockCard\b/,
+        `${name} must render shared PasswordUnlockCard`
+      );
+      assert.match(
+        src,
+        /<PublicPageShell\b/,
+        `${name} must render shared PublicPageShell`
+      );
+      assert.match(
+        src,
+        /<PublicStatusScreen\b/,
+        `${name} must render shared PublicStatusScreen`
+      );
+      assert.equal(
+        /if\s*\([^)]*isPending\)/.test(src),
+        false,
+        `${name} must not unmount the form while isPending`
+      );
+    }
+
+    assert.match(
+      passwordGateSrc,
+      /navLinks=\{data\.navLinks\}/,
+      'PasswordGate must pass navLinks to PublicPageShell immediately on unlock'
+    );
+  });
+
+  it('PublishedPageView and ShareLinkPage use shared PublicStatusScreen and PublicPageShell', async () => {
+    const publishedViewSrc = await fs.readFile(
+      path.resolve(
+        process.cwd(),
+        'apps/web/app/pub/[workspaceSlug]/[...pagePath]/published-page-view.tsx'
+      ),
+      'utf-8'
+    );
+    const shareLinkPageSrc = await fs.readFile(
+      path.resolve(process.cwd(), 'apps/web/app/pub/link/[token]/page.tsx'),
+      'utf-8'
+    );
+    const statusScreenSrc = await fs.readFile(
+      path.resolve(
+        process.cwd(),
+        'apps/web/components/public/public-status-screen.tsx'
+      ),
+      'utf-8'
+    );
+
+    assert.match(publishedViewSrc, /<PublicPageShell\b/);
+    assert.match(publishedViewSrc, /<PublicStatusScreen\b/);
+    assert.match(shareLinkPageSrc, /<PublicStatusScreen\b/);
+    assert.match(statusScreenSrc, /href="\/"/);
+    assert.match(statusScreenSrc, /Go home/);
+    assert.match(statusScreenSrc, /href="\/login"/);
+    assert.match(statusScreenSrc, /Sign in/);
+  });
+
+  it('PasswordUnlockCard supports current-password autofill, visibility toggle, focus management, and inline pending state', async () => {
+    const unlockCardSrc = await fs.readFile(
+      path.resolve(
+        process.cwd(),
+        'apps/web/components/public/password-unlock-card.tsx'
+      ),
+      'utf-8'
+    );
+
+    assert.match(unlockCardSrc, /autoComplete="current-password"/);
+    assert.match(unlockCardSrc, /aria-pressed=\{showPassword\}/);
+    assert.match(unlockCardSrc, /Show password/);
+    assert.match(unlockCardSrc, /Hide password/);
+    assert.match(unlockCardSrc, /inputRef\.current\?\.focus\(\)/);
+    assert.match(unlockCardSrc, /disabled=\{isPending\}/);
+    assert.match(unlockCardSrc, /<Loader2/);
+  });
+});

@@ -15,7 +15,7 @@ import { validateAttachmentUpload } from '@/lib/attachment-urls';
 
 const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
 const MAX_MULTIPART_CONTENT_LENGTH = MAX_ATTACHMENT_BYTES + 1024 * 1024;
-const uuidSchema = z.string().uuid();
+const uuidSchema = z.uuid();
 
 function sanitizeFilename(filename: string): string {
   const ext = path.posix
