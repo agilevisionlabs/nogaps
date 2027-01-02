@@ -334,7 +334,7 @@ function CreateWorkspaceForm({ onCancel }: { onCancel?: () => void }) {
     },
   });
 
-  function handleSubmit(e: React.FormEvent) {
+  function handleSubmit(e: React.SubmitEvent<HTMLFormElement>) {
     e.preventDefault();
     const trimmedName = name.trim();
     const trimmedSlug = finalSlug.trim();

@@ -306,7 +306,7 @@ function CreateKeyForm({ workspaceId }: { workspaceId: string }) {
     return date.toISOString();
   }
 
-  function handleSubmit(e: React.FormEvent) {
+  function handleSubmit(e: React.SubmitEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!name.trim()) return;
     create.mutate({
