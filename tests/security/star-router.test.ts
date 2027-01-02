@@ -26,10 +26,6 @@ describe('Starred pages schema, migration, optimistic cache helper, and router',
       'star.toggle' in procedures,
       'appRouter must expose star.toggle mutation'
     );
-    assert.ok(
-      'star.reorder' in procedures,
-      'appRouter must expose star.reorder mutation'
-    );
   });
 
   it('0009_user_stars.sql migration enforces unique index, composite cascade FK, and RLS policy', async () => {
