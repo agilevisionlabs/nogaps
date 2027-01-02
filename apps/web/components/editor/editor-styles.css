@@ -468,98 +468,89 @@
   display: none;
 }
 
-/* ── Table hover handles ──────────────────────────────────── */
+/* ── Floating table action bar & menus ────────────────────── */
 
-.milkdown-table-add-handle {
-  background: rgb(99, 102, 241);
-  color: white;
-  border: 2px solid var(--editor-bg, #fff);
-  border-radius: 50%;
-  width: 20px;
-  height: 20px;
-  font-size: 14px;
-  line-height: 1;
-  cursor: pointer;
-  font-family: inherit;
-  font-weight: 700;
-  display: flex;
+.milkdown-table-action-bar {
+  display: inline-flex;
   align-items: center;
-  justify-content: center;
-  padding: 0;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.18);
+  gap: 4px;
+  padding: 4px 6px;
+  border-radius: calc(var(--radius-md) + 2px);
+  border: 1px solid var(--border-mid, var(--editor-border));
+  background: var(--bg-primary, var(--editor-bg, #fff));
+  box-shadow:
+    0 8px 24px -4px rgba(15, 23, 42, 0.12),
+    0 2px 6px -1px rgba(15, 23, 42, 0.06);
+  z-index: 35;
+}
+
+.milkdown-table-bar-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 9px;
+  border: none;
+  border-radius: var(--radius-sm, 6px);
+  background: transparent;
+  color: var(--text-secondary, var(--editor-text));
+  font-size: 12px;
+  font-weight: 500;
+  font-family: inherit;
+  line-height: 1.25;
+  cursor: pointer;
+  white-space: nowrap;
   transition:
-    transform 120ms,
-    background 120ms;
-  z-index: 11;
+    background-color 120ms ease,
+    color 120ms ease;
 }
 
-.milkdown-table-add-handle:hover {
-  background: rgb(79, 82, 221);
-  transform: scale(1.08);
+.milkdown-table-bar-button:hover,
+.milkdown-table-bar-button[data-active='true'] {
+  background: var(--bg-secondary, var(--editor-muted));
+  color: var(--text-primary, var(--editor-text-strong));
 }
 
-/* Divider highlight shown alongside the "+" handle */
-.milkdown-table-divider {
-  background: rgb(99, 102, 241);
-  border-radius: 1px;
-  z-index: 9;
+.milkdown-table-bar-button[data-active='true'] {
+  font-weight: 600;
 }
 
-/* Pale red overlay shown while hovering "Delete row/column" */
+.milkdown-table-bar-separator {
+  width: 1px;
+  height: 16px;
+  margin: 0 2px;
+  background: var(--border-weak, var(--editor-border));
+  flex-shrink: 0;
+}
+
+/* Pale red overlay shown while hovering/focusing "Delete row/column" */
 .milkdown-table-delete-preview {
   background: var(--danger-bg-subtle);
   outline: 1px solid var(--danger-border);
-  z-index: 8;
-}
-
-/* Row / column handles — single, contextual, outside the table */
-.milkdown-table-row-handle,
-.milkdown-table-col-handle {
-  background: var(--editor-muted, rgba(0, 0, 0, 0.04));
-  color: var(--editor-text-tertiary, rgba(0, 0, 0, 0.55));
-  border: 1px solid var(--editor-border);
-  border-radius: 4px;
-  width: 20px;
-  height: 20px;
-  font-size: 12px;
-  line-height: 1;
-  cursor: pointer;
-  font-family: inherit;
-  font-weight: 700;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  opacity: 0.55;
-  transition:
-    opacity 120ms,
-    background 120ms,
-    color 120ms;
-  z-index: 10;
-}
-
-.milkdown-table-row-handle:hover,
-.milkdown-table-col-handle:hover,
-.milkdown-table-row-handle[data-active='true'],
-.milkdown-table-col-handle[data-active='true'] {
-  opacity: 1;
-  background: rgb(99, 102, 241);
-  color: white;
-  border-color: rgb(99, 102, 241);
+  z-index: 31;
 }
 
 .milkdown-table-menu-popup {
-  min-width: 168px;
-  background: var(--editor-bg, #fff);
-  border: 1px solid var(--editor-border);
-  border-radius: 6px;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
+  min-width: 176px;
+  background: var(--bg-primary, var(--editor-bg, #fff));
+  border: 1px solid var(--border-mid, var(--editor-border));
+  border-radius: calc(var(--radius-md) + 2px);
+  box-shadow:
+    0 12px 28px -4px rgba(15, 23, 42, 0.16),
+    0 2px 8px -1px rgba(15, 23, 42, 0.08);
   padding: 4px;
-  z-index: 12;
+  z-index: 40;
+}
+
+.milkdown-table-menu-separator {
+  height: 1px;
+  margin: 4px 2px;
+  background: var(--border-weak, var(--editor-border));
 }
 
 .milkdown-table-menu-item {
-  display: block;
+  display: flex;
+  align-items: center;
+  gap: 8px;
   width: 100%;
   text-align: left;
   background: transparent;
@@ -567,20 +558,23 @@
   padding: 6px 10px;
   font-size: 13px;
   font-family: inherit;
-  color: var(--editor-text);
-  border-radius: 4px;
+  color: var(--text-primary, var(--editor-text));
+  border-radius: var(--radius-sm, 6px);
   cursor: pointer;
 }
 
-.milkdown-table-menu-item:hover {
-  background: var(--editor-muted);
+.milkdown-table-menu-item:hover,
+.milkdown-table-menu-item:focus-visible {
+  background: var(--bg-secondary, var(--editor-muted));
+  outline: none;
 }
 
 .milkdown-table-menu-item-danger {
   color: var(--danger-text);
 }
 
-.milkdown-table-menu-item-danger:hover {
+.milkdown-table-menu-item-danger:hover,
+.milkdown-table-menu-item-danger:focus-visible {
   background: var(--danger-bg-subtle);
 }
 
@@ -864,7 +858,6 @@
 .milkdown-image-toolbar {
   position: fixed;
   z-index: 45;
-  transform: translate(-50%, calc(-100% - 8px));
 }
 
 .milkdown-image-toolbar[data-show='false'] {

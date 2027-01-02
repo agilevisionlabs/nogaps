@@ -278,18 +278,35 @@ export function createCodeBlockNodeView(
   }
 
   function setMenuOpen(open: boolean) {
-    menuOpen = open;
-    menuWrap.classList.toggle('open', open);
+    const nextOpen = open && view.editable;
+    menuOpen = nextOpen;
+    menuWrap.classList.toggle('open', nextOpen);
   }
 
-  function handleOutsideClick(event: MouseEvent) {
+  function syncEditableState() {
+    const isEditable = view.editable;
+    menuWrap.hidden = !isEditable;
+    menuWrap.style.display = isEditable ? '' : 'none';
+    menuBtn.disabled = !isEditable;
+    if (!isEditable && menuOpen) {
+      setMenuOpen(false);
+    }
+  }
+
+  function handleOutsidePointerDown(event: PointerEvent) {
     if (!menuOpen) return;
     if (!menuWrap.contains(event.target as Node)) {
       setMenuOpen(false);
     }
   }
 
+  function handleEscapeKey(event: KeyboardEvent) {
+    if (!menuOpen || event.key !== 'Escape') return;
+    setMenuOpen(false);
+  }
+
   function removeBlock() {
+    if (!view.editable) return;
     const pos = getPos();
     if (typeof pos !== 'number') return;
     const node = view.state.doc.nodeAt(pos);
@@ -311,6 +328,7 @@ export function createCodeBlockNodeView(
   menuBtn.addEventListener('click', (event) => {
     event.preventDefault();
     event.stopPropagation();
+    if (!view.editable) return;
     setMenuOpen(!menuOpen);
   });
 
@@ -320,10 +338,12 @@ export function createCodeBlockNodeView(
     event.preventDefault();
     event.stopPropagation();
     setMenuOpen(false);
+    if (!view.editable) return;
     removeBlock();
   });
 
-  document.addEventListener('mousedown', handleOutsideClick);
+  document.addEventListener('pointerdown', handleOutsidePointerDown, true);
+  document.addEventListener('keydown', handleEscapeKey);
 
   const colorSchemeQuery =
     typeof window !== 'undefined' && typeof window.matchMedia === 'function'
@@ -336,6 +356,7 @@ export function createCodeBlockNodeView(
   };
   colorSchemeQuery?.addEventListener('change', handleColorSchemeChange);
 
+  syncEditableState();
   applyMode();
 
   return {
@@ -346,6 +367,7 @@ export function createCodeBlockNodeView(
       const newLang = (newNode.attrs.language as string) || '';
       if (newLang !== MERMAID_LANG) return false;
       currentNode = newNode;
+      syncEditableState();
       if (mode === 'rendered') renderDiagram();
       return true;
     },
@@ -364,7 +386,12 @@ export function createCodeBlockNodeView(
       );
     },
     destroy() {
-      document.removeEventListener('mousedown', handleOutsideClick);
+      document.removeEventListener(
+        'pointerdown',
+        handleOutsidePointerDown,
+        true
+      );
+      document.removeEventListener('keydown', handleEscapeKey);
       colorSchemeQuery?.removeEventListener('change', handleColorSchemeChange);
     },
   };
