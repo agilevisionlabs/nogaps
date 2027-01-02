@@ -620,7 +620,7 @@ export const sharingRouter = router({
       );
       const result = await loadPublishedPage(input.slug, input.password, {
         unlockCookieValue: cookieVal,
-        includeNavLinks: false,
+        includeNavLinks: true,
       });
 
       switch (result.status) {
@@ -649,6 +649,7 @@ export const sharingRouter = router({
             publishedAt: result.publishedAt,
             updatedAt: result.updatedAt,
             authors: result.authors,
+            navLinks: result.navLinks,
           };
         case 'needs-password':
           throw new TRPCError({

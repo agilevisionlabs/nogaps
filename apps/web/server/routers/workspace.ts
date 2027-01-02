@@ -12,6 +12,7 @@ import {
   spaceMembers,
   pagePermissions,
   pages,
+  spaces,
   apiKeys,
   users,
 } from '@nogaps/db';
@@ -33,9 +34,67 @@ import {
   cleanupFailedWorkspaceProvisioning,
   provisionStarterWorkspace,
 } from '../workspace-provisioning';
-import { loadSidebarBootstrap } from '../sidebar-bootstrap';
+import { loadSidebarBootstrap, toPageUrlPath } from '../sidebar-bootstrap';
 
 type AdminTx = Parameters<Parameters<typeof adminDb.transaction>[0]>[0];
+
+type InvitePreviewStatus =
+  | 'valid'
+  | 'email_mismatch'
+  | 'unverified_email'
+  | 'expired'
+  | 'already_accepted'
+  | 'not_found';
+
+type TargetPageLevel = 'editor' | 'viewer';
+
+interface ResolvedTargetPage {
+  id: string;
+  title: string;
+  path: string;
+}
+
+async function resolveTargetPage(
+  db: Pick<AdminTx, 'select'>,
+  workspaceId: string,
+  targetPageId: string | null
+): Promise<ResolvedTargetPage | null> {
+  if (!targetPageId) {
+    return null;
+  }
+
+  const [row] = await db
+    .select({
+      id: pages.id,
+      title: pages.title,
+      filePath: pages.filePath,
+      spaceSlug: spaces.slug,
+    })
+    .from(pages)
+    .innerJoin(
+      spaces,
+      and(eq(pages.spaceId, spaces.id), eq(spaces.workspaceId, workspaceId))
+    )
+    .where(
+      and(
+        eq(pages.id, targetPageId),
+        eq(pages.workspaceId, workspaceId),
+        isNull(pages.deletedAt)
+      )
+    )
+    .limit(1);
+
+  if (!row) {
+    return null;
+  }
+
+  const pageUrlPath = toPageUrlPath(row.filePath, row.spaceSlug);
+  return {
+    id: row.id,
+    title: row.title,
+    path: `${row.spaceSlug}/${pageUrlPath}`,
+  };
+}
 
 async function grantPendingPagePermission(
   tx: AdminTx,
@@ -45,29 +104,26 @@ async function grantPendingPagePermission(
     targetPageLevel: string | null;
   },
   userId: string
-): Promise<void> {
+): Promise<{
+  targetPagePath: string | null;
+  targetPageTitle: string | null;
+}> {
   if (
     !invitation.targetPageId ||
     (invitation.targetPageLevel !== 'editor' &&
       invitation.targetPageLevel !== 'viewer')
   ) {
-    return;
+    return { targetPagePath: null, targetPageTitle: null };
   }
 
-  const [targetPage] = await tx
-    .select({ id: pages.id })
-    .from(pages)
-    .where(
-      and(
-        eq(pages.id, invitation.targetPageId),
-        eq(pages.workspaceId, invitation.workspaceId),
-        isNull(pages.deletedAt)
-      )
-    )
-    .limit(1);
+  const targetPage = await resolveTargetPage(
+    tx,
+    invitation.workspaceId,
+    invitation.targetPageId
+  );
 
   if (!targetPage) {
-    return;
+    return { targetPagePath: null, targetPageTitle: null };
   }
 
   await tx
@@ -87,6 +143,11 @@ async function grantPendingPagePermission(
       ],
       set: { level: invitation.targetPageLevel },
     });
+
+  return {
+    targetPagePath: targetPage.path,
+    targetPageTitle: targetPage.title,
+  };
 }
 
 export const workspaceRouter = router({
@@ -663,6 +724,107 @@ export const workspaceRouter = router({
     }));
   }),
 
+  // ─── Preview a workspace invitation by token (read-only) ──────────────
+  previewInvite: protectedProcedure
+    .input(z.object({ token: z.string().min(1).max(256) }))
+    .query(async ({ ctx, input }) => {
+      const userId = ctx.user?.id;
+      if (!userId) {
+        throw new TRPCError({
+          code: 'UNAUTHORIZED',
+          message: 'You must be logged in to perform this action',
+        });
+      }
+
+      const user = await adminDb.query.users.findFirst({
+        where: eq(users.id, userId),
+      });
+
+      if (!user?.email) {
+        throw new TRPCError({
+          code: 'UNAUTHORIZED',
+          message: 'User account not found',
+        });
+      }
+
+      const signedInEmail = user.email;
+      const normalizedUserEmail = signedInEmail.trim().toLowerCase();
+      const tokenHash = hashInvitationToken(input.token);
+
+      const invitation = await adminDb.query.workspaceInvitations.findFirst({
+        where: eq(workspaceInvitations.tokenHash, tokenHash),
+      });
+
+      if (!invitation) {
+        return {
+          status: 'not_found' as InvitePreviewStatus,
+          workspaceName: null as string | null,
+          workspaceSlug: null as string | null,
+          role: null as WorkspaceInvitationRole | null,
+          targetPageTitle: null as string | null,
+          targetPagePath: null as string | null,
+          targetPageLevel: null as TargetPageLevel | null,
+          signedInEmail,
+        };
+      }
+
+      const workspace = await adminDb.query.workspaces.findFirst({
+        where: eq(workspaces.id, invitation.workspaceId),
+      });
+
+      if (!workspace) {
+        return {
+          status: 'not_found' as InvitePreviewStatus,
+          workspaceName: null as string | null,
+          workspaceSlug: null as string | null,
+          role: null as WorkspaceInvitationRole | null,
+          targetPageTitle: null as string | null,
+          targetPagePath: null as string | null,
+          targetPageLevel: null as TargetPageLevel | null,
+          signedInEmail,
+        };
+      }
+
+      let status: InvitePreviewStatus;
+      if (invitation.acceptedAt) {
+        status = 'already_accepted';
+      } else if (invitation.expiresAt < new Date()) {
+        status = 'expired';
+      } else if (
+        invitation.email.trim().toLowerCase() !== normalizedUserEmail
+      ) {
+        status = 'email_mismatch';
+      } else if (!user.emailVerified) {
+        status = 'unverified_email';
+      } else {
+        status = 'valid';
+      }
+
+      const targetPage = await resolveTargetPage(
+        adminDb,
+        invitation.workspaceId,
+        invitation.targetPageId
+      );
+
+      const targetPageLevel: TargetPageLevel | null =
+        targetPage &&
+        (invitation.targetPageLevel === 'editor' ||
+          invitation.targetPageLevel === 'viewer')
+          ? invitation.targetPageLevel
+          : null;
+
+      return {
+        status,
+        workspaceName: workspace.name,
+        workspaceSlug: workspace.slug,
+        role: invitation.role as WorkspaceInvitationRole,
+        targetPageTitle: targetPage?.title ?? null,
+        targetPagePath: targetPage?.path ?? null,
+        targetPageLevel,
+        signedInEmail,
+      };
+    }),
+
   // ─── Accept a workspace invitation by token ────────────────────────────
   acceptInvite: protectedProcedure
     .input(z.object({ token: z.string().min(1).max(256) }))
@@ -756,7 +918,11 @@ export const workspaceRouter = router({
           })
           .onConflictDoNothing();
 
-        await grantPendingPagePermission(tx, invitation, user.id);
+        const targetPage = await grantPendingPagePermission(
+          tx,
+          invitation,
+          user.id
+        );
 
         const workspace = await tx.query.workspaces.findFirst({
           where: eq(workspaces.id, invitation.workspaceId),
@@ -774,6 +940,8 @@ export const workspaceRouter = router({
           workspaceSlug: workspace.slug,
           workspaceName: workspace.name,
           role: invitation.role as WorkspaceInvitationRole,
+          targetPagePath: targetPage.targetPagePath,
+          targetPageTitle: targetPage.targetPageTitle,
         };
       });
     }),
@@ -870,7 +1038,11 @@ export const workspaceRouter = router({
           })
           .onConflictDoNothing();
 
-        await grantPendingPagePermission(tx, invitation, user.id);
+        const targetPage = await grantPendingPagePermission(
+          tx,
+          invitation,
+          user.id
+        );
 
         const workspace = await tx.query.workspaces.findFirst({
           where: eq(workspaces.id, invitation.workspaceId),
@@ -888,6 +1060,8 @@ export const workspaceRouter = router({
           workspaceSlug: workspace.slug,
           workspaceName: workspace.name,
           role: invitation.role as WorkspaceInvitationRole,
+          targetPagePath: targetPage.targetPagePath,
+          targetPageTitle: targetPage.targetPageTitle,
         };
       });
     }),

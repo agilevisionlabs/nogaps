@@ -3,7 +3,7 @@
   "description": "Open-source, Markdown-first team knowledge base backed by Git or S3 with real-time collaboration, PostgreSQL RLS, REST API, webhooks, and MCP support.",
   "license": "AGPL-3.0-only",
   "private": true,
-  "homepage": "https://github.com/agilevisionlabs/nogaps#readme",
+  "homepage": "https://nogaps.ai/",
   "repository": {
     "type": "git",
     "url": "https://github.com/agilevisionlabs/nogaps.git"
@@ -39,9 +39,10 @@
     "typecheck": "turbo typecheck",
     "test:contrast": "tsx --tsconfig apps/web/tsconfig.json --test tests/a11y/theme-contrast.test.ts",
     "test:security": "tsx --tsconfig apps/web/tsconfig.json --test --test-force-exit tests/security/*.test.ts",
-    "test:security:unit": "tsx --tsconfig apps/web/tsconfig.json --test --test-force-exit packages/storage/src/git-backend.test.ts tests/security/collab-sync-and-unload.test.ts tests/security/crypto-markdown-storage.test.ts tests/security/editor-text-metrics.test.ts tests/security/export-streaming.test.ts tests/security/markdown-render.test.ts tests/security/mcp-tools.test.ts tests/security/published-page-caching.test.ts tests/security/s3-client-pool.test.ts tests/security/search-plain-text.test.ts tests/security/sidebar-bootstrap.test.ts tests/security/toast-and-error-format.test.ts tests/security/trpc-error-formatting.test.ts tests/security/vps-hosting.test.ts tests/security/with-workspace-reentrancy.test.ts tests/security/workspace-provisioning.test.ts tests/unit/formatting-state.test.ts tests/unit/tree-indexing.test.ts",
+    "test:security:unit": "tsx --tsconfig apps/web/tsconfig.json --test --test-force-exit packages/storage/src/git-backend.test.ts tests/security/collab-auth-queries.test.ts tests/security/collab-sync-and-unload.test.ts tests/security/crypto-markdown-storage.test.ts tests/security/editor-text-metrics.test.ts tests/security/export-streaming.test.ts tests/security/markdown-render.test.ts tests/security/mcp-tools.test.ts tests/security/published-page-caching.test.ts tests/security/s3-client-pool.test.ts tests/security/search-plain-text.test.ts tests/security/sidebar-bootstrap.test.ts tests/security/toast-and-error-format.test.ts tests/security/trpc-error-formatting.test.ts tests/security/vps-hosting.test.ts tests/security/with-workspace-reentrancy.test.ts tests/security/workspace-provisioning.test.ts tests/unit/formatting-state.test.ts tests/unit/invite-redirect.test.ts tests/unit/login-auth-state.test.ts tests/unit/move-dialog-filtering.test.ts tests/unit/tree-indexing.test.ts",
     "e2e": "playwright test",
     "e2e:ui": "playwright test --ui",
+    "docs:screenshots": "tsx scripts/capture-screenshots.ts",
     "prepare": "husky"
   },
   "devDependencies": {
