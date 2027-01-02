@@ -2,9 +2,11 @@
 
 import { useEffect, useId, useState } from 'react';
 import { trpc } from '@/lib/trpc';
-import { formatTrpcError } from '@/lib/format-error';
+import { classifyQueryError, formatTrpcError } from '@/lib/format-error';
+import { getPollingBackoffInterval } from '@/lib/query-cache-error';
 import { useDocumentTitle } from '@/lib/use-document-title';
 import { FormField } from '@/components/ui/form-field';
+import { QueryErrorState } from '@/components/ui/query-error-state';
 import {
   AdminOnlyNotice,
   useSettingsWorkspace,
@@ -75,9 +77,16 @@ function UnsupportedStorageNotice() {
 
 function Body({ workspaceId }: { workspaceId: string }) {
   const utilsRoot = trpc.useUtils();
-  const { data: integration, isLoading } = trpc.githubIntegrations.get.useQuery(
+  const {
+    data: integration,
+    isLoading,
+    error,
+    refetch,
+    isFetching,
+  } = trpc.githubIntegrations.get.useQuery(
     { workspaceId },
     {
+      meta: { resource: 'github_integration' },
       refetchInterval: (q) =>
         q.state.data?.lastSyncStatus === 'running' ? 1500 : false,
     }
@@ -101,6 +110,18 @@ function Body({ workspaceId }: { workspaceId: string }) {
       <div className="mt-6 flex justify-center">
         <Loader2 className="h-5 w-5 animate-spin text-[var(--text-tertiary)]" />
       </div>
+    );
+  }
+
+  if (error && integration === undefined) {
+    return (
+      <QueryErrorState
+        error={error}
+        resource="github_integration"
+        onRetry={() => refetch()}
+        isRetrying={isFetching}
+        className="mt-6 min-h-[260px]"
+      />
     );
   }
 
@@ -618,10 +639,39 @@ function RotateTokenForm({
 }
 
 function RecentRuns({ workspaceId }: { workspaceId: string }) {
-  const { data: runs } = trpc.githubIntegrations.recentRuns.useQuery(
+  const {
+    data: runs,
+    error,
+    refetch,
+    isFetching,
+  } = trpc.githubIntegrations.recentRuns.useQuery(
     { workspaceId, limit: 10 },
-    { refetchInterval: 5000 }
+    {
+      meta: { resource: 'github_integration' },
+      refetchInterval: (q) => getPollingBackoffInterval(q.state, 5000, 30_000),
+    }
   );
+
+  if (error && runs === undefined) {
+    const isTransient =
+      classifyQueryError(error, { resource: 'github_integration' }).kind ===
+      'transient';
+    return (
+      <QueryErrorState
+        variant="inline"
+        error={error}
+        resource="github_integration"
+        title={isTransient ? 'Unable to load recent syncs' : undefined}
+        message={
+          isTransient
+            ? 'A temporary connection issue prevented recent sync history from loading. Please try again.'
+            : undefined
+        }
+        onRetry={() => refetch()}
+        isRetrying={isFetching}
+      />
+    );
+  }
 
   if (!runs || runs.length === 0) return null;
 
