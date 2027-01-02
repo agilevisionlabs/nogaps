@@ -1,7 +1,20 @@
 ---
-title: Home
+title: NoGaps
 nav_order: 1
-description: Open-source, Markdown-first team knowledge base backed by Git or S3. Task-oriented user guides, local setup, and self-hosting documentation for NoGaps.
+description: Open-source, Markdown-first team knowledge base backed by Git or S3 with real-time collaboration, PostgreSQL RLS, REST API, and MCP server.
+faq:
+  - question: What is NoGaps?
+    answer: NoGaps is an open-source, self-hosted, Markdown-first team knowledge base backed by Git or S3-compatible storage, featuring a Milkdown WYSIWYG editor, real-time Yjs collaboration, PostgreSQL Row-Level Security (RLS) multi-tenancy, static public publishing, webhooks, a REST API v1, and a built-in MCP server.
+  - question: How does NoGaps store documentation pages and attachments?
+    answer: Every workspace uses either a bare Git repository (the default, with full revision history, line-by-line diffs, and optional one-way GitHub Workspace Sync) or S3-compatible object storage (AWS S3, Cloudflare R2, MinIO, or bundled RustFS). Pages are stored as standard Markdown files with YAML frontmatter and can be exported as ZIP archives at any time.
+  - question: How do I self-host NoGaps on a VPS?
+    answer: NoGaps ships with a zero-public-port Docker Compose stack (docker/docker-compose.vps.yml) with a Tailscale sidecar for automatic HTTPS inside your tailnet and prebuilt multi-arch (linux/amd64 and linux/arm64) container images on GitHub Container Registry. Run bash scripts/vps-setup.sh to generate secrets and launch with docker compose up -d.
+  - question: Can AI agents like Claude Code, Cursor, or Claude Desktop connect to NoGaps?
+    answer: Yes. NoGaps includes a built-in Streamable HTTP Model Context Protocol (MCP) server at /api/mcp. Authenticate with a workspace API key (ngp_ prefix) created in Settings -> API Keys so agents can search, inspect outlines, read, create, patch, and delete pages while respecting PostgreSQL RLS and space/page permissions.
+  - question: How do multi-tenant isolation and access control work in NoGaps?
+    answer: NoGaps enforces tenant isolation in PostgreSQL using Row-Level Security (RLS) across all workspace tables, paired with four workspace roles (owner, admin, member, guest), open and private spaces, and additive recursive page-permission inheritance up to 50 levels deep.
+  - question: What open-source license does NoGaps use?
+    answer: NoGaps is licensed under the GNU Affero General Public License v3.0 (AGPL-3.0-only), making it free to self-host, inspect, and modify.
 ---
 
 # NoGaps
@@ -53,8 +66,16 @@ Task-oriented guides walking through everyday workflows for reading, writing, or
 - **Publishing & sharing** — Publish pages to clean, SEO-ready static HTML URLs (`/pub/...`) or share privately via expiring, optionally password-protected links.
 - **Flexible authentication** — Passwordless magic-link sign-in (Console, SMTP, or AWS SES) and optional Google OAuth via Auth.js.
 
+## Frequently Asked Questions
+{% for item in page.faq %}
+### {{ item.question }}
+
+{{ item.answer }}
+{% endfor %}
+
 ## Contributing & Security
 
 - Read [CONTRIBUTING.md](https://github.com/agilevisionlabs/nogaps/blob/main/CONTRIBUTING.md) and our [Code of Conduct](https://github.com/agilevisionlabs/nogaps/blob/main/CODE_OF_CONDUCT.md) before opening a pull request.
 - Report security vulnerabilities privately following [SECURITY.md](https://github.com/agilevisionlabs/nogaps/blob/main/SECURITY.md).
+- For AI assistants and documentation indexing tools, see [`/llms.txt`](/llms.txt) and [`/llms-full.txt`](/llms-full.txt).
 - NoGaps is licensed under the **GNU Affero General Public License v3.0** (`AGPL-3.0-only`). See [LICENSE](https://github.com/agilevisionlabs/nogaps/blob/main/LICENSE) for details.

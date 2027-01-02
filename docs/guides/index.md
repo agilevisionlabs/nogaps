@@ -2,7 +2,7 @@
 title: User Guides
 nav_order: 3
 has_children: true
-description: Task-oriented guides for signing in, organizing spaces, writing Markdown, collaborating with comments, managing versions, permissions, publishing, and workspace settings.
+description: Task-oriented NoGaps guides for spaces, Markdown editing, real-time comments, version history, permissions, publishing, and workspace settings.
 ---
 
 # User Guides

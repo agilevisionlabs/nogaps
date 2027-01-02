@@ -1,5 +1,7 @@
 title: NoGaps
-description: Open-source, Markdown-first team knowledge base backed by Git or S3.
+tagline: Open-Source Markdown Knowledge Base (Git & S3)
+description: Open-source, Markdown-first team knowledge base backed by Git or S3 with real-time Yjs collaboration, PostgreSQL RLS, REST API, webhooks, and MCP.
+lang: en_US
 url: 'https://nogaps.ai'
 baseurl: ''
 permalink: pretty
@@ -9,6 +11,7 @@ color_scheme: nogaps
 plugins:
   - jekyll-remote-theme
   - jekyll-relative-links
+  - jekyll-sitemap
 
 relative_links:
   enabled: true
@@ -17,6 +20,11 @@ relative_links:
 logo: '/assets/logo-horizontal.svg'
 search_enabled: true
 heading_anchors: true
+
+social:
+  name: NoGaps
+  links:
+    - https://github.com/agilevisionlabs/nogaps
 
 aux_links:
   'NoGaps on GitHub':
@@ -31,6 +39,11 @@ defaults:
       type: 'pages'
     values:
       layout: 'default'
+      image:
+        path: /assets/og-image.png
+        width: 1200
+        height: 630
+        alt: NoGaps — Open-source, Markdown-first team knowledge base backed by Git or S3
   - scope:
       path: 'assets'
     values:

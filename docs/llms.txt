@@ -1,0 +1,38 @@
+---
+layout: null
+permalink: /llms.txt
+nav_exclude: true
+search_exclude: true
+sitemap: false
+---
+# NoGaps
+
+> Open-source, self-hosted, Markdown-first team knowledge base backed by Git or S3, featuring real-time Yjs collaboration, PostgreSQL Row-Level Security (RLS) multi-tenancy, static public publishing, webhooks, GitHub sync, REST API v1, and a built-in MCP server.
+
+- Website & Documentation: {{ site.url }}/
+- Full Plain-Text Documentation Corpus: {{ site.url }}/llms-full.txt
+- Source Repository: https://github.com/agilevisionlabs/nogaps
+- License: AGPL-3.0-only
+- Stack: Next.js 16, React 19, TypeScript, Node.js 26, Milkdown (ProseMirror), Yjs + Hocuspocus, PostgreSQL 17 (RLS), Valkey/Redis, Drizzle ORM, Git or S3 (RustFS / AWS S3).
+
+## Overview & Local Setup
+
+- [NoGaps Documentation]({{ site.url }}/): Product overview, core features, user guides, and frequently asked questions.
+- [Local Development]({{ site.url }}/getting-started/): One-command local bootstrap with Docker Compose, migrations, and seven seeded multi-role demo accounts.
+
+## User Guides
+{% assign guide_pages = site.pages | where: "parent", "User Guides" | sort: "nav_order" %}{% for doc in guide_pages %}
+- [{{ doc.title }}]({{ doc.url | absolute_url }}): {{ doc.description }}{% endfor %}
+
+## Integrations
+{% assign integration_pages = site.pages | where: "parent", "Integrations" | sort: "nav_order" %}{% for doc in integration_pages %}
+- [{{ doc.title }}]({{ doc.url | absolute_url }}): {{ doc.description }}{% endfor %}
+
+## Developers
+{% assign developer_pages = site.pages | where: "parent", "Developers" | sort: "nav_order" %}{% for doc in developer_pages %}
+- [{{ doc.title }}]({{ doc.url | absolute_url }}): {{ doc.description }}{% endfor %}
+
+## Self-Hosting
+{% assign hosting_pages = site.pages | where: "parent", "Self-Hosting" | sort: "nav_order" %}
+- [Self-Hosting Overview]({{ site.url }}/self-hosting/): Zero-public-port production Docker Compose stack with Tailscale Serve automatic HTTPS.{% for doc in hosting_pages %}
+- [{{ doc.title }}]({{ doc.url | absolute_url }}): {{ doc.description }}{% endfor %}

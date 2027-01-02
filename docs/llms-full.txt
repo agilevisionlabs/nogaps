@@ -1,0 +1,33 @@
+---
+layout: null
+permalink: /llms-full.txt
+nav_exclude: true
+search_exclude: true
+sitemap: false
+---
+# NoGaps — Complete Documentation Corpus
+
+Source: {{ site.url }}/
+Index: {{ site.url }}/llms.txt
+Repository: https://github.com/agilevisionlabs/nogaps
+License: AGPL-3.0-only
+
+---
+{% assign top_urls = "/|/getting-started/|/guides/|/integrations/|/developers/|/self-hosting/" | split: "|" %}
+{% for target_url in top_urls %}{% for doc in site.pages %}{% if doc.url == target_url %}
+## {{ doc.title }}
+URL: {{ doc.url | absolute_url }}
+
+{{ doc.content | strip_html | replace: '&amp;', '&' | replace: '&lt;', '<' | replace: '&gt;', '>' | replace: '&quot;', '"' | replace: '&#39;', "'" | strip }}
+
+---
+{% endif %}{% endfor %}{% endfor %}
+{% assign sections = "User Guides|Integrations|Developers|Self-Hosting" | split: "|" %}
+{% for section in sections %}{% assign section_pages = site.pages | where: "parent", section | sort: "nav_order" %}{% for doc in section_pages %}
+## {{ section }} / {{ doc.title }}
+URL: {{ doc.url | absolute_url }}
+
+{{ doc.content | strip_html | replace: '&amp;', '&' | replace: '&lt;', '<' | replace: '&gt;', '>' | replace: '&quot;', '"' | replace: '&#39;', "'" | strip }}
+
+---
+{% endfor %}{% endfor %}

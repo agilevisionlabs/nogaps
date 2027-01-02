@@ -1,0 +1,21 @@
+{
+  "name": "NoGaps Documentation",
+  "short_name": "NoGaps",
+  "description": "Open-source, Markdown-first team knowledge base backed by Git or S3.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#5b53c2",
+  "icons": [
+    {
+      "src": "/assets/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    },
+    {
+      "src": "/assets/apple-touch-icon.png",
+      "sizes": "180x180",
+      "type": "image/png"
+    }
+  ]
+}

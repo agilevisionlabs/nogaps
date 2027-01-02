@@ -1,8 +1,30 @@
 <meta name="color-scheme" content="light" />
+<meta name="theme-color" content="#ffffff" />
+{%- if page.noindex %}
+<meta name="robots" content="noindex, follow" />
+{%- endif %}
 <link
   rel="icon"
   href="{{ '/assets/favicon.svg' | relative_url }}"
   type="image/svg+xml"
+/>
+<link
+  rel="apple-touch-icon"
+  sizes="180x180"
+  href="{{ '/assets/apple-touch-icon.png' | relative_url }}"
+/>
+<link rel="manifest" href="{{ '/site.webmanifest' | relative_url }}" />
+<link
+  rel="sitemap"
+  type="application/xml"
+  title="Sitemap"
+  href="{{ '/sitemap.xml' | absolute_url }}"
+/>
+<link
+  rel="alternate"
+  type="text/plain"
+  title="NoGaps Documentation Index for LLMs (llms.txt)"
+  href="{{ '/llms.txt' | absolute_url }}"
 />
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -10,3 +32,4 @@
   href="https://fonts.googleapis.com/css2?family=Inter:ital,wght@0,400;0,500;0,600;0,700;1,400;1,600&display=swap"
   rel="stylesheet"
 />
+{% include seo_jsonld.html %}
