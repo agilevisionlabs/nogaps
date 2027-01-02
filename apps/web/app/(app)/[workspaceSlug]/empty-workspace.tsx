@@ -79,7 +79,7 @@ export function EmptyWorkspace({
                 if (createSpace.error) createSpace.reset();
               }}
               placeholder="e.g. Engineering, Product, Design"
-              className="block w-full rounded-md px-3 py-2 text-sm shadow-sm focus:outline-none focus:ring-1"
+              className="focus-ring-control block w-full rounded-md px-3 py-2 text-sm shadow-sm"
               style={{
                 border: '1px solid var(--border-mid)',
                 color: 'var(--text-primary)',

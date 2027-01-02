@@ -155,7 +155,7 @@ export function PageLinkPicker({
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={handleKey}
           placeholder="Search pages by title…"
-          className="placeholder:text-[var(--text-tertiary)]"
+          className="focus-ring-menu-item placeholder:text-[var(--text-tertiary)]"
           style={{
             width: '100%',
             padding: '10px 12px',
@@ -164,7 +164,6 @@ export function PageLinkPicker({
             background: 'transparent',
             color: 'var(--text-primary)',
             fontSize: 14,
-            outline: 'none',
           }}
         />
         <div

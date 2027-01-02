@@ -19,6 +19,7 @@ import { formatTrpcError } from '@/lib/format-error';
 import { spaceColor } from '@/lib/space-color';
 import { useDocumentTitle } from '@/lib/use-document-title';
 import { ConfirmAction } from '@/components/ui/confirm-action';
+import { MenuItem } from '@/components/ui/dropdown-menu';
 import { QueryErrorState } from '@/components/ui/query-error-state';
 import {
   AdminOnlyNotice,
@@ -646,19 +647,19 @@ function SpaceEditCard({
                 >
                   <div className="grid grid-cols-6 gap-1">
                     {PRESET_SPACE_ICONS.map((emoji) => (
-                      <DropdownMenu.Item
+                      <MenuItem
                         key={emoji}
                         onSelect={() => {
                           setIcon(emoji);
                           setSavedNotice(false);
                         }}
                         className={cn(
-                          'flex h-8 w-8 cursor-pointer items-center justify-center rounded-md text-base outline-none transition-colors hover:bg-[var(--bg-secondary)] focus:bg-[var(--bg-secondary)]',
+                          'flex h-8 w-8 items-center justify-center rounded-md text-base',
                           trimmedIcon === emoji && 'bg-[var(--accent-light)]'
                         )}
                       >
                         {emoji}
-                      </DropdownMenu.Item>
+                      </MenuItem>
                     ))}
                   </div>
 

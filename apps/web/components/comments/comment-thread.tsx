@@ -415,7 +415,7 @@ export const CommentThread = memo(function CommentThread({
                       })
                     }
                     rows={2}
-                    className="block w-full rounded-md border px-3 py-2 text-sm shadow-sm focus:outline-none focus:ring-1"
+                    className="focus-ring-control block w-full rounded-md border px-3 py-2 text-sm shadow-sm"
                     style={{
                       borderColor: 'var(--border-mid)',
                       backgroundColor: 'var(--bg-primary)',
@@ -672,7 +672,7 @@ export const CommentThread = memo(function CommentThread({
                 }
                 placeholder="Write a reply..."
                 rows={2}
-                className="block w-full rounded-md border px-3 py-2 text-sm shadow-sm focus:outline-none focus:ring-1"
+                className="focus-ring-control block w-full rounded-md border px-3 py-2 text-sm shadow-sm"
                 style={{
                   borderColor: 'var(--border-mid)',
                   backgroundColor: 'var(--bg-primary)',

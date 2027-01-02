@@ -284,8 +284,8 @@ const CommentComposer = memo(function CommentComposer({
         rows={3}
         className={
           docked
-            ? 'block w-full resize-none rounded-lg border px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--accent-light)]'
-            : 'block w-full rounded-md border px-3 py-2 text-sm shadow-sm focus:outline-none focus:ring-1'
+            ? 'focus-ring-control block w-full resize-none rounded-lg border px-3 py-2 text-sm'
+            : 'focus-ring-control block w-full rounded-md border px-3 py-2 text-sm shadow-sm'
         }
         style={{
           borderColor: 'var(--border-mid)',

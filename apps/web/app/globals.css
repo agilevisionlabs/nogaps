@@ -166,6 +166,17 @@ body {
   outline-offset: 2px;
 }
 
+.focus-ring-control:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: 2px;
+}
+
+.focus-ring-menu-item[data-highlighted],
+.focus-ring-menu-item:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: -2px;
+}
+
 .nogaps-image {
   display: block;
   width: auto;

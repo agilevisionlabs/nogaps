@@ -92,7 +92,7 @@ export function PasswordUnlockCard({
                     onChange={(e) => onPasswordChange(e.target.value)}
                     disabled={isPending}
                     placeholder="Enter password"
-                    className="block w-full rounded-lg py-2.5 pl-3.5 pr-10 text-sm focus:outline-none focus:ring-1 disabled:opacity-60"
+                    className="focus-ring-control block w-full rounded-lg py-2.5 pl-3.5 pr-10 text-sm disabled:opacity-60"
                     style={{
                       background: 'var(--bg-primary)',
                       color: 'var(--text-primary)',

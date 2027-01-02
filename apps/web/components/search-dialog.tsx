@@ -608,7 +608,7 @@ export function SearchDialog({
                   ? 'Filter destination spaces and pages'
                   : 'Search pages'
               }
-              className="flex-1 border-none bg-transparent px-3 py-3 text-sm placeholder:text-[var(--text-tertiary)] outline-none"
+              className="focus-ring-control flex-1 rounded-sm border-none bg-transparent px-3 py-3 text-sm placeholder:text-[var(--text-tertiary)]"
               style={{ color: 'var(--text-primary)' }}
             />
             {(isLoading || movePage.isPending) && (
