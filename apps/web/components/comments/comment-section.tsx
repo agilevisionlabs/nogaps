@@ -3,7 +3,9 @@
 import { memo, useMemo, useState } from 'react';
 import { trpc } from '@/lib/trpc';
 import { formatTrpcError } from '@/lib/format-error';
+import { QueryErrorState } from '@/components/ui/query-error-state';
 import { CommentThread, type CommentItem } from './comment-thread';
+import { handleCommentTextareaKeyDown } from './comment-keyboard';
 import { MessageSquare, Loader2, X } from 'lucide-react';
 
 interface CommentSectionProps {
@@ -14,9 +16,18 @@ interface CommentSectionProps {
   onClose?: () => void;
 }
 
+export type CommentFilter = 'open' | 'resolved' | 'all';
+
 export interface CommentTreeIndex {
   childrenByParentId: Map<string | null, CommentItem[]>;
   activeCount: number;
+}
+
+export interface FilteredRootComments {
+  openCount: number;
+  resolvedCount: number;
+  allCount: number;
+  filteredComments: CommentItem[];
 }
 
 const EMPTY_COMMENTS: CommentItem[] = [];
@@ -41,6 +52,175 @@ export function indexComments(comments: CommentItem[]): CommentTreeIndex {
   return { childrenByParentId, activeCount };
 }
 
+export function filterRootComments(
+  rootComments: CommentItem[],
+  filter: CommentFilter
+): FilteredRootComments {
+  let openCount = 0;
+  let resolvedCount = 0;
+  const filteredComments: CommentItem[] = [];
+
+  for (const comment of rootComments) {
+    const isResolved = Boolean(comment.resolvedAt);
+    if (isResolved) {
+      resolvedCount += 1;
+    } else {
+      openCount += 1;
+    }
+
+    if (
+      filter === 'all' ||
+      (filter === 'open' && !isResolved) ||
+      (filter === 'resolved' && isResolved)
+    ) {
+      filteredComments.push(comment);
+    }
+  }
+
+  return {
+    openCount,
+    resolvedCount,
+    allCount: rootComments.length,
+    filteredComments,
+  };
+}
+
+function useCommentFilter() {
+  return useState<CommentFilter>('open');
+}
+
+function CommentFilterBar({
+  filter,
+  onChange,
+  openCount,
+  resolvedCount,
+  allCount,
+  fullWidth = false,
+}: {
+  filter: CommentFilter;
+  onChange: (next: CommentFilter) => void;
+  openCount: number;
+  resolvedCount: number;
+  allCount: number;
+  fullWidth?: boolean;
+}) {
+  const options: Array<{ id: CommentFilter; label: string; count: number }> = [
+    { id: 'open', label: 'Open', count: openCount },
+    { id: 'resolved', label: 'Resolved', count: resolvedCount },
+    { id: 'all', label: 'All', count: allCount },
+  ];
+
+  return (
+    <div
+      role="tablist"
+      aria-label="Filter comments"
+      className={
+        fullWidth
+          ? 'grid grid-cols-3 gap-1 rounded-lg p-1'
+          : 'inline-grid grid-cols-3 gap-1 rounded-lg p-1'
+      }
+      style={{ backgroundColor: 'var(--bg-secondary)' }}
+    >
+      {options.map((opt) => {
+        const isActive = filter === opt.id;
+        return (
+          <button
+            key={opt.id}
+            type="button"
+            role="tab"
+            aria-selected={isActive}
+            onClick={() => onChange(opt.id)}
+            className={
+              isActive
+                ? 'rounded-md px-2.5 py-1 text-xs font-semibold shadow-sm transition-colors'
+                : 'rounded-md px-2.5 py-1 text-xs font-medium transition-colors hover:text-[var(--text-primary)]'
+            }
+            style={
+              isActive
+                ? {
+                    backgroundColor: 'var(--bg-primary)',
+                    color: 'var(--accent-text)',
+                  }
+                : { color: 'var(--text-secondary)' }
+            }
+          >
+            {opt.label} ({opt.count})
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function CommentEmptyState({
+  hasAnyComments,
+  filter,
+  resolvedCount,
+  onViewResolved,
+  className = '',
+}: {
+  hasAnyComments: boolean;
+  filter: CommentFilter;
+  resolvedCount: number;
+  onViewResolved: () => void;
+  className?: string;
+}) {
+  if (!hasAnyComments) {
+    return (
+      <p
+        className={`text-sm ${className}`.trim()}
+        style={{ color: 'var(--text-tertiary)' }}
+      >
+        No comments yet. Be the first to share your thoughts.
+      </p>
+    );
+  }
+
+  if (filter === 'open' && resolvedCount > 0) {
+    return (
+      <div
+        className={`rounded-lg border p-4 text-center ${className}`.trim()}
+        style={{
+          borderColor: 'var(--border-weak)',
+          backgroundColor: 'var(--bg-secondary)',
+        }}
+      >
+        <p
+          className="text-sm font-medium"
+          style={{ color: 'var(--text-primary)' }}
+        >
+          No open comments
+        </p>
+        <p className="mt-1 text-xs" style={{ color: 'var(--text-secondary)' }}>
+          All {resolvedCount}{' '}
+          {resolvedCount === 1 ? 'thread has' : 'threads have'} been resolved.
+        </p>
+        <button
+          type="button"
+          onClick={onViewResolved}
+          className="mt-3 inline-flex items-center justify-center rounded-md border px-3 py-1.5 text-xs font-medium transition-colors hover:bg-[var(--bg-primary)]"
+          style={{
+            borderColor: 'var(--border-mid)',
+            backgroundColor: 'var(--bg-primary)',
+            color: 'var(--text-primary)',
+          }}
+        >
+          View resolved ({resolvedCount})
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <p
+      className={`text-sm ${className}`.trim()}
+      style={{ color: 'var(--text-tertiary)' }}
+    >
+      No resolved comments yet.
+    </p>
+  );
+}
+
 const CommentComposer = memo(function CommentComposer({
   workspaceId,
   pageId,
@@ -63,9 +243,8 @@ const CommentComposer = memo(function CommentComposer({
     },
   });
 
-  function handleSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    if (!newBody.trim()) return;
+  function submitComment() {
+    if (!newBody.trim() || createComment.isPending) return;
     createComment.mutate({
       workspaceId,
       pageId,
@@ -73,11 +252,23 @@ const CommentComposer = memo(function CommentComposer({
     });
   }
 
+  function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    submitComment();
+  }
+
   return (
     <form onSubmit={handleSubmit} className={docked ? 'space-y-2.5' : 'mt-6'}>
       <textarea
         value={newBody}
         onChange={(e) => setNewBody(e.target.value)}
+        onKeyDown={(e) =>
+          handleCommentTextareaKeyDown(e, {
+            value: newBody,
+            isPending: createComment.isPending,
+            onSubmit: submitComment,
+          })
+        }
         placeholder="Add a comment..."
         aria-label="Add a comment"
         rows={3}
@@ -92,7 +283,16 @@ const CommentComposer = memo(function CommentComposer({
           color: 'var(--text-primary)',
         }}
       />
-      <div className={docked ? 'flex justify-end' : 'mt-2 flex justify-end'}>
+      <div
+        className={
+          docked
+            ? 'flex items-center justify-between gap-2'
+            : 'mt-2 flex items-center justify-between gap-2'
+        }
+      >
+        <span className="text-xs" style={{ color: 'var(--text-tertiary)' }}>
+          Cmd/Ctrl+Enter to post
+        </span>
         <button
           type="submit"
           disabled={createComment.isPending || !newBody.trim()}
@@ -126,10 +326,13 @@ export function CommentSection({
   docked = false,
   onClose,
 }: CommentSectionProps) {
+  const [filter, setFilter] = useCommentFilter();
   const {
     data: comments,
     isLoading,
+    isFetching,
     error,
+    refetch,
   } = trpc.comment.list.useQuery({ workspaceId, pageId });
 
   const { childrenByParentId, activeCount } = useMemo(
@@ -137,6 +340,10 @@ export function CommentSection({
     [comments]
   );
   const rootComments = childrenByParentId.get(null) ?? EMPTY_COMMENTS;
+  const { openCount, resolvedCount, allCount, filteredComments } = useMemo(
+    () => filterRootComments(rootComments, filter),
+    [rootComments, filter]
+  );
 
   if (docked) {
     return (
@@ -173,9 +380,16 @@ export function CommentSection({
               </button>
             )}
           </div>
-          <p className="mt-1 text-xs" style={{ color: 'var(--text-tertiary)' }}>
-            Viewer (read &amp; comment) and Editor access can comment
-          </p>
+          <div className="mt-3">
+            <CommentFilterBar
+              filter={filter}
+              onChange={setFilter}
+              openCount={openCount}
+              resolvedCount={resolvedCount}
+              allCount={allCount}
+              fullWidth
+            />
+          </div>
         </div>
 
         {/* Scrollable comment thread cards */}
@@ -190,14 +404,18 @@ export function CommentSection({
           )}
 
           {error && (
-            <p className="text-sm text-[var(--error-text)]">
-              {formatTrpcError(error)}
-            </p>
+            <QueryErrorState
+              variant="inline"
+              error={error}
+              resource="comments"
+              onRetry={refetch}
+              isRetrying={isFetching}
+            />
           )}
 
-          {!isLoading && rootComments.length > 0 && (
+          {!isLoading && !error && filteredComments.length > 0 && (
             <div className="space-y-3">
-              {rootComments.map((comment) => (
+              {filteredComments.map((comment) => (
                 <div
                   key={comment.id}
                   className="rounded-xl border p-4"
@@ -217,10 +435,13 @@ export function CommentSection({
             </div>
           )}
 
-          {!isLoading && rootComments.length === 0 && (
-            <p className="text-sm" style={{ color: 'var(--text-tertiary)' }}>
-              No comments yet. Be the first to share your thoughts.
-            </p>
+          {!isLoading && !error && filteredComments.length === 0 && (
+            <CommentEmptyState
+              hasAnyComments={rootComments.length > 0}
+              filter={filter}
+              resolvedCount={resolvedCount}
+              onViewResolved={() => setFilter('resolved')}
+            />
           )}
         </div>
 
@@ -264,9 +485,13 @@ export function CommentSection({
             )}
           </h3>
         </div>
-        <span className="text-xs" style={{ color: 'var(--text-tertiary)' }}>
-          Viewer (read &amp; comment) and Editor access can comment
-        </span>
+        <CommentFilterBar
+          filter={filter}
+          onChange={setFilter}
+          openCount={openCount}
+          resolvedCount={resolvedCount}
+          allCount={allCount}
+        />
       </div>
 
       {isLoading && (
@@ -279,15 +504,20 @@ export function CommentSection({
       )}
 
       {error && (
-        <p className="mt-4 text-sm text-[var(--error-text)]">
-          {formatTrpcError(error)}
-        </p>
+        <QueryErrorState
+          variant="inline"
+          error={error}
+          resource="comments"
+          onRetry={refetch}
+          isRetrying={isFetching}
+          className="mt-4"
+        />
       )}
 
       {/* Comment threads */}
-      {!isLoading && rootComments.length > 0 && (
+      {!isLoading && !error && filteredComments.length > 0 && (
         <div className="mt-4 space-y-5">
-          {rootComments.map((comment) => (
+          {filteredComments.map((comment) => (
             <CommentThread
               key={comment.id}
               comment={comment}
@@ -299,10 +529,14 @@ export function CommentSection({
         </div>
       )}
 
-      {!isLoading && rootComments.length === 0 && (
-        <p className="mt-4 text-sm" style={{ color: 'var(--text-tertiary)' }}>
-          No comments yet. Be the first to share your thoughts.
-        </p>
+      {!isLoading && !error && filteredComments.length === 0 && (
+        <CommentEmptyState
+          hasAnyComments={rootComments.length > 0}
+          filter={filter}
+          resolvedCount={resolvedCount}
+          onViewResolved={() => setFilter('resolved')}
+          className="mt-4"
+        />
       )}
 
       {/* New comment form */}
