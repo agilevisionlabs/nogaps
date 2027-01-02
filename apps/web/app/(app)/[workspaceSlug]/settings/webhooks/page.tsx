@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { trpc } from '@/lib/trpc';
+import { copyTextToClipboard } from '@/lib/clipboard';
 import { formatTrpcError } from '@/lib/format-error';
 import { toast } from '@/lib/toast-store';
 import { useDocumentTitle } from '@/lib/use-document-title';
@@ -47,32 +48,6 @@ const EVENT_LABELS: Record<string, string> = {
 };
 
 const ALL_EVENTS = Object.keys(EVENT_LABELS);
-
-async function copyTextToClipboard(text: string): Promise<boolean> {
-  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-    try {
-      await navigator.clipboard.writeText(text);
-      return true;
-    } catch {
-      // Fall through to execCommand fallback
-    }
-  }
-  if (typeof document !== 'undefined') {
-    const textarea = document.createElement('textarea');
-    textarea.value = text;
-    textarea.setAttribute('readonly', '');
-    textarea.style.position = 'fixed';
-    textarea.style.opacity = '0';
-    document.body.appendChild(textarea);
-    textarea.select();
-    try {
-      return document.execCommand('copy');
-    } finally {
-      document.body.removeChild(textarea);
-    }
-  }
-  return false;
-}
 
 function validateHttpsWebhookUrl(raw: string): string | null {
   const trimmed = raw.trim();
