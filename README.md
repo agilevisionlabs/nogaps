@@ -35,8 +35,8 @@ New to NoGaps? Start with the [User Documentation Hub](./docs/index.md) or jump 
 - **Multi-tenant access control** — PostgreSQL Row-Level Security (RLS) across all tenant tables, workspace roles (`owner`, `admin`, `member`, `guest`), open & private spaces, and hierarchical page permissions ([Permissions and Roles guide](./docs/guides/permissions-and-roles.md)).
 - **Publishing & sharing** — Publish pages to clean, SEO-ready static HTML URLs (`/pub/...`) or share privately via expiring, optionally password-protected links ([Publishing and Sharing guide](./docs/guides/publishing-and-sharing.md)).
 - **AI & developer integrations** —
-  - **MCP Server** (`/api/mcp`, Streamable HTTP) for AI agents to search, inspect outlines, grep, read, create, and patch pages.
-  - **REST API v1** (`/api/v1/*`) with scoped API keys (`ngp_` prefix, SHA-256 hashed) and Redis/Valkey-backed rate limiting.
+  - **[MCP Server](./docs/developers/mcp-server.md)** (`/api/mcp`, Streamable HTTP) for AI agents to search, inspect outlines, grep, read, create, and patch pages.
+  - **[REST API v1](./docs/developers/rest-api.md)** (`/api/v1/*`) with scoped API keys (`ngp_` prefix, SHA-256 hashed) and Redis/Valkey-backed rate limiting.
   - **Webhooks** with HMAC signing, SSRF-hardened DNS-pinned delivery, and BullMQ retries.
   - **GitHub workspace sync** to push workspace Markdown and attachments to a GitHub repository.
 - **Flexible authentication** — Passwordless magic-link sign-in (Console, SMTP, or AWS SES) and optional Google OAuth via Auth.js.
