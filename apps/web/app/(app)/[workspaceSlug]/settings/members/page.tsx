@@ -182,12 +182,12 @@ function MembersSection({
       )}
 
       {updateMemberRole.error && (
-        <p className="mt-2 text-xs text-red-600 dark:text-red-400">
+        <p className="mt-2 text-xs text-[var(--error-text)]">
           {formatTrpcError(updateMemberRole.error)}
         </p>
       )}
       {removeMember.error && (
-        <p className="mt-2 text-xs text-red-600 dark:text-red-400">
+        <p className="mt-2 text-xs text-[var(--error-text)]">
           {formatTrpcError(removeMember.error)}
         </p>
       )}
@@ -296,7 +296,7 @@ function MembersSection({
                       <button
                         type="button"
                         onClick={() => setConfirmRemoveMemberId(member.id)}
-                        className="rounded p-1 text-[var(--text-tertiary)] hover:bg-[var(--bg-secondary)] hover:text-red-600"
+                        className="rounded p-1 text-[var(--text-tertiary)] hover:bg-[var(--bg-secondary)] hover:text-[var(--text-danger)]"
                         title="Remove member"
                         aria-label={`Remove ${displayName}`}
                       >
@@ -317,12 +317,12 @@ function MembersSection({
             Pending invitations
           </h3>
           {revokeInvitation.error && (
-            <p className="mt-2 text-xs text-red-600 dark:text-red-400">
+            <p className="mt-2 text-xs text-[var(--error-text)]">
               {formatTrpcError(revokeInvitation.error)}
             </p>
           )}
           {regenerateInvitation.error && (
-            <p className="mt-2 text-xs text-red-600 dark:text-red-400">
+            <p className="mt-2 text-xs text-[var(--error-text)]">
               {formatTrpcError(regenerateInvitation.error)}
             </p>
           )}
@@ -408,7 +408,7 @@ function MembersSection({
                           type="button"
                           onClick={() => setConfirmRevokeInviteId(inv.id)}
                           disabled={revokeInvitation.isPending}
-                          className="rounded-md border border-red-300 px-2 py-1 text-xs font-medium text-red-600 hover:bg-red-50 disabled:opacity-50 dark:border-red-900/60 dark:text-red-400 dark:hover:bg-red-950/30"
+                          className="rounded-md border border-[var(--danger-border)] px-2 py-1 text-xs font-medium text-[var(--danger-text)] hover:bg-[var(--danger-bg-subtle)] disabled:opacity-50"
                         >
                           Revoke
                         </button>
@@ -566,7 +566,7 @@ function InviteMemberForm({
                   setPendingConflict(null);
                 }}
                 placeholder="email@example.com"
-                className="block w-full rounded-md border border-[var(--border-mid)] bg-[var(--bg-primary)] px-3 py-1.5 text-sm text-[var(--text-primary)] shadow-sm focus:border-[var(--accent)]"
+                className="block w-full rounded-md border border-[var(--border-mid)] bg-[var(--bg-primary)] px-3 py-1.5 text-sm text-[var(--text-primary)] shadow-sm focus:border-[var(--accent-text)]"
               />
             )}
           </FormField>
@@ -647,7 +647,7 @@ function InviteMemberForm({
           <p
             id={inviteErrorId}
             role="alert"
-            className="mt-2 text-xs text-red-600 dark:text-red-400"
+            className="mt-2 text-xs text-[var(--error-text)]"
           >
             {formatTrpcError(invite.error)}
           </p>

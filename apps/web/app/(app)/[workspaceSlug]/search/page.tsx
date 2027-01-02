@@ -347,7 +347,7 @@ function SearchPageContent() {
               aria-label="Filter by space"
               value={spaceId}
               onChange={handleSpaceChange}
-              className="w-full appearance-none rounded-lg border border-[var(--border-mid)] bg-[var(--bg-primary)] py-2 pl-3 pr-8 text-sm text-[var(--text-primary)] shadow-sm transition-colors focus:border-[var(--accent)] focus:outline-none sm:w-auto"
+              className="w-full appearance-none rounded-lg border border-[var(--border-mid)] bg-[var(--bg-primary)] py-2 pl-3 pr-8 text-sm text-[var(--text-primary)] shadow-sm transition-colors focus:border-[var(--accent-text)] focus:outline-none sm:w-auto"
             >
               <option value="">All spaces</option>
               {spaces?.map((space) => (

@@ -101,7 +101,7 @@ export default function WorkspaceSettingsLayout({
           </p>
           <Link
             href="/dashboard"
-            className="mt-4 inline-block text-sm font-medium text-[var(--accent)] underline"
+            className="mt-4 inline-block text-sm font-medium text-[var(--accent-text)] underline"
           >
             Go to dashboard
           </Link>
@@ -227,7 +227,7 @@ export default function WorkspaceSettingsLayout({
                 className={cn(
                   'shrink-0 whitespace-nowrap rounded-lg px-3 py-1.5 text-sm transition-colors',
                   active
-                    ? 'bg-[var(--accent-light)] font-medium text-[var(--accent)]'
+                    ? 'bg-[var(--accent-light)] font-medium text-[var(--accent-text)]'
                     : 'text-[var(--text-secondary)] hover:bg-[var(--bg-secondary)] hover:text-[var(--text-primary)]'
                 )}
               >
@@ -260,7 +260,7 @@ export default function WorkspaceSettingsLayout({
                     className={cn(
                       'rounded-lg px-3 py-1.5 text-sm transition-colors',
                       active
-                        ? 'bg-[var(--accent-light)] font-medium text-[var(--accent)]'
+                        ? 'bg-[var(--accent-light)] font-medium text-[var(--accent-text)]'
                         : 'text-[var(--text-secondary)] hover:bg-[var(--bg-secondary)] hover:text-[var(--text-primary)]'
                     )}
                   >
@@ -290,7 +290,7 @@ export default function WorkspaceSettingsLayout({
                       className={cn(
                         'rounded-lg px-3 py-1.5 text-sm transition-colors',
                         active
-                          ? 'bg-[var(--accent-light)] font-medium text-[var(--accent)]'
+                          ? 'bg-[var(--accent-light)] font-medium text-[var(--accent-text)]'
                           : 'text-[var(--text-secondary)] hover:bg-[var(--bg-secondary)] hover:text-[var(--text-primary)]'
                       )}
                     >

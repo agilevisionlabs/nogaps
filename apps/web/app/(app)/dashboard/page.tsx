@@ -354,19 +354,10 @@ function CreateWorkspaceForm({ onCancel }: { onCancel?: () => void }) {
               if (validationError) setValidationError(null);
             }}
             placeholder="My Team"
-            className="block w-full rounded-md px-3 py-1.5 text-sm shadow-sm focus:outline-none focus:ring-1"
+            className="block w-full rounded-md border border-[var(--border-mid)] px-3 py-1.5 text-sm shadow-sm focus:border-[var(--accent-text)]"
             style={{
-              border: '1px solid var(--border-mid)',
               color: 'var(--text-primary)',
               backgroundColor: 'var(--bg-primary)',
-            }}
-            onFocus={(e) => {
-              e.currentTarget.style.borderColor = 'var(--accent)';
-              e.currentTarget.style.boxShadow = '0 0 0 1px var(--accent)';
-            }}
-            onBlur={(e) => {
-              e.currentTarget.style.borderColor = 'var(--border-mid)';
-              e.currentTarget.style.boxShadow = 'none';
             }}
           />
         )}
@@ -391,7 +382,7 @@ function CreateWorkspaceForm({ onCancel }: { onCancel?: () => void }) {
               type="button"
               onClick={() => setShowSlugInput(true)}
               className="shrink-0 font-medium underline-offset-2 hover:underline"
-              style={{ color: 'var(--accent)' }}
+              style={{ color: 'var(--accent-text)' }}
             >
               Edit URL
             </button>
@@ -432,19 +423,10 @@ function CreateWorkspaceForm({ onCancel }: { onCancel?: () => void }) {
                   if (validationError) setValidationError(null);
                 }}
                 placeholder="my-team"
-                className="block w-full rounded-md px-3 py-1.5 text-sm shadow-sm focus:outline-none focus:ring-1"
+                className="block w-full rounded-md border border-[var(--border-mid)] px-3 py-1.5 text-sm shadow-sm focus:border-[var(--accent-text)]"
                 style={{
-                  border: '1px solid var(--border-mid)',
                   color: 'var(--text-primary)',
                   backgroundColor: 'var(--bg-primary)',
-                }}
-                onFocus={(e) => {
-                  e.currentTarget.style.borderColor = 'var(--accent)';
-                  e.currentTarget.style.boxShadow = '0 0 0 1px var(--accent)';
-                }}
-                onBlur={(e) => {
-                  e.currentTarget.style.borderColor = 'var(--border-mid)';
-                  e.currentTarget.style.boxShadow = 'none';
                 }}
               />
             )}

@@ -168,7 +168,7 @@ function ConnectForm({ workspaceId }: { workspaceId: string }) {
               value={repoUrl}
               onChange={(e) => setRepoUrl(e.target.value)}
               placeholder="https://github.com/owner/repo  or  owner/repo"
-              className="block w-full rounded-md border border-[var(--border-mid)] bg-[var(--bg-primary)] px-3 py-1.5 text-sm text-[var(--text-primary)] shadow-sm focus:border-[var(--accent)]"
+              className="block w-full rounded-md border border-[var(--border-mid)] bg-[var(--bg-primary)] px-3 py-1.5 text-sm text-[var(--text-primary)] shadow-sm focus:border-[var(--accent-text)]"
             />
           )}
         </FormField>
@@ -190,7 +190,7 @@ function ConnectForm({ workspaceId }: { workspaceId: string }) {
               value={branch}
               onChange={(e) => setBranch(e.target.value)}
               placeholder="main"
-              className="block w-full rounded-md border border-[var(--border-mid)] bg-[var(--bg-primary)] px-3 py-1.5 text-sm text-[var(--text-primary)] shadow-sm focus:border-[var(--accent)]"
+              className="block w-full rounded-md border border-[var(--border-mid)] bg-[var(--bg-primary)] px-3 py-1.5 text-sm text-[var(--text-primary)] shadow-sm focus:border-[var(--accent-text)]"
             />
           )}
         </FormField>
@@ -228,7 +228,7 @@ function ConnectForm({ workspaceId }: { workspaceId: string }) {
               onChange={(e) => setToken(e.target.value)}
               placeholder="ghp_… or github_pat_…"
               autoComplete="off"
-              className="block w-full rounded-md border border-[var(--border-mid)] bg-[var(--bg-primary)] px-3 py-1.5 font-mono text-sm text-[var(--text-primary)] shadow-sm focus:border-[var(--accent)]"
+              className="block w-full rounded-md border border-[var(--border-mid)] bg-[var(--bg-primary)] px-3 py-1.5 font-mono text-sm text-[var(--text-primary)] shadow-sm focus:border-[var(--accent-text)]"
             />
           )}
         </FormField>
@@ -586,7 +586,7 @@ function RotateTokenForm({
         onChange={(e) => setToken(e.target.value)}
         placeholder="ghp_… or github_pat_…"
         autoComplete="off"
-        className="mt-1 block w-full rounded-md border border-[var(--border-mid)] bg-[var(--bg-primary)] px-3 py-1.5 font-mono text-sm text-[var(--text-primary)] shadow-sm focus:border-[var(--accent)]"
+        className="mt-1 block w-full rounded-md border border-[var(--border-mid)] bg-[var(--bg-primary)] px-3 py-1.5 font-mono text-sm text-[var(--text-primary)] shadow-sm focus:border-[var(--accent-text)]"
       />
       <div className="mt-2 flex flex-wrap items-center gap-2">
         <button

@@ -597,7 +597,7 @@ const PageTreeNode = memo(function PageTreeNode({
               ? 'var(--bg-primary)'
               : 'transparent',
           borderLeft: isOver
-            ? '2px solid var(--accent)'
+            ? '2px solid var(--accent-text)'
             : '2px solid transparent',
           transition: 'background 120ms, color 120ms',
           cursor: 'default',
@@ -629,7 +629,7 @@ const PageTreeNode = memo(function PageTreeNode({
             }}
             aria-label={`Drag ${page.title} to move`}
             title="Drag to move"
-            className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 max-md:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--accent)]"
+            className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 max-md:opacity-100"
             style={{
               width: 16,
               height: 18,
@@ -1018,7 +1018,7 @@ const PageTreeNode = memo(function PageTreeNode({
                   ref={cancelDeleteRef}
                   type="button"
                   disabled={deletePage.isPending}
-                  className="rounded-md border border-[var(--border-mid)] bg-[var(--bg-primary)] px-4 py-2 text-sm font-medium text-[var(--text-primary)] hover:bg-[var(--bg-secondary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] disabled:opacity-50"
+                  className="rounded-md border border-[var(--border-mid)] bg-[var(--bg-primary)] px-4 py-2 text-sm font-medium text-[var(--text-primary)] hover:bg-[var(--bg-secondary)] disabled:opacity-50"
                 >
                   Cancel
                 </button>

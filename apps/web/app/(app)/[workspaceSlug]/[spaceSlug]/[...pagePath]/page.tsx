@@ -1330,7 +1330,7 @@ const ViewTabBar = memo(function ViewTabBar({
             padding: '4px 12px',
             fontSize: 13,
             fontWeight: tab.active ? 600 : 400,
-            color: tab.active ? 'var(--accent)' : 'var(--text-secondary)',
+            color: tab.active ? 'var(--accent-text)' : 'var(--text-secondary)',
             background: tab.active ? 'var(--accent-light)' : 'transparent',
             borderRadius: 999,
             textDecoration: 'none',
@@ -1432,8 +1432,8 @@ const EditorStatusIndicator = memo(function EditorStatusIndicator({
       }
       showReconnect = true;
     } else if (!isOnline || collabStatus === 'offline') {
-      dotColor = '#d85a30';
-      statusColor = '#d85a30';
+      dotColor = 'var(--text-danger)';
+      statusColor = 'var(--text-danger)';
       if (canEdit && hasUnsaved) {
         statusText = 'Offline · Local edits unsaved';
         showRetrySave = true;
@@ -1445,7 +1445,7 @@ const EditorStatusIndicator = memo(function EditorStatusIndicator({
       dotColor = '#f59e0b';
       statusColor = 'var(--text-secondary)';
       if (canEdit && saveError) {
-        statusColor = '#d85a30';
+        statusColor = 'var(--text-danger)';
         statusText =
           retryCount < 3
             ? `Connecting… · Retrying save (${retryCount}/3)`
@@ -1462,7 +1462,7 @@ const EditorStatusIndicator = memo(function EditorStatusIndicator({
       // collabStatus === 'live' and online
       dotColor = '#10b981';
       if (canEdit && saveError) {
-        statusColor = '#d85a30';
+        statusColor = 'var(--text-danger)';
         statusText =
           retryCount < 3
             ? `Live · Retrying… (${retryCount}/3)`
@@ -1481,17 +1481,17 @@ const EditorStatusIndicator = memo(function EditorStatusIndicator({
     }
   } else if (canEdit) {
     if (!isOnline && hasUnsaved) {
-      statusColor = '#d85a30';
+      statusColor = 'var(--text-danger)';
       statusText = 'Offline · Local edits unsaved';
       showRetrySave = true;
     } else if (!isOnline) {
-      statusColor = '#d85a30';
+      statusColor = 'var(--text-danger)';
       statusText = 'Offline';
     } else if (isSaving) {
       statusColor = 'var(--text-secondary)';
       statusText = 'Saving…';
     } else if (saveError) {
-      statusColor = '#d85a30';
+      statusColor = 'var(--text-danger)';
       statusText =
         retryCount < 3 ? `Retrying… (${retryCount}/3)` : 'Failed to save';
       showRetrySave = true;
@@ -1526,7 +1526,7 @@ const EditorStatusIndicator = memo(function EditorStatusIndicator({
               type="button"
               onClick={onRetrySave}
               className="text-xs font-medium hover:underline"
-              style={{ color: 'var(--accent)' }}
+              style={{ color: 'var(--accent-text)' }}
             >
               Retry save
             </button>
@@ -1536,7 +1536,7 @@ const EditorStatusIndicator = memo(function EditorStatusIndicator({
               type="button"
               onClick={onReconnect}
               className="text-xs font-medium hover:underline"
-              style={{ color: 'var(--accent)' }}
+              style={{ color: 'var(--accent-text)' }}
             >
               Reconnect
             </button>
@@ -3061,7 +3061,7 @@ function PageHistory({
                           : 'transparent',
                       color:
                         selectedRevision === rev.id
-                          ? 'var(--accent)'
+                          ? 'var(--accent-text)'
                           : 'var(--text-secondary)',
                     }}
                     className={

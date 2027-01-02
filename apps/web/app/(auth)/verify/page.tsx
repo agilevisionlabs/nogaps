@@ -26,7 +26,10 @@ export default async function VerifyPage({
       >
         <div
           className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full"
-          style={{ background: 'var(--accent-light)', color: 'var(--accent)' }}
+          style={{
+            background: 'var(--accent-light)',
+            color: 'var(--accent-text)',
+          }}
         >
           <Mail className="h-6 w-6" aria-hidden="true" />
         </div>
@@ -57,7 +60,7 @@ export default async function VerifyPage({
           <Link
             href="/login"
             className="inline-flex items-center gap-1.5 text-sm font-medium transition-colors"
-            style={{ color: 'var(--accent)', textDecoration: 'none' }}
+            style={{ color: 'var(--accent-text)', textDecoration: 'none' }}
           >
             <ArrowLeft className="h-3.5 w-3.5" />
             Back to sign in
