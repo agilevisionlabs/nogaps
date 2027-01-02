@@ -3,24 +3,14 @@
 import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
+import { SLUG_PATTERN, slugify } from '@nogaps/shared';
 import { trpc } from '@/lib/trpc';
 import { formatTrpcError } from '@/lib/format-error';
 import { buildInviteDestination } from '@/lib/invite-redirect';
 import { Plus, Briefcase, ArrowRight, Loader2, Mail } from 'lucide-react';
+import { AccountMenu } from '@/components/account-menu';
 import { FormField } from '@/components/ui/form-field';
 import { QueryErrorState } from '@/components/ui/query-error-state';
-
-const SLUG_PATTERN = /^[a-z0-9-]+$/;
-
-function slugify(text: string): string {
-  return text
-    .toLowerCase()
-    .trim()
-    .replace(/[^\w\s-]/g, '')
-    .replace(/[\s_]+/g, '-')
-    .replace(/-+/g, '-')
-    .replace(/^-+|-+$/g, '');
-}
 
 function CreateParamSync({ onOpenCreate }: { onOpenCreate: () => void }) {
   const searchParams = useSearchParams();
@@ -53,12 +43,18 @@ export default function DashboardPage() {
     isFetching: invitesFetching,
   } = trpc.workspace.myInvitations.useQuery();
   const [showCreate, setShowCreate] = useState(false);
+  const [acceptingInviteId, setAcceptingInviteId] = useState<string | null>(
+    null
+  );
 
   const openCreate = useCallback(() => {
     setShowCreate(true);
   }, []);
 
   const acceptInviteById = trpc.workspace.acceptInviteById.useMutation({
+    onMutate: ({ invitationId }) => {
+      setAcceptingInviteId(invitationId);
+    },
     onSuccess: (data) => {
       utils.workspace.list.invalidate();
       utils.workspace.myInvitations.invalidate();
@@ -66,220 +62,256 @@ export default function DashboardPage() {
         buildInviteDestination(data.workspaceSlug, data.targetPagePath)
       );
     },
+    onError: () => {
+      setAcceptingInviteId(null);
+    },
   });
 
-  if (
+  const isInitialLoading =
     (isLoading && !workspacesError) ||
-    (invitesLoading && !invitesError && !workspacesError)
-  ) {
-    return (
-      <div className="flex min-h-screen items-center justify-center">
-        <Loader2
-          className="h-6 w-6 animate-spin"
-          style={{ color: 'var(--text-tertiary)' }}
-        />
-      </div>
-    );
-  }
+    (invitesLoading && !invitesError && !workspacesError);
 
   const hasWorkspaces = workspaces && workspaces.length > 0;
   const hasInvitations = myInvitations && myInvitations.length > 0;
 
   return (
-    <main className="mx-auto max-w-2xl px-6 py-16">
-      <Suspense fallback={null}>
-        <CreateParamSync onOpenCreate={openCreate} />
-      </Suspense>
-
-      {invitesError && !workspacesError && (
-        <QueryErrorState
-          variant="inline"
-          error={invitesError}
-          title="Unable to load pending invitations"
-          message="A temporary connection issue prevented your pending invitations from loading. Please try again."
-          onRetry={refetchInvites}
-          isRetrying={invitesFetching}
-          className="mb-8"
-        />
-      )}
-
-      {hasInvitations && (
-        <section
-          className="mb-8 rounded-lg p-5"
-          style={{
-            border: '1px solid var(--border-mid)',
-            backgroundColor: 'var(--bg-secondary)',
-          }}
-        >
-          <h2
-            className="flex items-center gap-2 text-sm font-semibold"
+    <div className="flex min-h-screen flex-col">
+      <header
+        className="sticky top-0 z-30 w-full border-b"
+        style={{
+          backgroundColor: 'var(--bg-primary)',
+          borderColor: 'var(--border-weak)',
+        }}
+      >
+        <div className="flex h-16 w-full items-center justify-between px-4 sm:px-6">
+          <Link
+            href="/dashboard"
+            className="text-lg font-semibold tracking-tight"
             style={{ color: 'var(--text-primary)' }}
           >
-            <Mail className="h-4 w-4" />
-            Pending workspace invitations
-          </h2>
-          <ul className="mt-3 space-y-2">
-            {myInvitations.map((inv) => (
-              <li
-                key={inv.id}
-                className="flex items-center justify-between gap-3 rounded-md px-3 py-2.5"
-                style={{
-                  backgroundColor: 'var(--bg-primary)',
-                  border: '1px solid var(--border-weak)',
-                }}
-              >
-                <div className="min-w-0">
-                  <p
-                    className="truncate text-sm font-medium"
-                    style={{ color: 'var(--text-primary)' }}
-                  >
-                    {inv.workspaceName}
-                  </p>
-                  <p
-                    className="text-xs"
-                    style={{ color: 'var(--text-secondary)' }}
-                  >
-                    Role: {inv.role} · Expires{' '}
-                    {new Date(inv.expiresAt).toLocaleDateString()}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() =>
-                    acceptInviteById.mutate({ invitationId: inv.id })
-                  }
-                  disabled={acceptInviteById.isPending}
-                  className="inline-flex shrink-0 items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50"
-                  style={{ backgroundColor: 'var(--accent)' }}
-                >
-                  {acceptInviteById.isPending && (
-                    <Loader2 className="h-3 w-3 animate-spin" />
-                  )}
-                  Accept
-                </button>
-              </li>
-            ))}
-          </ul>
-          {acceptInviteById.error && (
-            <p className="mt-2 text-xs text-[var(--error-text)]">
-              {formatTrpcError(acceptInviteById.error)}
-            </p>
-          )}
-        </section>
-      )}
+            NoGaps
+          </Link>
+          <AccountMenu variant="topbar" />
+        </div>
+      </header>
 
-      <h1
-        className="text-2xl font-semibold tracking-tight"
-        style={{ color: 'var(--text-primary)' }}
-      >
-        Your Workspaces
-      </h1>
-      <p className="mt-1 text-sm" style={{ color: 'var(--text-secondary)' }}>
-        Select a workspace to get started, or create a new one.
-      </p>
-
-      {workspacesError ? (
-        <QueryErrorState
-          error={workspacesError}
-          resource="workspaces"
-          onRetry={() => {
-            void refetchWorkspaces();
-            if (invitesError) {
-              void refetchInvites();
-            }
-          }}
-          isRetrying={workspacesFetching}
-          className="mt-6 min-h-[260px]"
-        />
+      {isInitialLoading ? (
+        <div className="flex flex-1 items-center justify-center">
+          <Loader2
+            className="h-6 w-6 animate-spin"
+            style={{ color: 'var(--text-tertiary)' }}
+          />
+        </div>
       ) : (
-        <>
-          {hasWorkspaces && (
-            <ul className="mt-8 space-y-2">
-              {workspaces.map((ws) => (
-                <li key={ws.id}>
-                  <Link
-                    href={`/${ws.slug}`}
-                    className="flex items-center justify-between rounded-lg px-4 py-3 transition-colors"
-                    style={{
-                      border: '1px solid var(--border-weak)',
-                      backgroundColor: 'var(--bg-primary)',
-                    }}
-                    onMouseEnter={(e) => {
-                      e.currentTarget.style.borderColor = 'var(--border-mid)';
-                      e.currentTarget.style.backgroundColor =
-                        'var(--bg-secondary)';
-                    }}
-                    onMouseLeave={(e) => {
-                      e.currentTarget.style.borderColor = 'var(--border-weak)';
-                      e.currentTarget.style.backgroundColor =
-                        'var(--bg-primary)';
-                    }}
-                  >
-                    <div className="flex min-w-0 items-center gap-3">
-                      <div
-                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md"
-                        style={{
-                          backgroundColor: 'var(--bg-secondary)',
-                          color: 'var(--text-secondary)',
-                        }}
-                      >
-                        <Briefcase className="h-4 w-4" />
-                      </div>
+        <main className="mx-auto w-full max-w-2xl flex-1 px-4 py-12 sm:px-6">
+          <Suspense fallback={null}>
+            <CreateParamSync onOpenCreate={openCreate} />
+          </Suspense>
+
+          {invitesError && !workspacesError && (
+            <QueryErrorState
+              variant="inline"
+              error={invitesError}
+              title="Unable to load pending invitations"
+              message="A temporary connection issue prevented your pending invitations from loading. Please try again."
+              onRetry={refetchInvites}
+              isRetrying={invitesFetching}
+              className="mb-8"
+            />
+          )}
+
+          {hasInvitations && (
+            <section
+              className="mb-8 rounded-lg p-5"
+              style={{
+                border: '1px solid var(--border-mid)',
+                backgroundColor: 'var(--bg-secondary)',
+              }}
+            >
+              <h2
+                className="flex items-center gap-2 text-sm font-semibold"
+                style={{ color: 'var(--text-primary)' }}
+              >
+                <Mail className="h-4 w-4" />
+                Pending workspace invitations
+              </h2>
+              <ul className="mt-3 space-y-2">
+                {myInvitations.map((inv) => {
+                  const isAccepting =
+                    acceptInviteById.isPending && acceptingInviteId === inv.id;
+                  return (
+                    <li
+                      key={inv.id}
+                      className="flex items-center justify-between gap-3 rounded-md px-3 py-2.5"
+                      style={{
+                        backgroundColor: 'var(--bg-primary)',
+                        border: '1px solid var(--border-weak)',
+                      }}
+                    >
                       <div className="min-w-0">
                         <p
                           className="truncate text-sm font-medium"
                           style={{ color: 'var(--text-primary)' }}
                         >
-                          {ws.name}
+                          {inv.workspaceName}
                         </p>
                         <p
-                          className="truncate text-xs"
+                          className="text-xs"
                           style={{ color: 'var(--text-secondary)' }}
                         >
-                          /{ws.slug}
+                          Role: {inv.role} · Expires{' '}
+                          {new Date(inv.expiresAt).toLocaleDateString()}
                         </p>
                       </div>
-                    </div>
-                    <ArrowRight
-                      className="h-4 w-4 shrink-0"
-                      style={{ color: 'var(--text-tertiary)' }}
-                    />
-                  </Link>
-                </li>
-              ))}
-            </ul>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (acceptInviteById.isPending) return;
+                          acceptInviteById.mutate({ invitationId: inv.id });
+                        }}
+                        disabled={acceptInviteById.isPending}
+                        className={`inline-flex shrink-0 items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium text-white transition-opacity ${
+                          isAccepting ? 'cursor-wait opacity-80' : ''
+                        }`}
+                        style={{ backgroundColor: 'var(--accent)' }}
+                      >
+                        {isAccepting && (
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                        )}
+                        Accept
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+              {acceptInviteById.error && (
+                <p className="mt-2 text-xs text-[var(--error-text)]">
+                  {formatTrpcError(acceptInviteById.error)}
+                </p>
+              )}
+            </section>
           )}
 
-          {!hasWorkspaces && <CreateWorkspaceForm />}
+          <h1
+            className="text-2xl font-semibold tracking-tight"
+            style={{ color: 'var(--text-primary)' }}
+          >
+            Your Workspaces
+          </h1>
+          <p
+            className="mt-1 text-sm"
+            style={{ color: 'var(--text-secondary)' }}
+          >
+            Select a workspace to get started, or create a new one.
+          </p>
 
-          {hasWorkspaces && !showCreate && (
-            <button
-              type="button"
-              onClick={() => setShowCreate(true)}
-              className="mt-6 inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-colors"
-              style={{
-                border: '1px solid var(--border-weak)',
-                backgroundColor: 'var(--bg-primary)',
-                color: 'var(--text-secondary)',
+          {workspacesError ? (
+            <QueryErrorState
+              error={workspacesError}
+              resource="workspaces"
+              onRetry={() => {
+                void refetchWorkspaces();
+                if (invitesError) {
+                  void refetchInvites();
+                }
               }}
-              onMouseEnter={(e) => {
-                e.currentTarget.style.backgroundColor = 'var(--bg-secondary)';
-              }}
-              onMouseLeave={(e) => {
-                e.currentTarget.style.backgroundColor = 'var(--bg-primary)';
-              }}
-            >
-              <Plus className="h-4 w-4" />
-              New workspace
-            </button>
+              isRetrying={workspacesFetching}
+              className="mt-6 min-h-[260px]"
+            />
+          ) : (
+            <>
+              {hasWorkspaces && (
+                <ul className="mt-8 space-y-2">
+                  {workspaces.map((ws) => (
+                    <li key={ws.id}>
+                      <Link
+                        href={`/${ws.slug}`}
+                        className="flex items-center justify-between rounded-lg px-4 py-3 transition-colors"
+                        style={{
+                          border: '1px solid var(--border-weak)',
+                          backgroundColor: 'var(--bg-primary)',
+                        }}
+                        onMouseEnter={(e) => {
+                          e.currentTarget.style.borderColor =
+                            'var(--border-mid)';
+                          e.currentTarget.style.backgroundColor =
+                            'var(--bg-secondary)';
+                        }}
+                        onMouseLeave={(e) => {
+                          e.currentTarget.style.borderColor =
+                            'var(--border-weak)';
+                          e.currentTarget.style.backgroundColor =
+                            'var(--bg-primary)';
+                        }}
+                      >
+                        <div className="flex min-w-0 items-center gap-3">
+                          <div
+                            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md"
+                            style={{
+                              backgroundColor: 'var(--bg-secondary)',
+                              color: 'var(--text-secondary)',
+                            }}
+                          >
+                            <Briefcase className="h-4 w-4" />
+                          </div>
+                          <div className="min-w-0">
+                            <p
+                              className="truncate text-sm font-medium"
+                              style={{ color: 'var(--text-primary)' }}
+                            >
+                              {ws.name}
+                            </p>
+                            <p
+                              className="truncate text-xs"
+                              style={{ color: 'var(--text-secondary)' }}
+                            >
+                              /{ws.slug}
+                            </p>
+                          </div>
+                        </div>
+                        <ArrowRight
+                          className="h-4 w-4 shrink-0"
+                          style={{ color: 'var(--text-tertiary)' }}
+                        />
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              )}
+
+              {!hasWorkspaces && <CreateWorkspaceForm />}
+
+              {hasWorkspaces && !showCreate && (
+                <button
+                  type="button"
+                  onClick={() => setShowCreate(true)}
+                  className="mt-6 inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-colors"
+                  style={{
+                    border: '1px solid var(--border-weak)',
+                    backgroundColor: 'var(--bg-primary)',
+                    color: 'var(--text-secondary)',
+                  }}
+                  onMouseEnter={(e) => {
+                    e.currentTarget.style.backgroundColor =
+                      'var(--bg-secondary)';
+                  }}
+                  onMouseLeave={(e) => {
+                    e.currentTarget.style.backgroundColor = 'var(--bg-primary)';
+                  }}
+                >
+                  <Plus className="h-4 w-4" />
+                  New workspace
+                </button>
+              )}
+            </>
           )}
-        </>
-      )}
 
-      {hasWorkspaces && showCreate && (
-        <CreateWorkspaceForm onCancel={() => setShowCreate(false)} />
+          {hasWorkspaces && showCreate && (
+            <CreateWorkspaceForm onCancel={() => setShowCreate(false)} />
+          )}
+        </main>
       )}
-    </main>
+    </div>
   );
 }
 
