@@ -9,6 +9,7 @@ import {
   requireSpaceAccess,
 } from '@/server/access';
 import { toNextErrorResponse } from '@/server/http-error';
+import { resolveUniquePageFilePath } from '@/server/page-slug';
 import { pages, withWorkspace, workspaces } from '@nogaps/db';
 import { stripMarkdownForExcerpt } from '@nogaps/markdown';
 import { slugify } from '@nogaps/shared';
@@ -120,21 +121,11 @@ export async function POST(request: NextRequest) {
       }
 
       const baseSlug = slugify(title) || 'untitled';
-      let filePath = `${space.gitPath}/${baseSlug}.md`;
-      const existingRows = await db
-        .select({ filePath: pages.filePath })
-        .from(pages)
-        .where(eq(pages.workspaceId, ctx.workspaceId));
-      const existingPaths = new Set(existingRows.map((r) => r.filePath));
-      if (existingPaths.has(filePath)) {
-        let counter = 2;
-        while (
-          existingPaths.has(`${space.gitPath}/${baseSlug}-${counter}.md`)
-        ) {
-          counter++;
-        }
-        filePath = `${space.gitPath}/${baseSlug}-${counter}.md`;
-      }
+      const filePath = await resolveUniquePageFilePath(db, {
+        workspaceId: ctx.workspaceId,
+        directory: space.gitPath,
+        baseSlug,
+      });
 
       const [workspace] = await db
         .select()
