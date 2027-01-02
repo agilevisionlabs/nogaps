@@ -141,7 +141,7 @@ services:
       AUTH_TRUST_HOST: 'true'
       NEXT_PUBLIC_SITE_URL: ${AUTH_URL}
       INTEGRATION_ENCRYPTION_KEY: ${INTEGRATION_ENCRYPTION_KEY:?Set INTEGRATION_ENCRYPTION_KEY in docker/.env.vps}
-      AUTH_EMAIL_FROM: ${AUTH_EMAIL_FROM:-NoGaps <login@nogaps.local>}
+      AUTH_EMAIL_FROM: ${AUTH_EMAIL_FROM:-NoGaps <login@nogaps.app>}
       EMAIL_PROVIDER: ${EMAIL_PROVIDER:-console}
       SMTP_URL: ${SMTP_URL:-}
       SMTP_HOST: ${SMTP_HOST:-}
