@@ -1,7 +1,7 @@
 import { and, eq, isNull, sql } from 'drizzle-orm';
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
-import { pages } from '@nogaps/db';
+import { pages, PAGE_METADATA_COLUMNS } from '@nogaps/db';
 import { stripMarkdownForExcerpt } from '@nogaps/markdown';
 
 import {
@@ -264,7 +264,7 @@ export function registerPageTools(server: McpServer) {
                 contentTsv: sql`to_tsvector('english', ${title} || ' ' || ${content})`,
                 contentPlain: stripMarkdownForExcerpt(content),
               })
-              .returning();
+              .returning(PAGE_METADATA_COLUMNS);
             return row;
           });
 
@@ -374,7 +374,7 @@ export function registerPageTools(server: McpServer) {
                 contentPlain: stripMarkdownForExcerpt(newContent),
               })
               .where(and(eq(pages.id, id), eq(pages.workspaceId, workspaceId)))
-              .returning();
+              .returning(PAGE_METADATA_COLUMNS);
             return row;
           });
 
@@ -511,7 +511,7 @@ export function registerPageTools(server: McpServer) {
                 contentPlain: stripMarkdownForExcerpt(patched.content),
               })
               .where(and(eq(pages.id, id), eq(pages.workspaceId, workspaceId)))
-              .returning();
+              .returning(PAGE_METADATA_COLUMNS);
             return row;
           });
 

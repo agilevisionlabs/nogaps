@@ -7,6 +7,7 @@ import { router, workspaceProcedure } from '../trpc';
 import { withWorkspace, type Database } from '@nogaps/db';
 import {
   pages,
+  PAGE_METADATA_COLUMNS,
   spaces,
   spaceMembers,
   comments,
@@ -304,7 +305,7 @@ export const pageRouter = router({
 
         const candidateRows = await db
           .select({
-            page: pages,
+            page: PAGE_METADATA_COLUMNS,
             space: spaces,
             modifierName: users.name,
             modifierEmail: users.email,
@@ -436,7 +437,7 @@ export const pageRouter = router({
         // 3. Slug history resolution (stale post-rename URLs)
         const [historyRow] = await db
           .select({
-            page: pages,
+            page: PAGE_METADATA_COLUMNS,
             space: spaces,
             modifierName: users.name,
             modifierEmail: users.email,
@@ -705,7 +706,7 @@ export const pageRouter = router({
             contentTsv: sql`to_tsvector('english', ${input.title} || ' ' || ${input.content})`,
             contentPlain: stripMarkdownForExcerpt(input.content),
           })
-          .returning();
+          .returning(PAGE_METADATA_COLUMNS);
         if (!Array.isArray(createdRows)) {
           throw new TRPCError({
             code: 'INTERNAL_SERVER_ERROR',
@@ -835,7 +836,7 @@ export const pageRouter = router({
               eq(pages.workspaceId, ctx.workspace.id)
             )
           )
-          .returning();
+          .returning(PAGE_METADATA_COLUMNS);
 
         if (newFilePath !== page.filePath) {
           await recordSlugHistory(
@@ -885,7 +886,7 @@ export const pageRouter = router({
               isNull(pages.deletedAt)
             )
           )
-          .returning();
+          .returning(PAGE_METADATA_COLUMNS);
 
         if (!result) {
           return undefined;
@@ -1185,7 +1186,7 @@ export const pageRouter = router({
                 eq(pages.workspaceId, ctx.workspace.id)
               )
             )
-            .returning();
+            .returning(PAGE_METADATA_COLUMNS);
 
           if (descendantMoves.length > 0) {
             const descendantValues = sql.join(
@@ -1258,7 +1259,7 @@ export const pageRouter = router({
               eq(pages.workspaceId, ctx.workspace.id)
             )
           )
-          .returning();
+          .returning(PAGE_METADATA_COLUMNS);
         return result;
       });
 
@@ -1386,7 +1387,7 @@ export const pageRouter = router({
               eq(pages.workspaceId, ctx.workspace.id)
             )
           )
-          .returning();
+          .returning(PAGE_METADATA_COLUMNS);
         return result;
       });
 
