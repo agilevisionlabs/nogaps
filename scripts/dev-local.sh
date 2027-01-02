@@ -25,7 +25,7 @@ AUTH_SECRET=${AUTH_SECRET_VAL}
 AUTH_URL=http://localhost:4000
 AUTH_TRUST_HOST=true
 NEXT_PUBLIC_SITE_URL=http://localhost:4000
-AUTH_EMAIL_FROM=NoGaps <login@nogaps.local>
+AUTH_EMAIL_FROM=NoGaps <login@nogaps.app>
 
 INTEGRATION_ENCRYPTION_KEY=${ENC_KEY_VAL}
 
