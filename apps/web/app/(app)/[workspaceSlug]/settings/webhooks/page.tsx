@@ -40,6 +40,8 @@ const EVENT_LABELS: Record<string, string> = {
   'member.invited': 'Member invited',
   'member.joined': 'Member joined',
   'share_link.created': 'Share link created',
+  'github.sync.succeeded': 'GitHub sync succeeded',
+  'github.sync.failed': 'GitHub sync failed',
 };
 
 const ALL_EVENTS = Object.keys(EVENT_LABELS);

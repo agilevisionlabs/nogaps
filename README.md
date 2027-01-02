@@ -50,8 +50,8 @@ New to NoGaps? Start with the [User Documentation Hub](./docs/index.md) or jump 
 - **AI & developer integrations** —
   - **[MCP Server](./docs/developers/mcp-server.md)** (`/api/mcp`, Streamable HTTP) for AI agents to search, inspect outlines, grep, read, create, and patch pages.
   - **[REST API v1](./docs/developers/rest-api.md)** (`/api/v1/*`) with scoped API keys (`ngp_` prefix, SHA-256 hashed) and Redis/Valkey-backed rate limiting.
-  - **Webhooks** with HMAC signing, SSRF-hardened DNS-pinned delivery, and BullMQ retries.
-  - **GitHub workspace sync** to push workspace Markdown and attachments to a GitHub repository.
+  - **[Webhooks](./docs/integrations/webhooks.md)** with HMAC signing, SSRF-hardened DNS-pinned delivery, and BullMQ retries.
+  - **[GitHub workspace sync](./docs/integrations/github-sync.md)** to push workspace Markdown and attachments to a GitHub repository.
 - **Flexible authentication** — Passwordless magic-link sign-in (Console, SMTP, or AWS SES) and optional Google OAuth via Auth.js.
 
 ## Quick Start (Local Development)
