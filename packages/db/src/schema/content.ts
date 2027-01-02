@@ -10,7 +10,7 @@ import {
   customType,
   foreignKey,
 } from 'drizzle-orm/pg-core';
-import { relations, sql } from 'drizzle-orm';
+import { getTableColumns, relations, sql } from 'drizzle-orm';
 import { users } from './users';
 import { workspaces } from './workspaces';
 
@@ -122,6 +122,24 @@ export const pages = pgTable(
     }).onDelete('set null'),
   ]
 );
+
+const {
+  contentPlain: _contentPlain,
+  contentTsv: _contentTsv,
+  ...pageMetadataColumns
+} = getTableColumns(pages);
+
+/**
+ * Shared projection of `pages` columns excluding `contentPlain` and `contentTsv`.
+ * Derived from `getTableColumns(pages)` so the runtime projection and `PageMetadata`
+ * type cannot drift when columns are added to `pages`.
+ */
+export const PAGE_METADATA_COLUMNS = pageMetadataColumns;
+
+export type PageMetadata = Omit<
+  typeof pages.$inferSelect,
+  'contentPlain' | 'contentTsv'
+>;
 
 export const pagesRelations = relations(pages, ({ one, many }) => ({
   workspace: one(workspaces, {

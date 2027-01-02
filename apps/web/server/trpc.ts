@@ -93,9 +93,7 @@ const enforceWorkspace = t.middleware(async (opts) => {
   const { ctx, next } = opts;
   // In tRPC v11, use getRawInput() instead of rawInput property
   const rawInput = await opts.getRawInput();
-  const parsed = z
-    .object({ workspaceId: z.string().uuid() })
-    .safeParse(rawInput);
+  const parsed = z.object({ workspaceId: z.uuid() }).safeParse(rawInput);
 
   if (!parsed.success) {
     throw new TRPCError({

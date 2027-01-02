@@ -108,6 +108,7 @@ const pageLinkTriggerKey = new PluginKey('nogaps-page-link-trigger');
 const docOriginTrackerKey = new PluginKey('nogaps-doc-origin-tracker');
 const imageClickPluginKey = new PluginKey('nogaps-image-click');
 const formattingStateSyncKey = new PluginKey('nogaps-formatting-state-sync');
+const linkShortcutKey = new PluginKey('nogaps-link-shortcut');
 
 const blockquoteExitKeymap = $prose(() =>
   keymap({
@@ -389,6 +390,10 @@ export interface MilkdownEditorHandle {
   getEditor: () => Editor | undefined;
   /** Synchronously serializes the live document and rewrites attachment URLs outbound. */
   getMarkdown: () => string | null;
+  /** Opens the image file picker at the current editor selection. */
+  openImagePicker: () => void;
+  /** Opens the workspace page link picker anchored at the current editor selection. */
+  openPageLinkPicker: () => void;
 }
 
 export interface MilkdownEditorProps {
@@ -401,6 +406,7 @@ export interface MilkdownEditorProps {
   onEditorReady?: (getInstance: () => any) => void;
   editorHandleRef?: React.MutableRefObject<MilkdownEditorHandle | null>;
   onFormattingStateChange?: (state: EditorFormattingState) => void;
+  onOpenLinkPopover?: () => void;
   onCollabStatusChange?: (status: CollabConnectionStatus) => void;
   onCollabPeersChange?: (peers: CollabPeer[]) => void;
   onCollabAuthError?: (message: string) => void;
@@ -432,6 +438,7 @@ function MilkdownEditorInner({
   onEditorReady,
   editorHandleRef,
   onFormattingStateChange,
+  onOpenLinkPopover,
   onCollabStatusChange,
   onCollabPeersChange,
   onCollabAuthError,
@@ -443,6 +450,7 @@ function MilkdownEditorInner({
   const onDirtyRef = useRef(onDirty);
   const pageContextRef = useRef(pageContext);
   const onFormattingStateChangeRef = useRef(onFormattingStateChange);
+  const onOpenLinkPopoverRef = useRef(onOpenLinkPopover);
   const lastFormattingStateRef = useRef<EditorFormattingState | null>(null);
   const onCollabStatusChangeRef = useRef(onCollabStatusChange);
   const onCollabPeersChangeRef = useRef(onCollabPeersChange);
@@ -501,6 +509,10 @@ function MilkdownEditorInner({
   }, [onFormattingStateChange]);
 
   useEffect(() => {
+    onOpenLinkPopoverRef.current = onOpenLinkPopover;
+  }, [onOpenLinkPopover]);
+
+  useEffect(() => {
     onCollabStatusChangeRef.current = onCollabStatusChange;
   }, [onCollabStatusChange]);
 
@@ -557,17 +569,6 @@ function MilkdownEditorInner({
     }
     return portable;
   }, [getLiveEditor]);
-
-  useEffect(() => {
-    if (!editorHandleRef) return;
-    editorHandleRef.current = {
-      getEditor: getLiveEditor,
-      getMarkdown,
-    };
-    return () => {
-      editorHandleRef.current = null;
-    };
-  }, [editorHandleRef, getLiveEditor, getMarkdown]);
 
   useEffect(() => {
     if (activeEditor && onEditorReady) {
@@ -1022,6 +1023,38 @@ function MilkdownEditorInner({
       top: coords.bottom + 4,
     });
   }, []);
+
+  const openPageLinkPickerAtSelection = useCallback(() => {
+    const editor = getLiveEditor();
+    if (!editor) return;
+    try {
+      editor.action((ctx: any) => {
+        const view = ctx.get(editorViewCtx);
+        openPageLinkPicker(view, view.state.selection.from);
+      });
+    } catch {
+      // Ignore if editor view is not ready
+    }
+  }, [getLiveEditor, openPageLinkPicker]);
+
+  useEffect(() => {
+    if (!editorHandleRef) return;
+    editorHandleRef.current = {
+      getEditor: getLiveEditor,
+      getMarkdown,
+      openImagePicker: () => openImagePicker(),
+      openPageLinkPicker: openPageLinkPickerAtSelection,
+    };
+    return () => {
+      editorHandleRef.current = null;
+    };
+  }, [
+    editorHandleRef,
+    getLiveEditor,
+    getMarkdown,
+    openImagePicker,
+    openPageLinkPickerAtSelection,
+  ]);
 
   const insertPageLink = useCallback(
     (link: { href: string; title: string }) => {
@@ -1565,10 +1598,37 @@ function MilkdownEditorInner({
           })
       );
 
+      const linkShortcutPlugin = $prose(
+        () =>
+          new Plugin({
+            key: linkShortcutKey,
+            props: {
+              handleDOMEvents: {
+                keydown: (_view, event) => {
+                  if (
+                    (event.metaKey || event.ctrlKey) &&
+                    !event.altKey &&
+                    !event.shiftKey &&
+                    event.key.toLowerCase() === 'k' &&
+                    onOpenLinkPopoverRef.current
+                  ) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    onOpenLinkPopoverRef.current();
+                    return true;
+                  }
+                  return false;
+                },
+              },
+            },
+          })
+      );
+
       if (editable) {
         editor.use(pageLinkTriggerPlugin);
         editor.use(imageClickPlugin);
         editor.use(formattingStateSyncPlugin);
+        editor.use(linkShortcutPlugin);
       }
 
       if (hasImageUpload) {
@@ -2020,6 +2080,7 @@ export const MilkdownEditor = memo(function MilkdownEditor({
   onEditorReady,
   editorHandleRef,
   onFormattingStateChange,
+  onOpenLinkPopover,
   onCollabStatusChange,
   onCollabPeersChange,
   onCollabAuthError,
@@ -2063,6 +2124,13 @@ export const MilkdownEditor = memo(function MilkdownEditor({
       if (!path.endsWith('.md')) return;
       if (!pageContext || !workspaceSlug) return;
 
+      // In edit mode, require Cmd/Ctrl+Click to follow relative .md links so
+      // plain clicks place the caret inside the link label without navigating.
+      if (editable && !event.metaKey && !event.ctrlKey) {
+        event.preventDefault();
+        return;
+      }
+
       event.preventDefault();
       event.stopPropagation();
 
@@ -2088,7 +2156,7 @@ export const MilkdownEditor = memo(function MilkdownEditor({
       const inAppPath = targetFilePath.replace(/\.md$/, '');
       router.push(`/${workspaceSlug}/${inAppPath}`);
     },
-    [pageContext, router, utils, workspaceSlug]
+    [editable, pageContext, router, utils, workspaceSlug]
   );
 
   return (
@@ -2105,6 +2173,7 @@ export const MilkdownEditor = memo(function MilkdownEditor({
           onEditorReady={onEditorReady}
           editorHandleRef={editorHandleRef}
           onFormattingStateChange={onFormattingStateChange}
+          onOpenLinkPopover={onOpenLinkPopover}
           onCollabStatusChange={onCollabStatusChange}
           onCollabPeersChange={onCollabPeersChange}
           onCollabAuthError={onCollabAuthError}

@@ -17,10 +17,12 @@ import { cn } from '@/lib/cn';
 import { formatTrpcError } from '@/lib/format-error';
 import { spaceColor } from '@/lib/space-color';
 import { useDocumentTitle } from '@/lib/use-document-title';
+import { QueryErrorState } from '@/components/ui/query-error-state';
 import {
   AdminOnlyNotice,
   useSettingsWorkspace,
 } from '../_components/settings-context';
+import { slugify } from '@nogaps/shared';
 
 const PRESET_SPACE_ICONS = [
   '📚',
@@ -51,16 +53,6 @@ interface WorkspaceMemberItem {
   name: string | null;
   email: string;
   role: string;
-}
-
-function slugify(text: string): string {
-  return text
-    .toLowerCase()
-    .trim()
-    .replace(/[^\w\s-]/g, '')
-    .replace(/[\s_]+/g, '-')
-    .replace(/-+/g, '-')
-    .replace(/^-+|-+$/g, '');
 }
 
 export default function SpacesSettingsPage() {
@@ -94,8 +86,25 @@ function SpacesSettingsContent({ workspaceId }: { workspaceId: string }) {
   const searchParams = useSearchParams();
   const initialSpaceId = searchParams.get('space');
 
-  const { data: spaces, isLoading } = trpc.space.list.useQuery({ workspaceId });
-  const { data: members } = trpc.workspace.members.useQuery({ workspaceId });
+  const {
+    data: spaces,
+    isLoading,
+    error: spacesError,
+    refetch: refetchSpaces,
+    isFetching: spacesFetching,
+  } = trpc.space.list.useQuery(
+    { workspaceId },
+    { meta: { resource: 'spaces' } }
+  );
+  const {
+    data: members,
+    error: membersError,
+    refetch: refetchMembers,
+    isFetching: membersFetching,
+  } = trpc.workspace.members.useQuery(
+    { workspaceId },
+    { meta: { resource: 'members' } }
+  );
 
   const [prevInitialSpaceId, setPrevInitialSpaceId] = useState(initialSpaceId);
   const [editingSpaceId, setEditingSpaceId] = useState<string | null>(
@@ -146,10 +155,34 @@ function SpacesSettingsContent({ workspaceId }: { workspaceId: string }) {
         />
       )}
 
+      {membersError && members === undefined && !spacesError && (
+        <QueryErrorState
+          variant="inline"
+          error={membersError}
+          resource="members"
+          onRetry={() => refetchMembers()}
+          isRetrying={membersFetching}
+          className="mt-4"
+        />
+      )}
+
       {isLoading ? (
         <div className="mt-8 flex justify-center">
           <Loader2 className="h-5 w-5 animate-spin text-[var(--text-tertiary)]" />
         </div>
+      ) : spacesError && spaces === undefined ? (
+        <QueryErrorState
+          error={spacesError}
+          resource="spaces"
+          onRetry={() => {
+            void refetchSpaces();
+            if (membersError) {
+              void refetchMembers();
+            }
+          }}
+          isRetrying={spacesFetching}
+          className="mt-6 min-h-[260px]"
+        />
       ) : !spaces || spaces.length === 0 ? (
         <div className="mt-6 rounded-lg border border-[var(--border-weak)] bg-[var(--bg-secondary)] p-6 text-center">
           <p className="text-sm text-[var(--text-secondary)]">
@@ -846,10 +879,19 @@ function SpaceMembersPanel({
   const [confirmRevokeId, setConfirmRevokeId] = useState<string | null>(null);
   const utils = trpc.useUtils();
 
-  const { data: spaceMembers, isLoading } = trpc.space.listMembers.useQuery({
-    workspaceId,
-    spaceId,
-  });
+  const {
+    data: spaceMembers,
+    isLoading,
+    error: spaceMembersError,
+    refetch: refetchSpaceMembers,
+    isFetching: spaceMembersFetching,
+  } = trpc.space.listMembers.useQuery(
+    {
+      workspaceId,
+      spaceId,
+    },
+    { meta: { resource: 'members' } }
+  );
 
   const addMember = trpc.space.addMember.useMutation({
     onSuccess: () => {
@@ -872,7 +914,7 @@ function SpaceMembersPanel({
 
   return (
     <div className="mt-3 rounded-md border border-[var(--border-weak)] bg-[var(--bg-secondary)] p-3">
-      {eligibleMembers.length > 0 && (
+      {!spaceMembersError && eligibleMembers.length > 0 && (
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
           <select
             value={selectedUserId}
@@ -937,6 +979,15 @@ function SpaceMembersPanel({
         <div className="mt-2">
           <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--text-tertiary)]" />
         </div>
+      ) : spaceMembersError && spaceMembers === undefined ? (
+        <QueryErrorState
+          variant="inline"
+          error={spaceMembersError}
+          resource="members"
+          onRetry={() => refetchSpaceMembers()}
+          isRetrying={spaceMembersFetching}
+          className="mt-2"
+        />
       ) : !spaceMembers || spaceMembers.length === 0 ? (
         <p className="mt-2 text-xs text-[var(--text-secondary)]">
           No explicit space members yet. Workspace owners and admins always have

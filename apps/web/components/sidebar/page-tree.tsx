@@ -300,52 +300,29 @@ const PageTreeNode = memo(function PageTreeNode({
   const [expanded, setExpanded] = useState(true);
   const [renaming, setRenaming] = useState(false);
   const [renameValue, setRenameValue] = useState(page.title);
+  const [optimisticTitle, setOptimisticTitle] = useState<string | null>(null);
+  const [isFlushingRename, setIsFlushingRename] = useState(false);
   const [renameError, setRenameError] = useState<string | null>(null);
+  const [failedRenameTitle, setFailedRenameTitle] = useState<string | null>(
+    null
+  );
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const renameInputRef = useRef<HTMLInputElement>(null);
+  const renameInFlightRef = useRef(false);
   const cancelDeleteRef = useRef<HTMLButtonElement>(null);
-
-  const {
-    attributes,
-    listeners,
-    setNodeRef: setDragRef,
-    setActivatorNodeRef,
-    isDragging,
-  } = useDraggable({
-    id: page.id,
-    disabled: !canEdit,
-    data: {
-      type: 'page',
-      spaceId,
-      parentPageId: page.parentPageId,
-      title: page.title,
-    },
-  });
-
-  const { setNodeRef: setDropRef, isOver } = useDroppable({
-    id: page.id,
-    disabled: !canEdit,
-    data: { type: 'page', pageId: page.id, spaceId, title: page.title },
-  });
-
-  // Combine drag and drop refs with a stable callback on the row container so
-  // each draggable/droppable rect represents a single non-overlapping row.
-  const combinedRef = useCallback(
-    (el: HTMLDivElement | null) => {
-      setDragRef(el);
-      setDropRef(el);
-    },
-    [setDragRef, setDropRef]
-  );
 
   const utils = trpc.useUtils();
 
   const href = buildPageHref(workspaceSlug, spaceSlug, page.filePath);
 
-  const updatePage = trpc.page.update.useMutation({
+  const renamePage = trpc.page.rename.useMutation({
     meta: { suppressGlobalErrorToast: true },
     onSuccess: (updated) => {
+      setOptimisticTitle(null);
+      setFailedRenameTitle(null);
+      setRenameError(null);
+      setRenaming(false);
       if (updated) {
         utils.page.list.setData({ workspaceId, spaceId }, (prev) =>
           prev?.map((item) =>
@@ -381,10 +358,40 @@ const PageTreeNode = memo(function PageTreeNode({
             },
           };
         });
+        if (isActive) {
+          const existingPage = utils.page.getByPath.getData({
+            workspaceId,
+            filePath: page.filePath,
+          });
+          const patchPage = (
+            prev: typeof existingPage | undefined
+          ): typeof existingPage | undefined => {
+            const base = prev ?? existingPage;
+            if (!base) return prev;
+            return {
+              ...base,
+              title: updated.title,
+              filePath: updated.filePath,
+              canonicalFilePath: updated.filePath,
+              lastModifiedAt: updated.lastModifiedAt ?? base.lastModifiedAt,
+            };
+          };
+          utils.page.getByPath.setData(
+            { workspaceId, filePath: updated.filePath },
+            patchPage
+          );
+          if (page.filePath !== updated.filePath) {
+            utils.page.getByPath.setData(
+              { workspaceId, filePath: page.filePath },
+              patchPage
+            );
+          }
+        }
       }
       utils.page.list.invalidate({ workspaceId, spaceId });
       utils.workspace.bootstrap.invalidate({ workspaceId });
       utils.page.getByPath.invalidate({ workspaceId });
+      utils.page.get.invalidate({ workspaceId, pageId: page.id });
       if (isActive && updated?.filePath) {
         const nextHref = buildPageHref(
           workspaceSlug,
@@ -396,8 +403,14 @@ const PageTreeNode = memo(function PageTreeNode({
         }
       }
     },
-    onError: () => {
-      setRenameError('Failed to rename page');
+    onError: (error, variables) => {
+      setOptimisticTitle(null);
+      setRenaming(false);
+      setFailedRenameTitle(variables.title);
+      setRenameError(formatTrpcError(error, 'Failed to rename page'));
+    },
+    onSettled: () => {
+      renameInFlightRef.current = false;
     },
   });
 
@@ -491,6 +504,45 @@ const PageTreeNode = memo(function PageTreeNode({
     },
   });
 
+  const isMoving = Boolean(pendingPageIds?.has(page.id)) || movePage.isPending;
+  const isDeleting = deletePage.isPending;
+  const isCreatingChild = createChildPage.isPending;
+  const isRenaming = isFlushingRename || renamePage.isPending;
+  const isItemPending = isMoving || isDeleting || isCreatingChild || isRenaming;
+
+  const {
+    attributes,
+    listeners,
+    setNodeRef: setDragRef,
+    setActivatorNodeRef,
+    isDragging,
+  } = useDraggable({
+    id: page.id,
+    disabled: !canEdit || isItemPending,
+    data: {
+      type: 'page',
+      spaceId,
+      parentPageId: page.parentPageId,
+      title: page.title,
+    },
+  });
+
+  const { setNodeRef: setDropRef, isOver } = useDroppable({
+    id: page.id,
+    disabled: !canEdit || isItemPending,
+    data: { type: 'page', pageId: page.id, spaceId, title: page.title },
+  });
+
+  // Combine drag and drop refs with a stable callback on the row container so
+  // each draggable/droppable rect represents a single non-overlapping row.
+  const combinedRef = useCallback(
+    (el: HTMLDivElement | null) => {
+      setDragRef(el);
+      setDropRef(el);
+    },
+    [setDragRef, setDropRef]
+  );
+
   // Focus the rename input when entering rename mode
   useEffect(() => {
     if (renaming && renameInputRef.current) {
@@ -499,50 +551,55 @@ const PageTreeNode = memo(function PageTreeNode({
     }
   }, [renaming]);
 
-  const handleRenameSubmit = useCallback(async () => {
-    const trimmed = renameValue.trim();
-    if (!trimmed || trimmed === page.title) {
-      setRenaming(false);
-      setRenameValue(page.title);
-      return;
-    }
+  const submitRename = useCallback(
+    async (rawTitle: string) => {
+      if (renameInFlightRef.current) {
+        setRenaming(false);
+        return;
+      }
 
-    setRenameError(null);
-    let fullPageContent: string;
-    try {
-      const fullPage = await utils.page.get.fetch({
+      const trimmed = rawTitle.trim();
+      if (!trimmed || trimmed === page.title) {
+        setRenaming(false);
+        setRenameValue(page.title);
+        setRenameError(null);
+        setFailedRenameTitle(null);
+        return;
+      }
+
+      renameInFlightRef.current = true;
+      setRenameError(null);
+      setFailedRenameTitle(null);
+      setOptimisticTitle(trimmed);
+      setIsFlushingRename(true);
+      setRenaming(false);
+
+      try {
+        await flushPendingPageSaves();
+      } catch {
+        // flushPendingPageSaves uses Promise.allSettled; guard defensively.
+      } finally {
+        setIsFlushingRename(false);
+      }
+
+      renamePage.mutate({
         workspaceId,
         pageId: page.id,
+        title: trimmed,
       });
-      fullPageContent = fullPage.content;
-    } catch {
-      setRenameError('Could not load page content to rename');
-      setRenaming(false);
-      setRenameValue(page.title);
-      return;
-    }
+    },
+    [page.id, page.title, renamePage, workspaceId]
+  );
 
-    updatePage.mutate({
-      workspaceId,
-      pageId: page.id,
-      title: trimmed,
-      content: fullPageContent,
-    });
-    setRenaming(false);
-  }, [
-    renameValue,
-    page.title,
-    page.id,
-    workspaceId,
-    utils.page.get,
-    updatePage,
-  ]);
+  const handleRenameSubmit = useCallback(async () => {
+    await submitRename(renameValue);
+  }, [renameValue, submitRename]);
 
   const handleRenameKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLInputElement>) => {
       if (e.key === 'Enter') {
         e.preventDefault();
-        handleRenameSubmit();
+        void handleRenameSubmit();
       } else if (e.key === 'Escape') {
         setRenaming(false);
         setRenameValue(page.title);
@@ -552,9 +609,9 @@ const PageTreeNode = memo(function PageTreeNode({
   );
 
   const handleConfirmDelete = useCallback(() => {
-    if (deletePage.isPending) return;
+    if (deletePage.isPending || isItemPending) return;
     deletePage.mutate({ workspaceId, pageId: page.id });
-  }, [deletePage, workspaceId, page.id]);
+  }, [deletePage, isItemPending, workspaceId, page.id]);
 
   const handleCreateChildPage = useCallback(async () => {
     await flushPendingPageSaves();
@@ -570,15 +627,15 @@ const PageTreeNode = memo(function PageTreeNode({
   const childPages = childrenByParentId.get(page.id);
   const childCount = childPages?.length ?? 0;
   const hasChildren = childCount > 0;
-  const isMoving = Boolean(pendingPageIds?.has(page.id)) || movePage.isPending;
-  const isDeleting = deletePage.isPending;
-  const isCreatingChild = createChildPage.isPending;
-  const isItemPending = isMoving || isDeleting || isCreatingChild;
+  const displayedTitle =
+    isRenaming && optimisticTitle ? optimisticTitle : page.title;
   const pendingLabel = isDeleting
     ? `Deleting ${page.title}`
     : isCreatingChild
       ? `Creating child page under ${page.title}`
-      : `Moving ${page.title}`;
+      : isRenaming
+        ? `Renaming ${page.title}`
+        : `Moving ${page.title}`;
 
   // Depth-based padding: depth 0 = 6px, depth 1 = 18px, depth 2 = 32px, etc.
   const paddingLeft =
@@ -595,7 +652,7 @@ const PageTreeNode = memo(function PageTreeNode({
         className="group flex items-center"
         aria-busy={isItemPending || undefined}
         onPointerDown={
-          canEdit && !renaming
+          canEdit && !renaming && !isItemPending
             ? (e) => {
                 listeners?.onPointerDown?.(e);
               }
@@ -623,20 +680,20 @@ const PageTreeNode = memo(function PageTreeNode({
           cursor: 'default',
         }}
         onMouseEnter={(e) => {
-          if (!isActive && !isOver) {
+          if (!isActive && !isOver && !isItemPending) {
             e.currentTarget.style.background = 'var(--bg-primary)';
             e.currentTarget.style.color = 'var(--text-primary)';
           }
         }}
         onMouseLeave={(e) => {
-          if (!isActive && !isOver) {
+          if (!isActive && !isOver && !isItemPending) {
             e.currentTarget.style.background = 'transparent';
             e.currentTarget.style.color = 'var(--text-secondary)';
           }
         }}
       >
         {/* Keyboard-focusable drag handle (editors/admins only) */}
-        {canEdit && !renaming && (
+        {canEdit && !renaming && !isItemPending && (
           <button
             ref={setActivatorNodeRef}
             type="button"
@@ -724,9 +781,12 @@ const PageTreeNode = memo(function PageTreeNode({
             ref={renameInputRef}
             type="text"
             value={renameValue}
+            disabled={isRenaming}
             onChange={(e) => setRenameValue(e.target.value)}
             onKeyDown={handleRenameKeyDown}
-            onBlur={handleRenameSubmit}
+            onBlur={() => {
+              void handleRenameSubmit();
+            }}
             onPointerDown={(e) => e.stopPropagation()}
             aria-label="Page title"
             style={{
@@ -756,7 +816,7 @@ const PageTreeNode = memo(function PageTreeNode({
               textDecoration: 'none',
             }}
           >
-            {page.title}
+            {displayedTitle}
           </Link>
         )}
 
@@ -765,7 +825,10 @@ const PageTreeNode = memo(function PageTreeNode({
           <Loader2
             aria-label={pendingLabel}
             className="h-3.5 w-3.5 shrink-0 animate-spin"
-            style={{ color: 'var(--text-tertiary)', marginLeft: 4 }}
+            style={{
+              color: isRenaming ? 'var(--accent-text)' : 'var(--text-tertiary)',
+              marginLeft: 4,
+            }}
           />
         )}
 
@@ -894,8 +957,11 @@ const PageTreeNode = memo(function PageTreeNode({
                 )}
 
                 <DropdownMenu.Item
+                  disabled={isItemPending}
                   onSelect={() => {
+                    if (isItemPending) return;
                     setRenameError(null);
+                    setFailedRenameTitle(null);
                     setRenameValue(page.title);
                     setRenaming(true);
                   }}
@@ -904,11 +970,14 @@ const PageTreeNode = memo(function PageTreeNode({
                     padding: '6px 12px',
                     color: 'var(--text-secondary)',
                     borderRadius: 'var(--radius-sm)',
-                    cursor: 'pointer',
+                    cursor: isItemPending ? 'not-allowed' : 'pointer',
+                    opacity: isItemPending ? 0.5 : 1,
                     outline: 'none',
                   }}
                   onMouseEnter={(e) => {
-                    e.currentTarget.style.background = 'var(--bg-secondary)';
+                    if (!isItemPending) {
+                      e.currentTarget.style.background = 'var(--bg-secondary)';
+                    }
                   }}
                   onMouseLeave={(e) => {
                     e.currentTarget.style.background = 'transparent';
@@ -1130,13 +1199,25 @@ const PageTreeNode = memo(function PageTreeNode({
       </Dialog.Root>
 
       {renameError && (
-        <p
+        <div
           role="alert"
-          className="px-2 py-0.5 text-[11px] text-[var(--error-text)]"
+          className="flex items-center justify-between gap-2 py-0.5 pr-2 text-[11px] text-[var(--error-text)]"
           style={{ paddingLeft: `${paddingLeft + 16}px` }}
         >
-          {renameError}
-        </p>
+          <span className="min-w-0 break-words">{renameError}</span>
+          {failedRenameTitle && (
+            <button
+              type="button"
+              disabled={isRenaming}
+              onClick={() => {
+                void submitRename(failedRenameTitle);
+              }}
+              className="shrink-0 font-medium text-[var(--accent-text)] underline underline-offset-2 hover:opacity-80 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              Retry
+            </button>
+          )}
+        </div>
       )}
 
       {/* Nested children */}
