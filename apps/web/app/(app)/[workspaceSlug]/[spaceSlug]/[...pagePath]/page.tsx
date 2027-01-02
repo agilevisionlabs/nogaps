@@ -9,6 +9,7 @@ import {
   useRef,
   useCallback,
   useMemo,
+  type RefObject,
 } from 'react';
 import { createPortal } from 'react-dom';
 import { useParams, useSearchParams, useRouter } from 'next/navigation';
@@ -25,6 +26,10 @@ import {
   type MilkdownEditorHandle,
 } from '@/components/editor/milkdown-editor';
 import { charCount, wordCount } from '@/components/editor/text-metrics';
+import {
+  subscribeLiveContentUpdates,
+  type LiveContentSource,
+} from '@/components/editor/live-content-source';
 import {
   DEFAULT_EDITOR_FORMATTING_STATE,
   areFormattingStatesEqual,
@@ -295,13 +300,7 @@ function PageViewContent() {
   const [historyResetNonce, setHistoryResetNonce] = useState(0);
   const [restoredDismissed, setRestoredDismissed] = useState(false);
   const [localRestoredNotice, setLocalRestoredNotice] = useState(false);
-  const [liveContentState, setLiveContentState] = useState<{
-    key: string;
-    content: string;
-  } | null>(null);
-  const contentSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
-    null
-  );
+  const liveContentSourceRef = useRef<LiveContentSource | null>(null);
 
   const liveTitle =
     liveTitleState?.forPath === filePath ? liveTitleState.title : null;
@@ -310,31 +309,6 @@ function PageViewContent() {
   const showRestoredNotice =
     (isRestoredParam && !restoredDismissed) || localRestoredNotice;
   const editorKey = `${page?.id ?? ''}:${restoreNonce}`;
-  const liveContent =
-    liveContentState?.key === editorKey
-      ? liveContentState.content
-      : (page?.content ?? '');
-
-  useEffect(() => {
-    return () => {
-      if (contentSyncTimerRef.current) {
-        clearTimeout(contentSyncTimerRef.current);
-      }
-    };
-  }, []);
-
-  const handleContentChange = useCallback(
-    (nextContent: string) => {
-      if (contentSyncTimerRef.current) {
-        clearTimeout(contentSyncTimerRef.current);
-      }
-      contentSyncTimerRef.current = setTimeout(() => {
-        contentSyncTimerRef.current = null;
-        setLiveContentState({ key: editorKey, content: nextContent });
-      }, 250);
-    },
-    [editorKey]
-  );
 
   const setLiveTitle = useCallback(
     (nextTitle: string) => {
@@ -605,7 +579,7 @@ function PageViewContent() {
             onDocReset={handleDocReset}
             onTitleChange={setLiveTitle}
             onFilePathChange={setLiveFilePath}
-            onContentChange={handleContentChange}
+            liveContentSourceRef={liveContentSourceRef}
           />
         </div>
 
@@ -655,7 +629,9 @@ function PageViewContent() {
                     requestedFilePath={filePath}
                     basePath={basePath}
                     canEdit={page.canEdit}
-                    liveContent={liveContent}
+                    initialContent={page.content}
+                    editorKey={editorKey}
+                    liveContentSourceRef={liveContentSourceRef}
                     onRestored={handleRestored}
                     onClose={handleClosePanel}
                   />
@@ -2104,7 +2080,7 @@ function PageEditor({
   onDocReset,
   onTitleChange,
   onFilePathChange,
-  onContentChange,
+  liveContentSourceRef,
 }: {
   restoreNonce: number;
   workspaceId: string;
@@ -2125,7 +2101,7 @@ function PageEditor({
   onDocReset: () => void;
   onTitleChange?: (title: string) => void;
   onFilePathChange?: (filePath: string) => void;
-  onContentChange?: (content: string) => void;
+  liveContentSourceRef?: RefObject<LiveContentSource | null>;
 }) {
   const [title, setTitle] = useState(initialTitle);
   const [isSaving, setIsSaving] = useState(false);
@@ -2201,6 +2177,20 @@ function PageEditor({
       statsListenersRef.current.delete(listener);
     };
   }, []);
+
+  useEffect(() => {
+    if (!liveContentSourceRef) return;
+    const source: LiveContentSource = {
+      getLatestContent,
+      subscribe: subscribeStats,
+    };
+    liveContentSourceRef.current = source;
+    return () => {
+      if (liveContentSourceRef.current === source) {
+        liveContentSourceRef.current = null;
+      }
+    };
+  }, [liveContentSourceRef, getLatestContent, subscribeStats]);
 
   const collabUrl = useCollabUrl();
   const collabEnabled = canEdit && Boolean(collabUrl);
@@ -2782,14 +2772,11 @@ function PageEditor({
     (meta?: { isRemote?: boolean }) => {
       isContentCacheStaleRef.current = true;
       statsListenersRef.current.forEach((listener) => listener());
-      if (onContentChange) {
-        onContentChange(getLatestContent());
-      }
       if (!meta?.isRemote) {
         scheduleSave(titleRef.current);
       }
     },
-    [getLatestContent, onContentChange, scheduleSave]
+    [scheduleSave]
   );
 
   const authorName = authors?.[0] ?? 'Unknown';
@@ -3337,7 +3324,9 @@ function PageHistory({
   requestedFilePath,
   basePath,
   canEdit,
-  liveContent,
+  initialContent,
+  editorKey,
+  liveContentSourceRef,
   onRestored,
   onClose,
 }: {
@@ -3347,7 +3336,9 @@ function PageHistory({
   requestedFilePath: string;
   basePath: string;
   canEdit: boolean;
-  liveContent: string;
+  initialContent: string;
+  editorKey: string;
+  liveContentSourceRef: RefObject<LiveContentSource | null>;
   onRestored: () => void;
   onClose?: () => void;
 }) {
@@ -3361,6 +3352,7 @@ function PageHistory({
   const [viewMode, setViewMode] = useState<'diff' | 'preview'>('diff');
   const [confirmingRestore, setConfirmingRestore] = useState(false);
   const [previewResetNonce, setPreviewResetNonce] = useState(0);
+  const [liveContent, setLiveContent] = useState(initialContent);
   const baseSelectId = useId();
   const router = useRouter();
   const utils = trpc.useUtils();
@@ -3403,6 +3395,26 @@ function PageHistory({
       : defaultBaseId;
 
   const isComparingAgainstLive = effectiveBaseId === LIVE_DOCUMENT_BASE_ID;
+  const shouldTrackLiveContent = isComparingAgainstLive && viewMode === 'diff';
+
+  useEffect(() => {
+    if (!shouldTrackLiveContent) {
+      return;
+    }
+
+    const syncLiveContent = (nextContent: string) => {
+      setLiveContent((prev) => (prev === nextContent ? prev : nextContent));
+    };
+
+    const source = liveContentSourceRef.current;
+    syncLiveContent(source ? source.getLatestContent() : initialContent);
+
+    if (!source) {
+      return;
+    }
+
+    return subscribeLiveContentUpdates(source, syncLiveContent, 250);
+  }, [shouldTrackLiveContent, editorKey, initialContent, liveContentSourceRef]);
 
   const {
     data: revisionContent,
