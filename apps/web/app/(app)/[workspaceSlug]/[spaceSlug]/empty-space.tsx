@@ -2,7 +2,8 @@
 
 import { useRouter } from 'next/navigation';
 import { FileText, Loader2, Plus } from 'lucide-react';
-import { trpc } from '@/lib/trpc';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useTRPC } from '@/lib/trpc';
 import { formatTrpcError } from '@/lib/format-error';
 import { flushPendingPageSaves } from '@/lib/pending-save-coordinator';
 import { EmptyStateShell } from '@/components/ui/empty-state-shell';
@@ -21,19 +22,24 @@ export function EmptySpace({
   canEdit: boolean;
 }) {
   const router = useRouter();
-  const utils = trpc.useUtils();
+  const trpc = useTRPC();
+  const queryClient = useQueryClient();
 
-  const createPage = trpc.page.create.useMutation({
-    meta: { suppressGlobalErrorToast: true },
-    onSuccess: (newPage) => {
-      utils.page.list.invalidate();
-      utils.workspace.bootstrap.invalidate({ workspaceId });
-      const pagePath = newPage.filePath
-        .replace(`${spaceSlug}/`, '')
-        .replace(/\.md$/, '');
-      router.push(`/${workspaceSlug}/${spaceSlug}/${pagePath}`);
-    },
-  });
+  const createPage = useMutation(
+    trpc.page.create.mutationOptions({
+      meta: { suppressGlobalErrorToast: true },
+      onSuccess: (newPage) => {
+        queryClient.invalidateQueries(trpc.page.list.pathFilter());
+        queryClient.invalidateQueries(
+          trpc.workspace.bootstrap.queryFilter({ workspaceId })
+        );
+        const pagePath = newPage.filePath
+          .replace(`${spaceSlug}/`, '')
+          .replace(/\.md$/, '');
+        router.push(`/${workspaceSlug}/${spaceSlug}/${pagePath}`);
+      },
+    })
+  );
 
   async function handleCreatePage() {
     await flushPendingPageSaves();

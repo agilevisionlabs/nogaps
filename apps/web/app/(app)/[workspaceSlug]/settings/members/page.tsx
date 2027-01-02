@@ -10,7 +10,8 @@ import {
   Trash2,
   UserPlus,
 } from 'lucide-react';
-import { trpc } from '@/lib/trpc';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useTRPC } from '@/lib/trpc';
 import { copyTextToClipboard } from '@/lib/clipboard';
 import { cn } from '@/lib/cn';
 import { formatTrpcError } from '@/lib/format-error';
@@ -67,68 +68,89 @@ function MembersSection({
   currentUserId: string;
   currentUserRole: string;
 }) {
+  const trpc = useTRPC();
+  const queryClient = useQueryClient();
   const {
     data: members,
     isLoading,
     error: membersError,
     refetch: refetchMembers,
     isFetching: membersFetching,
-  } = trpc.workspace.members.useQuery(
-    {
-      workspaceId,
-    },
-    { meta: { resource: 'members' } }
+  } = useQuery(
+    trpc.workspace.members.queryOptions(
+      {
+        workspaceId,
+      },
+      { meta: { resource: 'members' } }
+    )
   );
   const {
     data: invitations,
     error: invitationsError,
     refetch: refetchInvitations,
     isFetching: invitationsFetching,
-  } = trpc.workspace.listInvitations.useQuery(
-    {
-      workspaceId,
-    },
-    { meta: { resource: 'invitations' } }
+  } = useQuery(
+    trpc.workspace.listInvitations.queryOptions(
+      {
+        workspaceId,
+      },
+      { meta: { resource: 'invitations' } }
+    )
   );
-  const utils = trpc.useUtils();
   const [showInvite, setShowInvite] = useState(false);
   const [copiedInviteId, setCopiedInviteId] = useState<string | null>(null);
   const [regeneratedLinks, setRegeneratedLinks] = useState<
     Record<string, string>
   >({});
 
-  const updateMemberRole = trpc.workspace.updateMemberRole.useMutation({
-    onSuccess: () => {
-      utils.workspace.members.invalidate({ workspaceId });
-    },
-  });
+  const updateMemberRole = useMutation(
+    trpc.workspace.updateMemberRole.mutationOptions({
+      onSuccess: () => {
+        queryClient.invalidateQueries(
+          trpc.workspace.members.queryFilter({ workspaceId })
+        );
+      },
+    })
+  );
 
-  const removeMember = trpc.workspace.removeMember.useMutation({
-    onSuccess: () => {
-      utils.workspace.members.invalidate({ workspaceId });
-    },
-  });
+  const removeMember = useMutation(
+    trpc.workspace.removeMember.mutationOptions({
+      onSuccess: () => {
+        queryClient.invalidateQueries(
+          trpc.workspace.members.queryFilter({ workspaceId })
+        );
+      },
+    })
+  );
 
-  const revokeInvitation = trpc.workspace.revokeInvitation.useMutation({
-    onSuccess: () => {
-      utils.workspace.listInvitations.invalidate({ workspaceId });
-    },
-  });
+  const revokeInvitation = useMutation(
+    trpc.workspace.revokeInvitation.mutationOptions({
+      onSuccess: () => {
+        queryClient.invalidateQueries(
+          trpc.workspace.listInvitations.queryFilter({ workspaceId })
+        );
+      },
+    })
+  );
 
-  const regenerateInvitation = trpc.workspace.regenerateInvitation.useMutation({
-    onSuccess: async (data) => {
-      const origin =
-        typeof window !== 'undefined' ? window.location.origin : '';
-      const link = `${origin}/invite/${data.token}`;
-      setRegeneratedLinks((prev) => ({ ...prev, [data.id]: link }));
-      utils.workspace.listInvitations.invalidate({ workspaceId });
-      const copied = await copyTextToClipboard(link);
-      if (copied) {
-        setCopiedInviteId(data.id);
-        setTimeout(() => setCopiedInviteId(null), 2000);
-      }
-    },
-  });
+  const regenerateInvitation = useMutation(
+    trpc.workspace.regenerateInvitation.mutationOptions({
+      onSuccess: async (data) => {
+        const origin =
+          typeof window !== 'undefined' ? window.location.origin : '';
+        const link = `${origin}/invite/${data.token}`;
+        setRegeneratedLinks((prev) => ({ ...prev, [data.id]: link }));
+        queryClient.invalidateQueries(
+          trpc.workspace.listInvitations.queryFilter({ workspaceId })
+        );
+        const copied = await copyTextToClipboard(link);
+        if (copied) {
+          setCopiedInviteId(data.id);
+          setTimeout(() => setCopiedInviteId(null), 2000);
+        }
+      },
+    })
+  );
 
   const isOwner = currentUserRole === 'owner';
 
@@ -425,34 +447,41 @@ function InviteMemberForm({
     role: 'admin' | 'member' | 'guest';
     message: string;
   } | null>(null);
-  const utils = trpc.useUtils();
+  const trpc = useTRPC();
+  const queryClient = useQueryClient();
 
-  const invite = trpc.workspace.invite.useMutation({
-    onSuccess: (data) => {
-      utils.workspace.members.invalidate({ workspaceId });
-      utils.workspace.listInvitations.invalidate({ workspaceId });
-      setEmail('');
-      setPendingConflict(null);
-      const origin =
-        typeof window !== 'undefined' ? window.location.origin : '';
-      setInviteLink(`${origin}/invite/${data.token}`);
-    },
-    onError: (err, variables) => {
-      if (
-        err.data?.code === 'CONFLICT' &&
-        !variables.replaceExisting &&
-        /pending invitation/i.test(err.message)
-      ) {
-        setPendingConflict({
-          email: variables.email,
-          role: variables.role ?? 'member',
-          message: err.message,
-        });
-      } else {
+  const invite = useMutation(
+    trpc.workspace.invite.mutationOptions({
+      onSuccess: (data) => {
+        queryClient.invalidateQueries(
+          trpc.workspace.members.queryFilter({ workspaceId })
+        );
+        queryClient.invalidateQueries(
+          trpc.workspace.listInvitations.queryFilter({ workspaceId })
+        );
+        setEmail('');
         setPendingConflict(null);
-      }
-    },
-  });
+        const origin =
+          typeof window !== 'undefined' ? window.location.origin : '';
+        setInviteLink(`${origin}/invite/${data.token}`);
+      },
+      onError: (err, variables) => {
+        if (
+          err.data?.code === 'CONFLICT' &&
+          !variables.replaceExisting &&
+          /pending invitation/i.test(err.message)
+        ) {
+          setPendingConflict({
+            email: variables.email,
+            role: variables.role ?? 'member',
+            message: err.message,
+          });
+        } else {
+          setPendingConflict(null);
+        }
+      },
+    })
+  );
 
   const inviteErrorId = useId();
   const hasInviteError = Boolean(invite.error && !pendingConflict);

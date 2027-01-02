@@ -1,7 +1,8 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { trpc } from '@/lib/trpc';
+import { useMutation } from '@tanstack/react-query';
+import { useTRPC } from '@/lib/trpc';
 import { formatTrpcError } from '@/lib/format-error';
 import { PasswordUnlockCard } from '@/components/public/password-unlock-card';
 import { PublicPageShell } from '@/components/public/public-page-shell';
@@ -10,9 +11,12 @@ import { PublicStatusScreen } from '@/components/public/public-status-screen';
 export function PasswordGate({ slug }: { slug: string }) {
   const [password, setPassword] = useState('');
 
-  const unlockMutation = trpc.sharing.getPublishedPage.useMutation({
-    meta: { suppressGlobalErrorToast: true },
-  });
+  const trpc = useTRPC();
+  const unlockMutation = useMutation(
+    trpc.sharing.getPublishedPage.mutationOptions({
+      meta: { suppressGlobalErrorToast: true },
+    })
+  );
   const { data, isPending, error } = unlockMutation;
 
   useEffect(() => {

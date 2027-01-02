@@ -1,7 +1,8 @@
 'use client';
 
 import { useState } from 'react';
-import { trpc } from '@/lib/trpc';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useTRPC } from '@/lib/trpc';
 import { copyTextToClipboard } from '@/lib/clipboard';
 import { formatTrpcError } from '@/lib/format-error';
 import { toast } from '@/lib/toast-store';
@@ -107,19 +108,22 @@ function CreateEndpointForm({ workspaceId }: { workspaceId: string }) {
   const [urlError, setUrlError] = useState<string | null>(null);
   const [createdSecret, setCreatedSecret] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
-  const utils = trpc.useUtils();
+  const trpc = useTRPC();
+  const queryClient = useQueryClient();
 
-  const create = trpc.webhooks.create.useMutation({
-    meta: { suppressGlobalErrorToast: true },
-    onSuccess: (data) => {
-      setCreatedSecret(data.signingSecret);
-      setUrl('');
-      setDescription('');
-      setUrlError(null);
-      setSelectedEvents([...ALL_EVENTS]);
-      utils.webhooks.list.invalidate();
-    },
-  });
+  const create = useMutation(
+    trpc.webhooks.create.mutationOptions({
+      meta: { suppressGlobalErrorToast: true },
+      onSuccess: (data) => {
+        setCreatedSecret(data.signingSecret);
+        setUrl('');
+        setDescription('');
+        setUrlError(null);
+        setSelectedEvents([...ALL_EVENTS]);
+        queryClient.invalidateQueries(trpc.webhooks.list.pathFilter());
+      },
+    })
+  );
 
   function toggleEvent(event: string) {
     setSelectedEvents((prev) =>
@@ -310,19 +314,22 @@ function CreateEndpointForm({ workspaceId }: { workspaceId: string }) {
 }
 
 function EndpointsList({ workspaceId }: { workspaceId: string }) {
+  const trpc = useTRPC();
+  const queryClient = useQueryClient();
   const {
     data: endpoints,
     isLoading,
     error,
     refetch,
     isFetching,
-  } = trpc.webhooks.list.useQuery(
-    {
-      workspaceId,
-    },
-    { meta: { resource: 'webhooks' } }
+  } = useQuery(
+    trpc.webhooks.list.queryOptions(
+      {
+        workspaceId,
+      },
+      { meta: { resource: 'webhooks' } }
+    )
   );
-  const utils = trpc.useUtils();
   const [openDeliveries, setOpenDeliveries] = useState<Record<string, boolean>>(
     {}
   );
@@ -334,66 +341,77 @@ function EndpointsList({ workspaceId }: { workspaceId: string }) {
     Set<string>
   >(() => new Set());
 
-  const toggle = trpc.webhooks.update.useMutation({
-    meta: { suppressGlobalErrorToast: true },
-    onSuccess: () => utils.webhooks.list.invalidate(),
-  });
-  const deleteEndpoint = trpc.webhooks.delete.useMutation({
-    meta: { suppressGlobalErrorToast: true },
-    onSuccess: () => {
-      utils.webhooks.list.invalidate();
-    },
-  });
-  const rotateSecret = trpc.webhooks.rotateSecret.useMutation({
-    meta: { suppressGlobalErrorToast: true },
-    onSuccess: (data, variables) => {
-      setRotatedSecrets((prev) => ({
-        ...prev,
-        [variables.endpointId]: data.signing_secret,
-      }));
-    },
-  });
-  const test = trpc.webhooks.test.useMutation({
-    meta: { suppressGlobalErrorToast: true },
-    onMutate: (variables) => {
-      setPendingTestEndpointIds((prev) => {
-        const next = new Set(prev);
-        next.add(variables.endpointId);
-        return next;
-      });
-    },
-    onSuccess: (_data, variables) => {
-      utils.webhooks.listDeliveries.invalidate({
-        workspaceId,
-        endpointId: variables.endpointId,
-      });
-      toast.success({
-        title: 'Test webhook sent',
-        description: 'Check Deliveries to inspect the response.',
-      });
-    },
-    onError: (error, variables) => {
-      toast.error({
-        title: 'Webhook test failed',
-        description: formatTrpcError(
-          error,
-          'Could not send test webhook. Check the endpoint URL and try again.'
-        ),
-        action: {
-          label: 'Retry',
-          onClick: () => test.mutate(variables),
-        },
-      });
-    },
-    onSettled: (_data, _error, variables) => {
-      setPendingTestEndpointIds((prev) => {
-        if (!prev.has(variables.endpointId)) return prev;
-        const next = new Set(prev);
-        next.delete(variables.endpointId);
-        return next;
-      });
-    },
-  });
+  const toggle = useMutation(
+    trpc.webhooks.update.mutationOptions({
+      meta: { suppressGlobalErrorToast: true },
+      onSuccess: () =>
+        queryClient.invalidateQueries(trpc.webhooks.list.pathFilter()),
+    })
+  );
+  const deleteEndpoint = useMutation(
+    trpc.webhooks.delete.mutationOptions({
+      meta: { suppressGlobalErrorToast: true },
+      onSuccess: () => {
+        queryClient.invalidateQueries(trpc.webhooks.list.pathFilter());
+      },
+    })
+  );
+  const rotateSecret = useMutation(
+    trpc.webhooks.rotateSecret.mutationOptions({
+      meta: { suppressGlobalErrorToast: true },
+      onSuccess: (data, variables) => {
+        setRotatedSecrets((prev) => ({
+          ...prev,
+          [variables.endpointId]: data.signing_secret,
+        }));
+      },
+    })
+  );
+  const test = useMutation(
+    trpc.webhooks.test.mutationOptions({
+      meta: { suppressGlobalErrorToast: true },
+      onMutate: (variables) => {
+        setPendingTestEndpointIds((prev) => {
+          const next = new Set(prev);
+          next.add(variables.endpointId);
+          return next;
+        });
+      },
+      onSuccess: (_data, variables) => {
+        queryClient.invalidateQueries(
+          trpc.webhooks.listDeliveries.queryFilter({
+            workspaceId,
+            endpointId: variables.endpointId,
+          })
+        );
+        toast.success({
+          title: 'Test webhook sent',
+          description: 'Check Deliveries to inspect the response.',
+        });
+      },
+      onError: (error, variables) => {
+        toast.error({
+          title: 'Webhook test failed',
+          description: formatTrpcError(
+            error,
+            'Could not send test webhook. Check the endpoint URL and try again.'
+          ),
+          action: {
+            label: 'Retry',
+            onClick: () => test.mutate(variables),
+          },
+        });
+      },
+      onSettled: (_data, _error, variables) => {
+        setPendingTestEndpointIds((prev) => {
+          if (!prev.has(variables.endpointId)) return prev;
+          const next = new Set(prev);
+          next.delete(variables.endpointId);
+          return next;
+        });
+      },
+    })
+  );
 
   if (isLoading) {
     return (
@@ -651,19 +669,22 @@ function DeliveriesPanel({
   workspaceId: string;
   endpointId: string;
 }) {
+  const trpc = useTRPC();
   const {
     data: deliveries,
     isLoading,
     error,
     refetch,
     isFetching,
-  } = trpc.webhooks.listDeliveries.useQuery(
-    {
-      workspaceId,
-      endpointId,
-      limit: 20,
-    },
-    { meta: { resource: 'webhooks' } }
+  } = useQuery(
+    trpc.webhooks.listDeliveries.queryOptions(
+      {
+        workspaceId,
+        endpointId,
+        limit: 20,
+      },
+      { meta: { resource: 'webhooks' } }
+    )
   );
 
   return (

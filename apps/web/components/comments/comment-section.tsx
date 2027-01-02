@@ -1,7 +1,8 @@
 'use client';
 
 import { memo, useMemo, useState } from 'react';
-import { trpc } from '@/lib/trpc';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useTRPC } from '@/lib/trpc';
 import { formatTrpcError } from '@/lib/format-error';
 import { QueryErrorState } from '@/components/ui/query-error-state';
 import { CommentThread, type CommentItem } from './comment-thread';
@@ -238,16 +239,19 @@ const CommentComposer = memo(function CommentComposer({
 }) {
   const [newBody, setNewBody] = useState('');
 
-  const utils = trpc.useUtils();
+  const trpc = useTRPC();
+  const queryClient = useQueryClient();
 
-  const createComment = trpc.comment.create.useMutation({
-    meta: { suppressGlobalErrorToast: true },
-    onSuccess: () => {
-      utils.comment.list.invalidate();
-      utils.page.getByPath.invalidate();
-      setNewBody('');
-    },
-  });
+  const createComment = useMutation(
+    trpc.comment.create.mutationOptions({
+      meta: { suppressGlobalErrorToast: true },
+      onSuccess: () => {
+        queryClient.invalidateQueries(trpc.comment.list.pathFilter());
+        queryClient.invalidateQueries(trpc.page.getByPath.pathFilter());
+        setNewBody('');
+      },
+    })
+  );
 
   function submitComment() {
     if (!newBody.trim() || createComment.isPending) return;
@@ -333,13 +337,14 @@ export function CommentSection({
   onClose,
 }: CommentSectionProps) {
   const [filter, setFilter] = useCommentFilter();
+  const trpc = useTRPC();
   const {
     data: comments,
     isLoading,
     isFetching,
     error,
     refetch,
-  } = trpc.comment.list.useQuery({ workspaceId, pageId });
+  } = useQuery(trpc.comment.list.queryOptions({ workspaceId, pageId }));
 
   const { childrenByParentId, activeCount } = useMemo(
     () => indexComments(comments ?? EMPTY_COMMENTS),

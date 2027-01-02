@@ -1,7 +1,8 @@
 'use client';
 
 import { memo, useEffect, useId, useRef, useState } from 'react';
-import { trpc } from '@/lib/trpc';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useTRPC } from '@/lib/trpc';
 import { formatTrpcError } from '@/lib/format-error';
 import { cn } from '@/lib/cn';
 import { toast } from '@/lib/toast-store';
@@ -125,7 +126,8 @@ export const CommentThread = memo(function CommentThread({
     }
   }, [showReplyForm]);
 
-  const utils = trpc.useUtils();
+  const trpc = useTRPC();
+  const queryClient = useQueryClient();
   const isDeleted = Boolean(comment.deletedAt);
   const isResolved = !isDeleted && Boolean(comment.resolvedAt);
   const isOwn = comment.authorId === currentUserId;
@@ -133,143 +135,157 @@ export const CommentThread = memo(function CommentThread({
   const children = childrenByParentId.get(comment.id) ?? EMPTY_COMMENTS;
 
   const invalidateCommentsAndPage = () => {
-    utils.comment.list.invalidate();
-    utils.page.getByPath.invalidate();
+    queryClient.invalidateQueries(trpc.comment.list.pathFilter());
+    queryClient.invalidateQueries(trpc.page.getByPath.pathFilter());
   };
 
-  const createComment = trpc.comment.create.useMutation({
-    meta: { suppressGlobalErrorToast: true },
-    onSuccess: () => {
-      invalidateCommentsAndPage();
-      setReplyBody('');
-      setShowReplyForm(false);
-    },
-  });
+  const createComment = useMutation(
+    trpc.comment.create.mutationOptions({
+      meta: { suppressGlobalErrorToast: true },
+      onSuccess: () => {
+        invalidateCommentsAndPage();
+        setReplyBody('');
+        setShowReplyForm(false);
+      },
+    })
+  );
 
-  const updateComment = trpc.comment.update.useMutation({
-    meta: { suppressGlobalErrorToast: true },
-    onSuccess: () => {
-      utils.comment.list.invalidate();
-      setIsEditing(false);
-    },
-  });
+  const updateComment = useMutation(
+    trpc.comment.update.mutationOptions({
+      meta: { suppressGlobalErrorToast: true },
+      onSuccess: () => {
+        queryClient.invalidateQueries(trpc.comment.list.pathFilter());
+        setIsEditing(false);
+      },
+    })
+  );
 
-  const resolveComment = trpc.comment.resolve.useMutation({
-    meta: { suppressGlobalErrorToast: true },
-    onSuccess: () => {
-      utils.comment.list.invalidate();
-    },
-    onError: (error, variables) => {
-      toast.error({
-        title: 'Could not resolve comment',
-        description: formatTrpcError(
-          error,
-          'The comment thread could not be resolved. Please try again.'
-        ),
-        action: {
-          label: 'Retry',
-          onClick: () => resolveComment.mutate(variables),
-        },
-      });
-    },
-  });
+  const resolveComment = useMutation(
+    trpc.comment.resolve.mutationOptions({
+      meta: { suppressGlobalErrorToast: true },
+      onSuccess: () => {
+        queryClient.invalidateQueries(trpc.comment.list.pathFilter());
+      },
+      onError: (error, variables) => {
+        toast.error({
+          title: 'Could not resolve comment',
+          description: formatTrpcError(
+            error,
+            'The comment thread could not be resolved. Please try again.'
+          ),
+          action: {
+            label: 'Retry',
+            onClick: () => resolveComment.mutate(variables),
+          },
+        });
+      },
+    })
+  );
 
-  const reopenComment = trpc.comment.reopen.useMutation({
-    meta: { suppressGlobalErrorToast: true },
-    onSuccess: () => {
-      utils.comment.list.invalidate();
-    },
-    onError: (error, variables) => {
-      toast.error({
-        title: 'Could not reopen comment',
-        description: formatTrpcError(
-          error,
-          'The comment thread could not be reopened. Please try again.'
-        ),
-        action: {
-          label: 'Retry',
-          onClick: () => reopenComment.mutate(variables),
-        },
-      });
-    },
-  });
+  const reopenComment = useMutation(
+    trpc.comment.reopen.mutationOptions({
+      meta: { suppressGlobalErrorToast: true },
+      onSuccess: () => {
+        queryClient.invalidateQueries(trpc.comment.list.pathFilter());
+      },
+      onError: (error, variables) => {
+        toast.error({
+          title: 'Could not reopen comment',
+          description: formatTrpcError(
+            error,
+            'The comment thread could not be reopened. Please try again.'
+          ),
+          action: {
+            label: 'Retry',
+            onClick: () => reopenComment.mutate(variables),
+          },
+        });
+      },
+    })
+  );
 
-  const deleteComment = trpc.comment.delete.useMutation({
-    meta: { suppressGlobalErrorToast: true },
-    onSuccess: () => {
-      setConfirmingDelete(false);
-      invalidateCommentsAndPage();
-    },
-    onError: (error, variables) => {
-      toast.error({
-        title: 'Could not delete comment',
-        description: formatTrpcError(
-          error,
-          'The comment could not be deleted. Please try again.'
-        ),
-        action: {
-          label: 'Retry',
-          onClick: () => deleteComment.mutate(variables),
-        },
-      });
-    },
-  });
+  const deleteComment = useMutation(
+    trpc.comment.delete.mutationOptions({
+      meta: { suppressGlobalErrorToast: true },
+      onSuccess: () => {
+        setConfirmingDelete(false);
+        invalidateCommentsAndPage();
+      },
+      onError: (error, variables) => {
+        toast.error({
+          title: 'Could not delete comment',
+          description: formatTrpcError(
+            error,
+            'The comment could not be deleted. Please try again.'
+          ),
+          action: {
+            label: 'Retry',
+            onClick: () => deleteComment.mutate(variables),
+          },
+        });
+      },
+    })
+  );
 
-  const addReaction = trpc.comment.addReaction.useMutation({
-    meta: { suppressGlobalErrorToast: true },
-    onMutate: (variables) => {
-      setPendingReactionEmoji(variables.emoji);
-    },
-    onSuccess: () => {
-      utils.comment.list.invalidate();
-    },
-    onError: (error, variables) => {
-      toast.error({
-        title: 'Could not add reaction',
-        description: formatTrpcError(
-          error,
-          'Your reaction could not be saved. Please try again.'
-        ),
-        action: {
-          label: 'Retry',
-          onClick: () => addReaction.mutate(variables),
-        },
-      });
-    },
-    onSettled: (_data, _error, variables) => {
-      setPendingReactionEmoji((current) =>
-        current === variables.emoji ? null : current
-      );
-    },
-  });
+  const addReaction = useMutation(
+    trpc.comment.addReaction.mutationOptions({
+      meta: { suppressGlobalErrorToast: true },
+      onMutate: (variables) => {
+        setPendingReactionEmoji(variables.emoji);
+      },
+      onSuccess: () => {
+        queryClient.invalidateQueries(trpc.comment.list.pathFilter());
+      },
+      onError: (error, variables) => {
+        toast.error({
+          title: 'Could not add reaction',
+          description: formatTrpcError(
+            error,
+            'Your reaction could not be saved. Please try again.'
+          ),
+          action: {
+            label: 'Retry',
+            onClick: () => addReaction.mutate(variables),
+          },
+        });
+      },
+      onSettled: (_data, _error, variables) => {
+        setPendingReactionEmoji((current) =>
+          current === variables.emoji ? null : current
+        );
+      },
+    })
+  );
 
-  const removeReaction = trpc.comment.removeReaction.useMutation({
-    meta: { suppressGlobalErrorToast: true },
-    onMutate: (variables) => {
-      setPendingReactionEmoji(variables.emoji);
-    },
-    onSuccess: () => {
-      utils.comment.list.invalidate();
-    },
-    onError: (error, variables) => {
-      toast.error({
-        title: 'Could not remove reaction',
-        description: formatTrpcError(
-          error,
-          'Your reaction could not be removed. Please try again.'
-        ),
-        action: {
-          label: 'Retry',
-          onClick: () => removeReaction.mutate(variables),
-        },
-      });
-    },
-    onSettled: (_data, _error, variables) => {
-      setPendingReactionEmoji((current) =>
-        current === variables.emoji ? null : current
-      );
-    },
-  });
+  const removeReaction = useMutation(
+    trpc.comment.removeReaction.mutationOptions({
+      meta: { suppressGlobalErrorToast: true },
+      onMutate: (variables) => {
+        setPendingReactionEmoji(variables.emoji);
+      },
+      onSuccess: () => {
+        queryClient.invalidateQueries(trpc.comment.list.pathFilter());
+      },
+      onError: (error, variables) => {
+        toast.error({
+          title: 'Could not remove reaction',
+          description: formatTrpcError(
+            error,
+            'Your reaction could not be removed. Please try again.'
+          ),
+          action: {
+            label: 'Retry',
+            onClick: () => removeReaction.mutate(variables),
+          },
+        });
+      },
+      onSettled: (_data, _error, variables) => {
+        setPendingReactionEmoji((current) =>
+          current === variables.emoji ? null : current
+        );
+      },
+    })
+  );
 
   function submitReply() {
     if (!replyBody.trim() || isDeleted || createComment.isPending) return;

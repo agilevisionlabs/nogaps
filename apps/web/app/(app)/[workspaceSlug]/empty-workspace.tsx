@@ -4,7 +4,8 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Loader2, Plus } from 'lucide-react';
 import { resolveSpaceSlug } from '@nogaps/shared';
-import { trpc } from '@/lib/trpc';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useTRPC } from '@/lib/trpc';
 import { formatTrpcError } from '@/lib/format-error';
 import { EmptyStateShell } from '@/components/ui/empty-state-shell';
 import { FormField } from '@/components/ui/form-field';
@@ -18,16 +19,21 @@ export function EmptyWorkspace({
 }) {
   const router = useRouter();
   const [name, setName] = useState('');
-  const utils = trpc.useUtils();
+  const trpc = useTRPC();
+  const queryClient = useQueryClient();
 
-  const createSpace = trpc.space.create.useMutation({
-    meta: { suppressGlobalErrorToast: true },
-    onSuccess: (space) => {
-      utils.space.list.invalidate();
-      utils.workspace.bootstrap.invalidate({ workspaceId });
-      router.push(`/${workspaceSlug}/${space.slug}`);
-    },
-  });
+  const createSpace = useMutation(
+    trpc.space.create.mutationOptions({
+      meta: { suppressGlobalErrorToast: true },
+      onSuccess: (space) => {
+        queryClient.invalidateQueries(trpc.space.list.pathFilter());
+        queryClient.invalidateQueries(
+          trpc.workspace.bootstrap.queryFilter({ workspaceId })
+        );
+        router.push(`/${workspaceSlug}/${space.slug}`);
+      },
+    })
+  );
 
   const { slug, error: slugError } = resolveSpaceSlug(name);
 

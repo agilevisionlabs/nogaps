@@ -4,7 +4,8 @@ import { useState, useMemo } from 'react';
 import Link from 'next/link';
 import * as Dialog from '@radix-ui/react-dialog';
 import type { WorkspaceRole } from '@nogaps/shared';
-import { trpc } from '@/lib/trpc';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useTRPC } from '@/lib/trpc';
 import { copyTextToClipboard } from '@/lib/clipboard';
 import { formatTrpcError } from '@/lib/format-error';
 import { FormField } from '@/components/ui/form-field';
@@ -259,7 +260,8 @@ function InvitePeopleSection({
     message: string;
   } | null>(null);
 
-  const utils = trpc.useUtils();
+  const trpc = useTRPC();
+  const queryClient = useQueryClient();
 
   const {
     data: members,
@@ -267,9 +269,11 @@ function InvitePeopleSection({
     error: membersError,
     refetch: refetchMembers,
     isFetching: membersFetching,
-  } = trpc.workspace.members.useQuery(
-    { workspaceId },
-    { meta: { resource: 'members' } }
+  } = useQuery(
+    trpc.workspace.members.queryOptions(
+      { workspaceId },
+      { meta: { resource: 'members' } }
+    )
   );
   const {
     data: permissions,
@@ -277,71 +281,95 @@ function InvitePeopleSection({
     error: permissionsError,
     refetch: refetchPermissions,
     isFetching: permissionsFetching,
-  } = trpc.sharing.listPagePermissions.useQuery(
-    { workspaceId, pageId },
-    { meta: { resource: 'page_permissions' } }
+  } = useQuery(
+    trpc.sharing.listPagePermissions.queryOptions(
+      { workspaceId, pageId },
+      { meta: { resource: 'page_permissions' } }
+    )
   );
   const {
     data: pendingInvitations,
     error: invitationsError,
     refetch: refetchInvitations,
     isFetching: invitationsFetching,
-  } = trpc.sharing.listPageInvitations.useQuery(
-    { workspaceId, pageId },
-    { enabled: isAdmin, meta: { resource: 'invitations' } }
+  } = useQuery(
+    trpc.sharing.listPageInvitations.queryOptions(
+      { workspaceId, pageId },
+      { enabled: isAdmin, meta: { resource: 'invitations' } }
+    )
   );
 
-  const addPermission = trpc.sharing.addPagePermission.useMutation({
-    onSuccess: () => {
-      utils.sharing.listPagePermissions.invalidate();
-      setSelectedUserId('');
-    },
-  });
+  const addPermission = useMutation(
+    trpc.sharing.addPagePermission.mutationOptions({
+      onSuccess: () => {
+        queryClient.invalidateQueries(
+          trpc.sharing.listPagePermissions.pathFilter()
+        );
+        setSelectedUserId('');
+      },
+    })
+  );
 
-  const removePermission = trpc.sharing.removePagePermission.useMutation({
-    onSuccess: () => {
-      setConfirmingRemoveId(null);
-      utils.sharing.listPagePermissions.invalidate();
-    },
-  });
+  const removePermission = useMutation(
+    trpc.sharing.removePagePermission.mutationOptions({
+      onSuccess: () => {
+        setConfirmingRemoveId(null);
+        queryClient.invalidateQueries(
+          trpc.sharing.listPagePermissions.pathFilter()
+        );
+      },
+    })
+  );
 
-  const inviteToPage = trpc.sharing.inviteToPage.useMutation({
-    onSuccess: async (data) => {
-      utils.sharing.listPageInvitations.invalidate({ workspaceId, pageId });
-      utils.workspace.listInvitations.invalidate({ workspaceId });
-      setInviteEmail('');
-      setPendingConflict(null);
-      const link = `${getBaseUrl()}/invite/${data.token}`;
-      setCreatedInviteLink(link);
-      if (await copyTextToClipboard(link)) {
-        setCopiedCreatedLink(true);
-        setTimeout(() => setCopiedCreatedLink(false), 2000);
-      }
-    },
-    onError: (err, variables) => {
-      if (
-        err.data?.code === 'CONFLICT' &&
-        !variables.replaceExisting &&
-        /pending invitation/i.test(err.message)
-      ) {
-        setPendingConflict({
-          email: variables.email,
-          level: variables.level,
-          message: err.message,
-        });
-      } else {
+  const inviteToPage = useMutation(
+    trpc.sharing.inviteToPage.mutationOptions({
+      onSuccess: async (data) => {
+        queryClient.invalidateQueries(
+          trpc.sharing.listPageInvitations.queryFilter({ workspaceId, pageId })
+        );
+        queryClient.invalidateQueries(
+          trpc.workspace.listInvitations.queryFilter({ workspaceId })
+        );
+        setInviteEmail('');
         setPendingConflict(null);
-      }
-    },
-  });
+        const link = `${getBaseUrl()}/invite/${data.token}`;
+        setCreatedInviteLink(link);
+        if (await copyTextToClipboard(link)) {
+          setCopiedCreatedLink(true);
+          setTimeout(() => setCopiedCreatedLink(false), 2000);
+        }
+      },
+      onError: (err, variables) => {
+        if (
+          err.data?.code === 'CONFLICT' &&
+          !variables.replaceExisting &&
+          /pending invitation/i.test(err.message)
+        ) {
+          setPendingConflict({
+            email: variables.email,
+            level: variables.level,
+            message: err.message,
+          });
+        } else {
+          setPendingConflict(null);
+        }
+      },
+    })
+  );
 
-  const revokeInvitation = trpc.workspace.revokeInvitation.useMutation({
-    onSuccess: () => {
-      setConfirmingRevokeId(null);
-      utils.sharing.listPageInvitations.invalidate({ workspaceId, pageId });
-      utils.workspace.listInvitations.invalidate({ workspaceId });
-    },
-  });
+  const revokeInvitation = useMutation(
+    trpc.workspace.revokeInvitation.mutationOptions({
+      onSuccess: () => {
+        setConfirmingRevokeId(null);
+        queryClient.invalidateQueries(
+          trpc.sharing.listPageInvitations.queryFilter({ workspaceId, pageId })
+        );
+        queryClient.invalidateQueries(
+          trpc.workspace.listInvitations.queryFilter({ workspaceId })
+        );
+      },
+    })
+  );
 
   // Filter out members who already have page-level access
   const existingUserIds = useMemo(
@@ -979,19 +1007,22 @@ function CopyLinkSection({
     null
   );
 
-  const utils = trpc.useUtils();
+  const trpc = useTRPC();
+  const queryClient = useQueryClient();
 
   const {
     data: links,
     error: linksError,
     refetch: refetchLinks,
     isFetching: linksFetching,
-  } = trpc.sharing.listLinks.useQuery(
-    {
-      workspaceId,
-      pageId,
-    },
-    { meta: { resource: 'share_links' } }
+  } = useQuery(
+    trpc.sharing.listLinks.queryOptions(
+      {
+        workspaceId,
+        pageId,
+      },
+      { meta: { resource: 'share_links' } }
+    )
   );
 
   const hasLinksError = Boolean(linksError && links === undefined);
@@ -1010,24 +1041,28 @@ function CopyLinkSection({
     }, 2000);
   };
 
-  const createLink = trpc.sharing.createLink.useMutation({
-    onSuccess: async (link) => {
-      utils.sharing.listLinks.invalidate();
-      setPassword('');
-      setExpirationPreset('');
-      const url = `${getBaseUrl()}/pub/link/${link.token}`;
-      if (await copyTextToClipboard(url)) {
-        markCopied('primary');
-      }
-    },
-  });
+  const createLink = useMutation(
+    trpc.sharing.createLink.mutationOptions({
+      onSuccess: async (link) => {
+        queryClient.invalidateQueries(trpc.sharing.listLinks.pathFilter());
+        setPassword('');
+        setExpirationPreset('');
+        const url = `${getBaseUrl()}/pub/link/${link.token}`;
+        if (await copyTextToClipboard(url)) {
+          markCopied('primary');
+        }
+      },
+    })
+  );
 
-  const deleteLink = trpc.sharing.deleteLink.useMutation({
-    onSuccess: () => {
-      setConfirmDeleteLinkId(null);
-      utils.sharing.listLinks.invalidate();
-    },
-  });
+  const deleteLink = useMutation(
+    trpc.sharing.deleteLink.mutationOptions({
+      onSuccess: () => {
+        setConfirmDeleteLinkId(null);
+        queryClient.invalidateQueries(trpc.sharing.listLinks.pathFilter());
+      },
+    })
+  );
 
   const latestShareLink = shareLinksList[shareLinksList.length - 1];
 
@@ -1356,7 +1391,8 @@ function MakePublicSection({
   spaceSlug: string;
   workspaceSlug: string;
 }) {
-  const utils = trpc.useUtils();
+  const trpc = useTRPC();
+  const queryClient = useQueryClient();
   const [confirmUnpublish, setConfirmUnpublish] = useState(false);
 
   const {
@@ -1365,25 +1401,31 @@ function MakePublicSection({
     error: linksError,
     refetch: refetchLinks,
     isFetching: linksFetching,
-  } = trpc.sharing.listLinks.useQuery(
-    { workspaceId, pageId },
-    { meta: { resource: 'share_links' } }
+  } = useQuery(
+    trpc.sharing.listLinks.queryOptions(
+      { workspaceId, pageId },
+      { meta: { resource: 'share_links' } }
+    )
   );
 
   const hasLinksError = Boolean(linksError && links === undefined);
 
-  const createLink = trpc.sharing.createLink.useMutation({
-    onSuccess: () => {
-      utils.sharing.listLinks.invalidate();
-    },
-  });
+  const createLink = useMutation(
+    trpc.sharing.createLink.mutationOptions({
+      onSuccess: () => {
+        queryClient.invalidateQueries(trpc.sharing.listLinks.pathFilter());
+      },
+    })
+  );
 
-  const deleteLink = trpc.sharing.deleteLink.useMutation({
-    onSuccess: () => {
-      setConfirmUnpublish(false);
-      utils.sharing.listLinks.invalidate();
-    },
-  });
+  const deleteLink = useMutation(
+    trpc.sharing.deleteLink.mutationOptions({
+      onSuccess: () => {
+        setConfirmUnpublish(false);
+        queryClient.invalidateQueries(trpc.sharing.listLinks.pathFilter());
+      },
+    })
+  );
 
   const publishedLink = links?.find((l) => l.mode === 'published');
   const isPublished = Boolean(publishedLink);

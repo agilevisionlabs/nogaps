@@ -14,7 +14,8 @@ import {
 import { createPortal } from 'react-dom';
 import { useParams, useSearchParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { trpc } from '@/lib/trpc';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useTRPC } from '@/lib/trpc';
 import { copyTextToClipboard } from '@/lib/clipboard';
 import { formatTrpcError } from '@/lib/format-error';
 import { useCollabUrl } from '@/components/runtime-config';
@@ -251,7 +252,8 @@ function PageViewContent() {
   }>();
   const searchParams = useSearchParams();
   const router = useRouter();
-  const utils = trpc.useUtils();
+  const trpc = useTRPC();
+  const queryClient = useQueryClient();
   const { workspaceSlug, spaceSlug, pagePath } = params;
   const pagePathStr = pagePath.join('/');
   const rawView = searchParams.get('view');
@@ -268,10 +270,12 @@ function PageViewContent() {
     error: pageError,
     refetch: refetchPage,
     isFetching: pageFetching,
-  } = trpc.page.getByPath.useQuery({
-    workspaceId: workspace.id,
-    filePath,
-  });
+  } = useQuery(
+    trpc.page.getByPath.queryOptions({
+      workspaceId: workspace.id,
+      filePath,
+    })
+  );
 
   // Lift title & live path state keyed to the current route filePath so
   // navigating to another page resets them without an effect.
@@ -394,32 +398,44 @@ function PageViewContent() {
   const workspaceId = workspace.id;
   const handleDocReset = useCallback(async () => {
     const targetFilePath = liveFilePath ?? filePath;
-    await utils.page.getByPath.invalidate({ workspaceId, filePath });
+    await queryClient.invalidateQueries(
+      trpc.page.getByPath.queryFilter({ workspaceId, filePath })
+    );
     if (targetFilePath !== filePath) {
-      await utils.page.getByPath.invalidate({
-        workspaceId,
-        filePath: targetFilePath,
-      });
+      await queryClient.invalidateQueries(
+        trpc.page.getByPath.queryFilter({
+          workspaceId,
+          filePath: targetFilePath,
+        })
+      );
     }
     try {
-      const fresh = await utils.page.getByPath.fetch(
-        { workspaceId, filePath: targetFilePath },
-        { staleTime: 0 }
-      );
-      utils.page.getByPath.setData({ workspaceId, filePath }, fresh);
-      if (targetFilePath !== filePath) {
-        utils.page.getByPath.setData(
+      const fresh = await queryClient.fetchQuery(
+        trpc.page.getByPath.queryOptions(
           { workspaceId, filePath: targetFilePath },
+          { staleTime: 0 }
+        )
+      );
+      queryClient.setQueryData(
+        trpc.page.getByPath.queryKey({ workspaceId, filePath }),
+        fresh
+      );
+      if (targetFilePath !== filePath) {
+        queryClient.setQueryData(
+          trpc.page.getByPath.queryKey({
+            workspaceId,
+            filePath: targetFilePath,
+          }),
           fresh
         );
       }
     } catch {
       // Fallback: invalidation above already marked queries stale
     }
-    await utils.page.history.invalidate();
+    await queryClient.invalidateQueries(trpc.page.history.pathFilter());
     setRestoreNonce((n) => n + 1);
     setLocalRestoredNotice(true);
-  }, [utils, workspaceId, filePath, liveFilePath]);
+  }, [queryClient, trpc, workspaceId, filePath, liveFilePath]);
 
   useDocumentTitle([liveTitle ?? page?.title, page?.spaceName]);
 
@@ -623,12 +639,15 @@ const TopBar = memo(function TopBar({
 }) {
   const [copied, setCopied] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
-  const { data: isStarred = false } = trpc.workspace.bootstrap.useQuery(
-    { workspaceId },
-    {
-      enabled: !!workspaceId,
-      select: (data) => data.starredPageIds.includes(pageId),
-    }
+  const trpc = useTRPC();
+  const { data: isStarred = false } = useQuery(
+    trpc.workspace.bootstrap.queryOptions(
+      { workspaceId },
+      {
+        enabled: !!workspaceId,
+        select: (data) => data.starredPageIds.includes(pageId),
+      }
+    )
   );
   const { toggleStar } = useToggleStar(workspaceId);
 
@@ -2525,7 +2544,8 @@ function PageEditor({
 
   const getEditor = useRef<(() => Editor | undefined) | null>(null);
   const editorHandleRef = useRef<MilkdownEditorHandle | null>(null);
-  const utils = trpc.useUtils();
+  const trpc = useTRPC();
+  const queryClient = useQueryClient();
 
   const getLatestContent = useCallback((): string => {
     if (isContentCacheStaleRef.current) {
@@ -2643,10 +2663,12 @@ function PageEditor({
         let targetFilePath: string | null = null;
         if (id) {
           try {
-            const row = await utils.page.getFilePathById.fetch({
-              workspaceId,
-              pageId: id,
-            });
+            const row = await queryClient.fetchQuery(
+              trpc.page.getFilePathById.queryOptions({
+                workspaceId,
+                pageId: id,
+              })
+            );
             targetFilePath = row?.filePath ?? null;
           } catch {
             targetFilePath = null;
@@ -2664,7 +2686,7 @@ function PageEditor({
 
       window.open(safeHref, '_blank', 'noopener,noreferrer');
     },
-    [router, utils, workspaceId, workspaceSlug]
+    [queryClient, router, trpc, workspaceId, workspaceSlug]
   );
 
   // Autofocus and select Title on new blank pages (Untitled, empty body)
@@ -2713,11 +2735,15 @@ function PageEditor({
       // the new key is missing from React Query's cache, PageViewContent falls
       // back to the loading spinner and unmounts the entire editor + collab WS.
       const existingPage =
-        utils.page.getByPath.getData({ workspaceId, filePath: prevFilePath }) ??
-        utils.page.getByPath.getData({
-          workspaceId,
-          filePath: requestedFilePath,
-        });
+        queryClient.getQueryData(
+          trpc.page.getByPath.queryKey({ workspaceId, filePath: prevFilePath })
+        ) ??
+        queryClient.getQueryData(
+          trpc.page.getByPath.queryKey({
+            workspaceId,
+            filePath: requestedFilePath,
+          })
+        );
 
       const buildPatchedPage = (
         prev: typeof existingPage | undefined
@@ -2735,19 +2761,22 @@ function PageEditor({
         };
       };
 
-      utils.page.getByPath.setData(
-        { workspaceId, filePath: newFilePath },
+      queryClient.setQueryData(
+        trpc.page.getByPath.queryKey({ workspaceId, filePath: newFilePath }),
         buildPatchedPage
       );
       if (requestedFilePath !== newFilePath) {
-        utils.page.getByPath.setData(
-          { workspaceId, filePath: requestedFilePath },
+        queryClient.setQueryData(
+          trpc.page.getByPath.queryKey({
+            workspaceId,
+            filePath: requestedFilePath,
+          }),
           buildPatchedPage
         );
       }
       if (prevFilePath !== newFilePath && prevFilePath !== requestedFilePath) {
-        utils.page.getByPath.setData(
-          { workspaceId, filePath: prevFilePath },
+        queryClient.setQueryData(
+          trpc.page.getByPath.queryKey({ workspaceId, filePath: prevFilePath }),
           buildPatchedPage
         );
       }
@@ -2757,40 +2786,45 @@ function PageEditor({
       // history.replaceState keeps the active sidebar link matched in the same
       // render frame (zero blinking).
       if (titleChanged || filePathChanged) {
-        utils.page.list.setData({ workspaceId, spaceId }, (prevList) =>
-          prevList?.map((item) =>
-            item.id === pageId
-              ? {
-                  ...item,
-                  title: nextTitle,
-                  filePath: newFilePath,
-                  lastModifiedAt: data?.lastModifiedAt ?? item.lastModifiedAt,
-                }
-              : item
-          )
+        queryClient.setQueryData(
+          trpc.page.list.queryKey({ workspaceId, spaceId }),
+          (prevList) =>
+            prevList?.map((item) =>
+              item.id === pageId
+                ? {
+                    ...item,
+                    title: nextTitle,
+                    filePath: newFilePath,
+                    lastModifiedAt: data?.lastModifiedAt ?? item.lastModifiedAt,
+                  }
+                : item
+            )
         );
-        utils.workspace.bootstrap.setData({ workspaceId }, (prev) => {
-          if (!prev) return prev;
-          const spacePages = prev.pagesBySpaceId[spaceId];
-          if (!spacePages) return prev;
-          return {
-            ...prev,
-            pagesBySpaceId: {
-              ...prev.pagesBySpaceId,
-              [spaceId]: spacePages.map((item) =>
-                item.id === pageId
-                  ? {
-                      ...item,
-                      title: nextTitle,
-                      filePath: newFilePath,
-                      lastModifiedAt:
-                        data?.lastModifiedAt ?? item.lastModifiedAt,
-                    }
-                  : item
-              ),
-            },
-          };
-        });
+        queryClient.setQueryData(
+          trpc.workspace.bootstrap.queryKey({ workspaceId }),
+          (prev) => {
+            if (!prev) return prev;
+            const spacePages = prev.pagesBySpaceId[spaceId];
+            if (!spacePages) return prev;
+            return {
+              ...prev,
+              pagesBySpaceId: {
+                ...prev.pagesBySpaceId,
+                [spaceId]: spacePages.map((item) =>
+                  item.id === pageId
+                    ? {
+                        ...item,
+                        title: nextTitle,
+                        filePath: newFilePath,
+                        lastModifiedAt:
+                          data?.lastModifiedAt ?? item.lastModifiedAt,
+                      }
+                    : item
+                ),
+              },
+            };
+          }
+        );
       }
 
       if (filePathChanged && data?.filePath) {
@@ -2811,43 +2845,46 @@ function PageEditor({
     [
       onFilePathChange,
       pageId,
+      queryClient,
       requestedFilePath,
       spaceId,
       spaceSlug,
-      utils,
+      trpc,
       workspaceId,
       workspaceSlug,
     ]
   );
 
-  const updatePage = trpc.page.update.useMutation({
-    onSuccess: (data, variables) => {
-      applySaveSuccess(data, variables.content);
-    },
-    onError: (err) => {
-      setIsSaving(false);
-      saveErrorRef.current = true;
-      setSaveError(true);
-      console.error('[autosave] Failed to save:', err.message);
-      // Auto-retry up to 3 times with backoff when online
-      if (
-        retryCountRef.current < 3 &&
-        pendingSaveRef.current &&
-        (typeof navigator === 'undefined' || navigator.onLine)
-      ) {
-        const nextRetry = retryCountRef.current + 1;
-        const delay = nextRetry * 2000;
-        retryCountRef.current = nextRetry;
-        setRetryCount(nextRetry);
-        if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
-        retryTimerRef.current = setTimeout(() => {
-          if (pendingSaveRef.current || hasPendingSaveRef.current) {
-            doSaveRef.current?.(titleRef.current, getLatestContent());
-          }
-        }, delay);
-      }
-    },
-  });
+  const updatePage = useMutation(
+    trpc.page.update.mutationOptions({
+      onSuccess: (data, variables) => {
+        applySaveSuccess(data, variables.content);
+      },
+      onError: (err) => {
+        setIsSaving(false);
+        saveErrorRef.current = true;
+        setSaveError(true);
+        console.error('[autosave] Failed to save:', err.message);
+        // Auto-retry up to 3 times with backoff when online
+        if (
+          retryCountRef.current < 3 &&
+          pendingSaveRef.current &&
+          (typeof navigator === 'undefined' || navigator.onLine)
+        ) {
+          const nextRetry = retryCountRef.current + 1;
+          const delay = nextRetry * 2000;
+          retryCountRef.current = nextRetry;
+          setRetryCount(nextRetry);
+          if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
+          retryTimerRef.current = setTimeout(() => {
+            if (pendingSaveRef.current || hasPendingSaveRef.current) {
+              doSaveRef.current?.(titleRef.current, getLatestContent());
+            }
+          }, delay);
+        }
+      },
+    })
+  );
 
   // Keep mutateAsync behind a ref so doSave / scheduleSave / flushSave stay
   // referentially stable across mutation state transitions (idle -> pending ->
@@ -3763,7 +3800,8 @@ function PageHistory({
   const [liveContent, setLiveContent] = useState(initialContent);
   const baseSelectId = useId();
   const router = useRouter();
-  const utils = trpc.useUtils();
+  const trpc = useTRPC();
+  const queryClient = useQueryClient();
 
   const {
     data: revisions,
@@ -3771,10 +3809,12 @@ function PageHistory({
     error: historyError,
     refetch: refetchHistory,
     isFetching: historyFetching,
-  } = trpc.page.history.useQuery({
-    workspaceId,
-    pageId,
-  });
+  } = useQuery(
+    trpc.page.history.queryOptions({
+      workspaceId,
+      pageId,
+    })
+  );
 
   const selectedRevision =
     selectedRevisionState &&
@@ -3830,9 +3870,11 @@ function PageHistory({
     error: revisionContentError,
     refetch: refetchRevisionContent,
     isFetching: revisionContentFetching,
-  } = trpc.page.historyContent.useQuery(
-    { workspaceId, pageId, revisionId: selectedRevision! },
-    { enabled: !!selectedRevision }
+  } = useQuery(
+    trpc.page.historyContent.queryOptions(
+      { workspaceId, pageId, revisionId: selectedRevision! },
+      { enabled: !!selectedRevision }
+    )
   );
 
   const {
@@ -3840,56 +3882,69 @@ function PageHistory({
     error: baseRevisionContentError,
     refetch: refetchBaseRevisionContent,
     isFetching: baseRevisionContentFetching,
-  } = trpc.page.historyContent.useQuery(
-    { workspaceId, pageId, revisionId: effectiveBaseId },
-    {
-      enabled: Boolean(
-        selectedRevision && effectiveBaseId && !isComparingAgainstLive
-      ),
-    }
+  } = useQuery(
+    trpc.page.historyContent.queryOptions(
+      { workspaceId, pageId, revisionId: effectiveBaseId },
+      {
+        enabled: Boolean(
+          selectedRevision && effectiveBaseId && !isComparingAgainstLive
+        ),
+      }
+    )
   );
 
-  const restoreMutation = trpc.page.restore.useMutation({
-    onSuccess: async (restored) => {
-      setConfirmingRestore(false);
-      const patchCache = (targetFilePath: string) => {
-        utils.page.getByPath.setData(
-          { workspaceId, filePath: targetFilePath },
-          (prev) =>
-            prev
-              ? {
-                  ...prev,
-                  title: restored.title ?? prev.title,
-                  lastRevisionId:
-                    restored.lastRevisionId ?? prev.lastRevisionId,
-                  lastModifiedAt:
-                    restored.lastModifiedAt ?? prev.lastModifiedAt,
-                  content: restored.content ?? prev.content,
-                  frontmatter: restored.frontmatter ?? prev.frontmatter,
-                }
-              : prev
-        );
-      };
+  const restoreMutation = useMutation(
+    trpc.page.restore.mutationOptions({
+      onSuccess: async (restored) => {
+        setConfirmingRestore(false);
+        const patchCache = (targetFilePath: string) => {
+          queryClient.setQueryData(
+            trpc.page.getByPath.queryKey({
+              workspaceId,
+              filePath: targetFilePath,
+            }),
+            (prev) =>
+              prev
+                ? {
+                    ...prev,
+                    title: restored.title ?? prev.title,
+                    lastRevisionId:
+                      restored.lastRevisionId ?? prev.lastRevisionId,
+                    lastModifiedAt:
+                      restored.lastModifiedAt ?? prev.lastModifiedAt,
+                    content: restored.content ?? prev.content,
+                    frontmatter: restored.frontmatter ?? prev.frontmatter,
+                  }
+                : prev
+          );
+        };
 
-      patchCache(pageFilePath);
-      if (requestedFilePath !== pageFilePath) {
-        patchCache(requestedFilePath);
-      }
+        patchCache(pageFilePath);
+        if (requestedFilePath !== pageFilePath) {
+          patchCache(requestedFilePath);
+        }
 
-      await Promise.all([
-        utils.page.getByPath.invalidate({
-          workspaceId,
-          filePath: pageFilePath,
-        }),
-        utils.page.list.invalidate(),
-        utils.workspace.bootstrap.invalidate({ workspaceId }),
-        utils.page.history.invalidate({ workspaceId, pageId }),
-      ]);
+        await Promise.all([
+          queryClient.invalidateQueries(
+            trpc.page.getByPath.queryFilter({
+              workspaceId,
+              filePath: pageFilePath,
+            })
+          ),
+          queryClient.invalidateQueries(trpc.page.list.pathFilter()),
+          queryClient.invalidateQueries(
+            trpc.workspace.bootstrap.queryFilter({ workspaceId })
+          ),
+          queryClient.invalidateQueries(
+            trpc.page.history.queryFilter({ workspaceId, pageId })
+          ),
+        ]);
 
-      onRestored();
-      router.push(`${basePath}?restored=1`, { scroll: false });
-    },
-  });
+        onRestored();
+        router.push(`${basePath}?restored=1`, { scroll: false });
+      },
+    })
+  );
 
   const baseIndex = useMemo(() => {
     if (isComparingAgainstLive || !revisions) return -1;

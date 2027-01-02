@@ -15,7 +15,8 @@ import {
 import * as Dialog from '@radix-ui/react-dialog';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { useDraggable, useDroppable } from '@dnd-kit/core';
-import { trpc } from '@/lib/trpc';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useTRPC } from '@/lib/trpc';
 import { formatTrpcError } from '@/lib/format-error';
 import { toast } from '@/lib/toast-store';
 import { flushPendingPageSaves } from '@/lib/pending-save-coordinator';
@@ -312,39 +313,24 @@ const PageTreeNode = memo(function PageTreeNode({
   const renameInFlightRef = useRef(false);
   const cancelDeleteRef = useRef<HTMLButtonElement>(null);
 
-  const utils = trpc.useUtils();
+  const trpc = useTRPC();
+  const queryClient = useQueryClient();
 
   const href = buildPageHref(workspaceSlug, spaceSlug, page.filePath);
 
-  const renamePage = trpc.page.rename.useMutation({
-    meta: { suppressGlobalErrorToast: true },
-    onSuccess: (updated) => {
-      setOptimisticTitle(null);
-      setFailedRenameTitle(null);
-      setRenameError(null);
-      setRenaming(false);
-      if (updated) {
-        utils.page.list.setData({ workspaceId, spaceId }, (prev) =>
-          prev?.map((item) =>
-            item.id === updated.id
-              ? {
-                  ...item,
-                  title: updated.title,
-                  filePath: updated.filePath,
-                  lastModifiedAt: updated.lastModifiedAt ?? item.lastModifiedAt,
-                }
-              : item
-          )
-        );
-        utils.workspace.bootstrap.setData({ workspaceId }, (prev) => {
-          if (!prev) return prev;
-          const spacePages = prev.pagesBySpaceId[spaceId];
-          if (!spacePages) return prev;
-          return {
-            ...prev,
-            pagesBySpaceId: {
-              ...prev.pagesBySpaceId,
-              [spaceId]: spacePages.map((item) =>
+  const renamePage = useMutation(
+    trpc.page.rename.mutationOptions({
+      meta: { suppressGlobalErrorToast: true },
+      onSuccess: (updated) => {
+        setOptimisticTitle(null);
+        setFailedRenameTitle(null);
+        setRenameError(null);
+        setRenaming(false);
+        if (updated) {
+          queryClient.setQueryData(
+            trpc.page.list.queryKey({ workspaceId, spaceId }),
+            (prev) =>
+              prev?.map((item) =>
                 item.id === updated.id
                   ? {
                       ...item,
@@ -354,155 +340,207 @@ const PageTreeNode = memo(function PageTreeNode({
                         updated.lastModifiedAt ?? item.lastModifiedAt,
                     }
                   : item
-              ),
-            },
-          };
-        });
-        if (isActive) {
-          const existingPage = utils.page.getByPath.getData({
-            workspaceId,
-            filePath: page.filePath,
-          });
-          const patchPage = (
-            prev: typeof existingPage | undefined
-          ): typeof existingPage | undefined => {
-            const base = prev ?? existingPage;
-            if (!base) return prev;
-            return {
-              ...base,
-              title: updated.title,
-              filePath: updated.filePath,
-              canonicalFilePath: updated.filePath,
-              lastModifiedAt: updated.lastModifiedAt ?? base.lastModifiedAt,
-            };
-          };
-          utils.page.getByPath.setData(
-            { workspaceId, filePath: updated.filePath },
-            patchPage
+              )
           );
-          if (page.filePath !== updated.filePath) {
-            utils.page.getByPath.setData(
-              { workspaceId, filePath: page.filePath },
+          queryClient.setQueryData(
+            trpc.workspace.bootstrap.queryKey({ workspaceId }),
+            (prev) => {
+              if (!prev) return prev;
+              const spacePages = prev.pagesBySpaceId[spaceId];
+              if (!spacePages) return prev;
+              return {
+                ...prev,
+                pagesBySpaceId: {
+                  ...prev.pagesBySpaceId,
+                  [spaceId]: spacePages.map((item) =>
+                    item.id === updated.id
+                      ? {
+                          ...item,
+                          title: updated.title,
+                          filePath: updated.filePath,
+                          lastModifiedAt:
+                            updated.lastModifiedAt ?? item.lastModifiedAt,
+                        }
+                      : item
+                  ),
+                },
+              };
+            }
+          );
+          if (isActive) {
+            const existingPage = queryClient.getQueryData(
+              trpc.page.getByPath.queryKey({
+                workspaceId,
+                filePath: page.filePath,
+              })
+            );
+            const patchPage = (
+              prev: typeof existingPage | undefined
+            ): typeof existingPage | undefined => {
+              const base = prev ?? existingPage;
+              if (!base) return prev;
+              return {
+                ...base,
+                title: updated.title,
+                filePath: updated.filePath,
+                canonicalFilePath: updated.filePath,
+                lastModifiedAt: updated.lastModifiedAt ?? base.lastModifiedAt,
+              };
+            };
+            queryClient.setQueryData(
+              trpc.page.getByPath.queryKey({
+                workspaceId,
+                filePath: updated.filePath,
+              }),
               patchPage
             );
+            if (page.filePath !== updated.filePath) {
+              queryClient.setQueryData(
+                trpc.page.getByPath.queryKey({
+                  workspaceId,
+                  filePath: page.filePath,
+                }),
+                patchPage
+              );
+            }
           }
         }
-      }
-      utils.page.list.invalidate({ workspaceId, spaceId });
-      utils.workspace.bootstrap.invalidate({ workspaceId });
-      utils.page.getByPath.invalidate({ workspaceId });
-      utils.page.get.invalidate({ workspaceId, pageId: page.id });
-      if (isActive && updated?.filePath) {
-        const nextHref = buildPageHref(
-          workspaceSlug,
-          spaceSlug,
-          updated.filePath
+        queryClient.invalidateQueries(
+          trpc.page.list.queryFilter({ workspaceId, spaceId })
         );
-        if (nextHref !== href) {
-          router.replace(nextHref);
-        }
-      }
-    },
-    onError: (error, variables) => {
-      setOptimisticTitle(null);
-      setRenaming(false);
-      setFailedRenameTitle(variables.title);
-      setRenameError(formatTrpcError(error, 'Failed to rename page'));
-    },
-    onSettled: () => {
-      renameInFlightRef.current = false;
-    },
-  });
-
-  const deletePage = trpc.page.delete.useMutation({
-    meta: { suppressGlobalErrorToast: true },
-    onSuccess: () => {
-      setDeleteDialogOpen(false);
-      utils.page.list.invalidate();
-      utils.workspace.bootstrap.invalidate({ workspaceId });
-      utils.space.list.invalidate();
-      if (isActive) {
-        const parent = page.parentPageId
-          ? pageById.get(page.parentPageId)
-          : null;
-        if (parent) {
-          router.replace(
-            buildPageHref(workspaceSlug, spaceSlug, parent.filePath)
+        queryClient.invalidateQueries(
+          trpc.workspace.bootstrap.queryFilter({ workspaceId })
+        );
+        queryClient.invalidateQueries(
+          trpc.page.getByPath.queryFilter({ workspaceId })
+        );
+        queryClient.invalidateQueries(
+          trpc.page.get.queryFilter({ workspaceId, pageId: page.id })
+        );
+        if (isActive && updated?.filePath) {
+          const nextHref = buildPageHref(
+            workspaceSlug,
+            spaceSlug,
+            updated.filePath
           );
-        } else {
-          router.replace(`/${workspaceSlug}/${spaceSlug}`);
+          if (nextHref !== href) {
+            router.replace(nextHref);
+          }
         }
-      }
-    },
-    onError: (error, variables) => {
-      toast.error({
-        title: 'Could not delete page',
-        description: formatTrpcError(
-          error,
-          `${page.title} could not be deleted. Check your connection and try again.`
-        ),
-        action: {
-          label: 'Retry',
-          onClick: () => deletePage.mutate(variables),
-        },
-      });
-    },
-  });
+      },
+      onError: (error, variables) => {
+        setOptimisticTitle(null);
+        setRenaming(false);
+        setFailedRenameTitle(variables.title);
+        setRenameError(formatTrpcError(error, 'Failed to rename page'));
+      },
+      onSettled: () => {
+        renameInFlightRef.current = false;
+      },
+    })
+  );
 
-  const createChildPage = trpc.page.create.useMutation({
-    meta: { suppressGlobalErrorToast: true },
-    onSuccess: (newPage) => {
-      setExpanded(true);
-      utils.page.list.invalidate();
-      utils.workspace.bootstrap.invalidate({ workspaceId });
-      router.push(buildPageHref(workspaceSlug, spaceSlug, newPage.filePath));
-    },
-    onError: (error, variables) => {
-      toast.error({
-        title: 'Could not create child page',
-        description: formatTrpcError(
-          error,
-          `A child page under ${page.title} could not be created. Check your connection and try again.`
-        ),
-        action: {
-          label: 'Retry',
-          onClick: () => createChildPage.mutate(variables),
-        },
-      });
-    },
-  });
-
-  const movePage = trpc.page.move.useMutation({
-    meta: { suppressGlobalErrorToast: true },
-    onSuccess: (updated) => {
-      utils.page.list.invalidate();
-      utils.workspace.bootstrap.invalidate({ workspaceId });
-      utils.page.getByPath.invalidate();
-      if (isActive && updated?.filePath) {
-        const nextHref = buildPageHref(
-          workspaceSlug,
-          spaceSlug,
-          updated.filePath
+  const deletePage = useMutation(
+    trpc.page.delete.mutationOptions({
+      meta: { suppressGlobalErrorToast: true },
+      onSuccess: () => {
+        setDeleteDialogOpen(false);
+        queryClient.invalidateQueries(trpc.page.list.pathFilter());
+        queryClient.invalidateQueries(
+          trpc.workspace.bootstrap.queryFilter({ workspaceId })
         );
-        if (nextHref !== href) {
-          router.replace(nextHref);
+        queryClient.invalidateQueries(trpc.space.list.pathFilter());
+        if (isActive) {
+          const parent = page.parentPageId
+            ? pageById.get(page.parentPageId)
+            : null;
+          if (parent) {
+            router.replace(
+              buildPageHref(workspaceSlug, spaceSlug, parent.filePath)
+            );
+          } else {
+            router.replace(`/${workspaceSlug}/${spaceSlug}`);
+          }
         }
-      }
-    },
-    onError: (error, variables) => {
-      toast.error({
-        title: 'Could not move page',
-        description: formatTrpcError(
-          error,
-          `${page.title} could not be moved. Check your connection and try again.`
-        ),
-        action: {
-          label: 'Retry',
-          onClick: () => movePage.mutate(variables),
-        },
-      });
-    },
-  });
+      },
+      onError: (error, variables) => {
+        toast.error({
+          title: 'Could not delete page',
+          description: formatTrpcError(
+            error,
+            `${page.title} could not be deleted. Check your connection and try again.`
+          ),
+          action: {
+            label: 'Retry',
+            onClick: () => deletePage.mutate(variables),
+          },
+        });
+      },
+    })
+  );
+
+  const createChildPage = useMutation(
+    trpc.page.create.mutationOptions({
+      meta: { suppressGlobalErrorToast: true },
+      onSuccess: (newPage) => {
+        setExpanded(true);
+        queryClient.invalidateQueries(trpc.page.list.pathFilter());
+        queryClient.invalidateQueries(
+          trpc.workspace.bootstrap.queryFilter({ workspaceId })
+        );
+        router.push(buildPageHref(workspaceSlug, spaceSlug, newPage.filePath));
+      },
+      onError: (error, variables) => {
+        toast.error({
+          title: 'Could not create child page',
+          description: formatTrpcError(
+            error,
+            `A child page under ${page.title} could not be created. Check your connection and try again.`
+          ),
+          action: {
+            label: 'Retry',
+            onClick: () => createChildPage.mutate(variables),
+          },
+        });
+      },
+    })
+  );
+
+  const movePage = useMutation(
+    trpc.page.move.mutationOptions({
+      meta: { suppressGlobalErrorToast: true },
+      onSuccess: (updated) => {
+        queryClient.invalidateQueries(trpc.page.list.pathFilter());
+        queryClient.invalidateQueries(
+          trpc.workspace.bootstrap.queryFilter({ workspaceId })
+        );
+        queryClient.invalidateQueries(trpc.page.getByPath.pathFilter());
+        if (isActive && updated?.filePath) {
+          const nextHref = buildPageHref(
+            workspaceSlug,
+            spaceSlug,
+            updated.filePath
+          );
+          if (nextHref !== href) {
+            router.replace(nextHref);
+          }
+        }
+      },
+      onError: (error, variables) => {
+        toast.error({
+          title: 'Could not move page',
+          description: formatTrpcError(
+            error,
+            `${page.title} could not be moved. Check your connection and try again.`
+          ),
+          action: {
+            label: 'Retry',
+            onClick: () => movePage.mutate(variables),
+          },
+        });
+      },
+    })
+  );
 
   const isMoving = Boolean(pendingPageIds?.has(page.id)) || movePage.isPending;
   const isDeleting = deletePage.isPending;

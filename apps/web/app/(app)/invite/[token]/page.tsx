@@ -4,7 +4,8 @@ import { useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { signOut } from 'next-auth/react';
-import { trpc } from '@/lib/trpc';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useTRPC } from '@/lib/trpc';
 import { formatTrpcError } from '@/lib/format-error';
 import {
   buildInviteDestination,
@@ -34,26 +35,33 @@ function formatPageLevelLabel(level: 'editor' | 'viewer' | null): string {
 export default function AcceptInvitePage() {
   const { token } = useParams<{ token: string }>();
   const router = useRouter();
-  const utils = trpc.useUtils();
+  const trpc = useTRPC();
+  const queryClient = useQueryClient();
   const [switchingAccount, setSwitchingAccount] = useState(false);
 
-  const previewQuery = trpc.workspace.previewInvite.useQuery(
-    { token: token ?? '' },
-    {
-      enabled: Boolean(token),
-      retry: false,
-    }
+  const previewQuery = useQuery(
+    trpc.workspace.previewInvite.queryOptions(
+      { token: token ?? '' },
+      {
+        enabled: Boolean(token),
+        retry: false,
+      }
+    )
   );
 
-  const acceptInvite = trpc.workspace.acceptInvite.useMutation({
-    onSuccess: (data) => {
-      utils.workspace.list.invalidate();
-      utils.workspace.myInvitations.invalidate();
-      router.replace(
-        buildInviteDestination(data.workspaceSlug, data.targetPagePath)
-      );
-    },
-  });
+  const acceptInvite = useMutation(
+    trpc.workspace.acceptInvite.mutationOptions({
+      onSuccess: (data) => {
+        queryClient.invalidateQueries(trpc.workspace.list.pathFilter());
+        queryClient.invalidateQueries(
+          trpc.workspace.myInvitations.pathFilter()
+        );
+        router.replace(
+          buildInviteDestination(data.workspaceSlug, data.targetPagePath)
+        );
+      },
+    })
+  );
 
   async function handleSwitchAccount() {
     setSwitchingAccount(true);

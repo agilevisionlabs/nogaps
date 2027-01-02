@@ -5,7 +5,8 @@ import Link from 'next/link';
 import { useParams, usePathname, useRouter } from 'next/navigation';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { resolveSpaceSlug } from '@nogaps/shared';
-import { trpc } from '@/lib/trpc';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useTRPC } from '@/lib/trpc';
 import { flushPendingPageSaves } from '@/lib/pending-save-coordinator';
 import { formatTrpcError } from '@/lib/format-error';
 import { AccountMenu } from '@/components/account-menu';
@@ -252,15 +253,20 @@ export function Sidebar({
     []
   );
 
+  const trpc = useTRPC();
+  const queryClient = useQueryClient();
+
   const {
     data: fetchedWorkspace,
     isLoading: fetchedWsLoading,
     error: wsError,
     refetch: refetchWorkspace,
     isFetching: wsFetching,
-  } = trpc.workspace.getBySlug.useQuery(
-    { slug: workspaceSlug },
-    { enabled: !!workspaceSlug && !initialWorkspace }
+  } = useQuery(
+    trpc.workspace.getBySlug.queryOptions(
+      { slug: workspaceSlug },
+      { enabled: !!workspaceSlug && !initialWorkspace }
+    )
   );
 
   const resolvedWorkspace = initialWorkspace ?? fetchedWorkspace;
@@ -272,9 +278,11 @@ export function Sidebar({
     error: spacesError,
     refetch: refetchSpaces,
     isFetching: spacesFetching,
-  } = trpc.workspace.bootstrap.useQuery(
-    { workspaceId },
-    { enabled: !!workspaceId }
+  } = useQuery(
+    trpc.workspace.bootstrap.queryOptions(
+      { workspaceId },
+      { enabled: !!workspaceId }
+    )
   );
 
   const workspace = bootstrapData?.workspace ?? resolvedWorkspace;
@@ -334,68 +342,75 @@ export function Sidebar({
     error: userWorkspacesError,
     refetch: refetchUserWorkspaces,
     isFetching: userWorkspacesFetching,
-  } = trpc.workspace.list.useQuery(undefined, {
-    enabled: switcherOpen,
-  });
-  const utils = trpc.useUtils();
+  } = useQuery(
+    trpc.workspace.list.queryOptions(undefined, {
+      enabled: switcherOpen,
+    })
+  );
 
-  const movePage = trpc.page.move.useMutation({
-    meta: { suppressGlobalErrorToast: true },
-    onMutate: (variables) => {
-      setPendingMovePageIds((prev) => {
-        const next = new Set(prev);
-        next.add(variables.pageId);
-        return next;
-      });
-    },
-    onSuccess: (updated, variables) => {
-      setDragError(null);
-      utils.page.list.invalidate();
-      utils.workspace.bootstrap.invalidate({ workspaceId });
-      utils.page.getByPath.invalidate();
+  const movePage = useMutation(
+    trpc.page.move.mutationOptions({
+      meta: { suppressGlobalErrorToast: true },
+      onMutate: (variables) => {
+        setPendingMovePageIds((prev) => {
+          const next = new Set(prev);
+          next.add(variables.pageId);
+          return next;
+        });
+      },
+      onSuccess: (updated, variables) => {
+        setDragError(null);
+        queryClient.invalidateQueries(trpc.page.list.pathFilter());
+        queryClient.invalidateQueries(
+          trpc.workspace.bootstrap.queryFilter({ workspaceId })
+        );
+        queryClient.invalidateQueries(trpc.page.getByPath.pathFilter());
 
-      const currentFilePath =
-        params.spaceSlug && params.pagePath
-          ? `${params.spaceSlug}/${params.pagePath.join('/')}.md`
-          : null;
-      const currentCachedPage = currentFilePath
-        ? utils.page.getByPath.getData({
-            workspaceId,
-            filePath: currentFilePath,
-          })
-        : undefined;
+        const currentFilePath =
+          params.spaceSlug && params.pagePath
+            ? `${params.spaceSlug}/${params.pagePath.join('/')}.md`
+            : null;
+        const currentCachedPage = currentFilePath
+          ? queryClient.getQueryData(
+              trpc.page.getByPath.queryKey({
+                workspaceId,
+                filePath: currentFilePath,
+              })
+            )
+          : undefined;
 
-      if (currentCachedPage?.id === variables.pageId && updated?.filePath) {
-        const nextHref = `/${workspaceSlug}/${updated.filePath.replace(/\.md$/, '')}`;
-        if (nextHref !== pathname) {
-          router.replace(nextHref);
+        if (currentCachedPage?.id === variables.pageId && updated?.filePath) {
+          const nextHref = `/${workspaceSlug}/${updated.filePath.replace(/\.md$/, '')}`;
+          if (nextHref !== pathname) {
+            router.replace(nextHref);
+          }
         }
-      }
-    },
-    onError: (error, variables) => {
-      const movedTitle = pendingMoveTitlesRef.current.get(variables.pageId);
-      const fallback = movedTitle
-        ? `${movedTitle} could not be moved. Check your connection and try again.`
-        : 'The page could not be moved. Check your connection and try again.';
-      setDragError(formatTrpcError(error, 'Failed to move page'));
-      toast.error({
-        title: 'Could not move page',
-        description: formatTrpcError(error, fallback),
-        action: {
-          label: 'Retry',
-          onClick: () => movePage.mutate(variables),
-        },
-      });
-    },
-    onSettled: (_data, _error, variables) => {
-      setPendingMovePageIds((prev) => {
-        if (!prev.has(variables.pageId)) return prev;
-        const next = new Set(prev);
-        next.delete(variables.pageId);
-        return next;
-      });
-    },
-  });
+      },
+      onError: (error, variables) => {
+        const movedTitle = pendingMoveTitlesRef.current.get(variables.pageId);
+        const fallback = movedTitle
+          ? `${movedTitle} could not be moved. Check your connection and try again.`
+          : 'The page could not be moved. Check your connection and try again.';
+        setDragError(formatTrpcError(error, 'Failed to move page'));
+        toast.error({
+          title: 'Could not move page',
+          description: formatTrpcError(error, fallback),
+          action: {
+            label: 'Retry',
+            onClick: () => movePage.mutate(variables),
+          },
+        });
+      },
+      onSettled: (_data, _error, variables) => {
+        setPendingMovePageIds((prev) => {
+          if (!prev.has(variables.pageId)) return prev;
+          const next = new Set(prev);
+          next.delete(variables.pageId);
+          return next;
+        });
+      },
+    })
+  );
 
   /* ── DnD handlers ── */
   function handleDragStart(event: DragStartEvent) {
@@ -1152,7 +1167,8 @@ function SpaceWithPages({
   const renameInputRef = useRef<HTMLInputElement>(null);
   const isActive = pathname.startsWith(`/${workspaceSlug}/${space.slug}`);
   const router = useRouter();
-  const utils = trpc.useUtils();
+  const trpc = useTRPC();
+  const queryClient = useQueryClient();
   const canEdit = Boolean(space.canEdit);
   const showOverflowMenu = isAdmin || (!isGuest && canEdit);
 
@@ -1172,62 +1188,76 @@ function SpaceWithPages({
     disabled: !canEdit,
   });
 
-  const createPage = trpc.page.create.useMutation({
-    meta: { suppressGlobalErrorToast: true },
-    onSuccess: (newPage) => {
-      utils.page.list.invalidate();
-      utils.workspace.bootstrap.invalidate({ workspaceId });
-      const pagePath = newPage.filePath
-        .replace(`${space.slug}/`, '')
-        .replace(/\.md$/, '');
-      router.push(`/${workspaceSlug}/${space.slug}/${pagePath}`);
-    },
-    onError: (error, variables) => {
-      toast.error({
-        title: 'Could not create page',
-        description: formatTrpcError(
-          error,
-          `A new page could not be created in ${space.name}. Check your connection and try again.`
-        ),
-        action: {
-          label: 'Retry',
-          onClick: () => createPage.mutate(variables),
-        },
-      });
-    },
-  });
+  const createPage = useMutation(
+    trpc.page.create.mutationOptions({
+      meta: { suppressGlobalErrorToast: true },
+      onSuccess: (newPage) => {
+        queryClient.invalidateQueries(trpc.page.list.pathFilter());
+        queryClient.invalidateQueries(
+          trpc.workspace.bootstrap.queryFilter({ workspaceId })
+        );
+        const pagePath = newPage.filePath
+          .replace(`${space.slug}/`, '')
+          .replace(/\.md$/, '');
+        router.push(`/${workspaceSlug}/${space.slug}/${pagePath}`);
+      },
+      onError: (error, variables) => {
+        toast.error({
+          title: 'Could not create page',
+          description: formatTrpcError(
+            error,
+            `A new page could not be created in ${space.name}. Check your connection and try again.`
+          ),
+          action: {
+            label: 'Retry',
+            onClick: () => createPage.mutate(variables),
+          },
+        });
+      },
+    })
+  );
 
-  const updateSpace = trpc.space.update.useMutation({
-    onSuccess: () => {
-      setActionError(null);
-      setRenaming(false);
-      utils.space.list.invalidate();
-      utils.workspace.bootstrap.invalidate({ workspaceId });
-      utils.space.getBySlug.invalidate({ workspaceId, slug: space.slug });
-    },
-    onError: (err) => {
-      setActionError(formatTrpcError(err, 'Failed to rename space'));
-      setRenaming(false);
-    },
-  });
+  const updateSpace = useMutation(
+    trpc.space.update.mutationOptions({
+      onSuccess: () => {
+        setActionError(null);
+        setRenaming(false);
+        queryClient.invalidateQueries(trpc.space.list.pathFilter());
+        queryClient.invalidateQueries(
+          trpc.workspace.bootstrap.queryFilter({ workspaceId })
+        );
+        queryClient.invalidateQueries(
+          trpc.space.getBySlug.queryFilter({ workspaceId, slug: space.slug })
+        );
+      },
+      onError: (err) => {
+        setActionError(formatTrpcError(err, 'Failed to rename space'));
+        setRenaming(false);
+      },
+    })
+  );
 
-  const deleteSpace = trpc.space.delete.useMutation({
-    onSuccess: () => {
-      setActionError(null);
-      setConfirmingDelete(false);
-      setMenuOpen(false);
-      utils.space.list.invalidate();
-      utils.workspace.bootstrap.invalidate({ workspaceId });
-      if (isActive) {
-        router.push(`/${workspaceSlug}`);
-      }
-    },
-    onError: (err) => {
-      setActionError(formatTrpcError(err, 'Failed to delete space'));
-      setConfirmingDelete(false);
-      setMenuOpen(false);
-    },
-  });
+  const deleteSpace = useMutation(
+    trpc.space.delete.mutationOptions({
+      onSuccess: () => {
+        setActionError(null);
+        setConfirmingDelete(false);
+        setMenuOpen(false);
+        queryClient.invalidateQueries(trpc.space.list.pathFilter());
+        queryClient.invalidateQueries(
+          trpc.workspace.bootstrap.queryFilter({ workspaceId })
+        );
+        if (isActive) {
+          router.push(`/${workspaceSlug}`);
+        }
+      },
+      onError: (err) => {
+        setActionError(formatTrpcError(err, 'Failed to delete space'));
+        setConfirmingDelete(false);
+        setMenuOpen(false);
+      },
+    })
+  );
 
   async function handleCreatePage(e: React.MouseEvent) {
     e.stopPropagation();
@@ -1667,7 +1697,8 @@ function CreateSpaceButton({ workspaceId }: { workspaceId: string }) {
   const [name, setName] = useState('');
   const [isPrivate, setIsPrivate] = useState(false);
   const nameInputRef = useRef<HTMLInputElement>(null);
-  const utils = trpc.useUtils();
+  const trpc = useTRPC();
+  const queryClient = useQueryClient();
 
   useEffect(() => {
     if (showForm) {
@@ -1675,16 +1706,20 @@ function CreateSpaceButton({ workspaceId }: { workspaceId: string }) {
     }
   }, [showForm]);
 
-  const createSpace = trpc.space.create.useMutation({
-    meta: { suppressGlobalErrorToast: true },
-    onSuccess: () => {
-      utils.space.list.invalidate();
-      utils.workspace.bootstrap.invalidate({ workspaceId });
-      setName('');
-      setIsPrivate(false);
-      setShowForm(false);
-    },
-  });
+  const createSpace = useMutation(
+    trpc.space.create.mutationOptions({
+      meta: { suppressGlobalErrorToast: true },
+      onSuccess: () => {
+        queryClient.invalidateQueries(trpc.space.list.pathFilter());
+        queryClient.invalidateQueries(
+          trpc.workspace.bootstrap.queryFilter({ workspaceId })
+        );
+        setName('');
+        setIsPrivate(false);
+        setShowForm(false);
+      },
+    })
+  );
 
   const { slug, error: slugError } = resolveSpaceSlug(name);
 

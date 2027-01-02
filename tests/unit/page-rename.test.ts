@@ -131,14 +131,14 @@ describe('page.rename router and PageTreeNode contracts', () => {
       'utf8'
     );
 
-    assert.ok(pageTreeSource.includes('trpc.page.rename.useMutation'));
+    assert.ok(pageTreeSource.includes('trpc.page.rename.mutationOptions'));
     assert.equal(
-      pageTreeSource.includes('trpc.page.update.useMutation'),
+      pageTreeSource.includes('trpc.page.update.mutationOptions'),
       false,
       'PageTreeNode should not use trpc.page.update for sidebar renames'
     );
     assert.equal(
-      pageTreeSource.includes('utils.page.get.fetch'),
+      pageTreeSource.includes('trpc.page.get.queryOptions'),
       false,
       'PageTreeNode should not fetch stale page content before renaming'
     );
@@ -150,7 +150,11 @@ describe('page.rename router and PageTreeNode contracts', () => {
     );
     assert.ok(pageTreeSource.includes('disabled={isRenaming}'));
     assert.ok(pageTreeSource.includes('disabled={isItemPending}'));
-    assert.ok(pageTreeSource.includes('utils.page.getByPath.setData('));
+    assert.ok(
+      pageTreeSource.includes(
+        'queryClient.setQueryData(\n              trpc.page.getByPath.queryKey('
+      )
+    );
     assert.ok(pageTreeSource.includes('await flushPendingPageSaves();'));
     assert.ok(
       pageTreeSource.includes(

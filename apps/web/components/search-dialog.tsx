@@ -3,7 +3,8 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { useParams, usePathname, useRouter } from 'next/navigation';
 import * as Dialog from '@radix-ui/react-dialog';
-import { trpc } from '@/lib/trpc';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useTRPC } from '@/lib/trpc';
 import { formatTrpcError } from '@/lib/format-error';
 import { highlightSearchTerms } from '@/lib/highlight-search-terms';
 import {
@@ -168,7 +169,8 @@ export function SearchDialog({
     spaceSlug?: string;
     pagePath?: string[];
   }>();
-  const utils = trpc.useUtils();
+  const trpc = useTRPC();
+  const queryClient = useQueryClient();
 
   // ── Debounce search input ───────────────────────────────────────────────
 
@@ -244,16 +246,19 @@ export function SearchDialog({
     data: searchResults,
     isLoading: isSearchLoading,
     error: searchError,
-  } = trpc.search.query.useQuery(
-    { workspaceId, query: debouncedQuery, limit: PALETTE_RESULT_LIMIT },
-    { enabled: queryValid }
+  } = useQuery(
+    trpc.search.query.queryOptions(
+      { workspaceId, query: debouncedQuery, limit: PALETTE_RESULT_LIMIT },
+      { enabled: queryValid }
+    )
   );
 
-  const { data: bootstrapData, isLoading: isBootstrapLoading } =
-    trpc.workspace.bootstrap.useQuery(
+  const { data: bootstrapData, isLoading: isBootstrapLoading } = useQuery(
+    trpc.workspace.bootstrap.queryOptions(
       { workspaceId },
       { enabled: open && !!workspaceId }
-    );
+    )
+  );
 
   const spaces = bootstrapData?.spaces;
   const pagesBySpaceId = bootstrapData?.pagesBySpaceId;
@@ -266,40 +271,46 @@ export function SearchDialog({
   const isMovePagesLoading =
     mode === 'move' && isBootstrapLoading && !bootstrapData;
 
-  const movePage = trpc.page.move.useMutation({
-    onSuccess: (updated) => {
-      utils.page.list.invalidate();
-      utils.workspace.bootstrap.invalidate({ workspaceId });
-      utils.page.getByPath.invalidate();
+  const movePage = useMutation(
+    trpc.page.move.mutationOptions({
+      onSuccess: (updated) => {
+        queryClient.invalidateQueries(trpc.page.list.pathFilter());
+        queryClient.invalidateQueries(
+          trpc.workspace.bootstrap.queryFilter({ workspaceId })
+        );
+        queryClient.invalidateQueries(trpc.page.getByPath.pathFilter());
 
-      const movedPageId =
-        typeof context?.pageId === 'string' ? context.pageId : null;
-      const currentFilePath =
-        params.spaceSlug && params.pagePath
-          ? `${params.spaceSlug}/${params.pagePath.join('/')}.md`
-          : null;
-      const currentCachedPage = currentFilePath
-        ? utils.page.getByPath.getData({
-            workspaceId,
-            filePath: currentFilePath,
-          })
-        : undefined;
+        const movedPageId =
+          typeof context?.pageId === 'string' ? context.pageId : null;
+        const currentFilePath =
+          params.spaceSlug && params.pagePath
+            ? `${params.spaceSlug}/${params.pagePath.join('/')}.md`
+            : null;
+        const currentCachedPage = currentFilePath
+          ? queryClient.getQueryData(
+              trpc.page.getByPath.queryKey({
+                workspaceId,
+                filePath: currentFilePath,
+              })
+            )
+          : undefined;
 
-      const isViewingMovedPage =
-        (movedPageId && currentCachedPage?.id === movedPageId) ||
-        (typeof context?.sourceHref === 'string' &&
-          pathname === context.sourceHref);
+        const isViewingMovedPage =
+          (movedPageId && currentCachedPage?.id === movedPageId) ||
+          (typeof context?.sourceHref === 'string' &&
+            pathname === context.sourceHref);
 
-      if (isViewingMovedPage && updated?.filePath) {
-        const withoutExt = updated.filePath.replace(/\.md$/, '');
-        router.replace(`/${workspaceSlug}/${withoutExt}`);
-      }
-      setOpen(false);
-    },
-    onError: (err) => {
-      setMoveError(formatTrpcError(err, 'Failed to move page'));
-    },
-  });
+        if (isViewingMovedPage && updated?.filePath) {
+          const withoutExt = updated.filePath.replace(/\.md$/, '');
+          router.replace(`/${workspaceSlug}/${withoutExt}`);
+        }
+        setOpen(false);
+      },
+      onError: (err) => {
+        setMoveError(formatTrpcError(err, 'Failed to move page'));
+      },
+    })
+  );
 
   // ── Filter spaces and eligible parent pages client-side ─────────────────
 

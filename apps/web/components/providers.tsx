@@ -7,7 +7,7 @@ import {
   QueryClient,
   QueryClientProvider,
 } from '@tanstack/react-query';
-import { trpc, createTRPCClient } from '@/lib/trpc';
+import { TRPCProvider, createTRPCClient } from '@/lib/trpc';
 import { formatTrpcError, type QueryErrorResource } from '@/lib/format-error';
 import { handleQueryCacheError } from '@/lib/query-cache-error';
 import { toast } from '@/lib/toast-store';
@@ -75,10 +75,10 @@ export function Providers({ children }: { children: React.ReactNode }) {
   const [trpcClient] = useState(() => createTRPCClient());
 
   return (
-    <trpc.Provider client={trpcClient} queryClient={queryClient}>
-      <QueryClientProvider client={queryClient}>
+    <QueryClientProvider client={queryClient}>
+      <TRPCProvider trpcClient={trpcClient} queryClient={queryClient}>
         <ToastProvider>{children}</ToastProvider>
-      </QueryClientProvider>
-    </trpc.Provider>
+      </TRPCProvider>
+    </QueryClientProvider>
   );
 }
