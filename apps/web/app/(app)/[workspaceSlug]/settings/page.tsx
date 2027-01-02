@@ -79,7 +79,6 @@ function WorkspaceNameForm({
 
   const updateWorkspace = trpc.workspace.update.useMutation({
     onSuccess: () => {
-      utils.workspace.getBySlug.invalidate();
       utils.workspace.bootstrap.invalidate({ workspaceId });
       utils.workspace.list.invalidate();
       router.refresh();

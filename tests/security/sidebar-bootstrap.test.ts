@@ -856,6 +856,11 @@ describe('Sidebar waterfall and Server Component redirect regression guards', ()
       'PageViewContent must not call trpc.space.getBySlug.useQuery during normal page loads'
     );
     assert.equal(
+      settingsPageSrc.includes('workspace.getBySlug'),
+      false,
+      'General settings page must not invalidate removed workspace.getBySlug query'
+    );
+    assert.equal(
       settingsPageSrc.includes('router.refresh()'),
       true,
       'General settings page must call router.refresh() after renaming workspace'
