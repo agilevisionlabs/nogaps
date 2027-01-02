@@ -482,7 +482,7 @@ function InviteMemberForm({
   const inviteErrorId = useId();
   const hasInviteError = Boolean(invite.error && !pendingConflict);
 
-  function handleSubmit(e: React.FormEvent) {
+  function handleSubmit(e: React.SubmitEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!email.trim()) return;
     setPendingConflict(null);

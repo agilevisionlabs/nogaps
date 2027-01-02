@@ -181,6 +181,40 @@ export default [
       'react-hooks/immutability': 'warn',
       '@next/next/no-html-link-for-pages': 'off',
       '@next/next/no-img-element': 'warn',
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector:
+            'TSQualifiedName[left.name="React"][right.name="FormEvent"]',
+          message:
+            'React.FormEvent is deprecated in @types/react 19. Use React.SubmitEvent<HTMLFormElement> for form onSubmit handlers, or React.ChangeEvent / React.InputEvent / React.SyntheticEvent depending on the event.',
+        },
+        {
+          selector:
+            'TSQualifiedName[left.name="React"][right.name="MutableRefObject"]',
+          message:
+            'React.MutableRefObject is deprecated in @types/react 19. Use React.RefObject instead.',
+        },
+      ],
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            {
+              name: 'react',
+              importNames: ['FormEvent'],
+              message:
+                'FormEvent is deprecated in @types/react 19. Use SubmitEvent<HTMLFormElement> for form onSubmit handlers, or ChangeEvent / InputEvent / SyntheticEvent depending on the event.',
+            },
+            {
+              name: 'react',
+              importNames: ['MutableRefObject'],
+              message:
+                'MutableRefObject is deprecated in @types/react 19. Use RefObject instead.',
+            },
+          ],
+        },
+      ],
     },
     settings: { react: { version: '19.2' } },
   },

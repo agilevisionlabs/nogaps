@@ -41,7 +41,7 @@ export function EmptyWorkspace({
     });
   }
 
-  function handleSubmit(e: React.FormEvent) {
+  function handleSubmit(e: React.SubmitEvent<HTMLFormElement>) {
     e.preventDefault();
     submitSpace();
   }

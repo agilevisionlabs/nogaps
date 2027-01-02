@@ -1249,7 +1249,7 @@ const FormatToolbar = memo(function FormatToolbar({
     lastLinkPopoverNonceRef.current = openLinkPopoverNonce;
     openLinkPopover();
   }, [openLinkPopoverNonce, openLinkPopover]);
-  const handleLinkSubmit = (e: React.FormEvent) => {
+  const handleLinkSubmit = (e: React.SubmitEvent<HTMLFormElement>) => {
     e.preventDefault();
     const safeHref = sanitizeLinkHref(linkUrl);
     if (!safeHref) {

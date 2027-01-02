@@ -148,7 +148,7 @@ function ConnectForm({ workspaceId }: { workspaceId: string }) {
     },
   });
 
-  function handleSubmit(e: React.FormEvent) {
+  function handleSubmit(e: React.SubmitEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!repoUrl.trim() || !token.trim()) return;
     connect.mutate({
