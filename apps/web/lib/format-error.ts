@@ -8,6 +8,7 @@ export type QueryErrorResource =
   | 'spaces'
   | 'page'
   | 'history'
+  | 'comments'
   | 'content'
   | 'github_integration'
   | 'api_keys'
@@ -82,6 +83,10 @@ const NOT_FOUND_COPY: Record<
     title: 'Version not found',
     message: 'This revision could not be found or is no longer available.',
   },
+  comments: {
+    title: 'Comments not found',
+    message: 'Comments for this page could not be found.',
+  },
   content: {
     title: 'Content not found',
     message: 'The requested content could not be found.',
@@ -143,6 +148,10 @@ const FORBIDDEN_COPY: Record<
   history: {
     title: 'Access denied',
     message: 'You do not have permission to view version history.',
+  },
+  comments: {
+    title: 'Access denied',
+    message: 'You do not have permission to view comments on this page.',
   },
   content: {
     title: 'Access denied',
@@ -211,6 +220,11 @@ const TRANSIENT_COPY: Record<
     title: 'Unable to load version history',
     message:
       'A temporary connection issue prevented this revision from loading. Please try again.',
+  },
+  comments: {
+    title: 'Unable to load comments',
+    message:
+      'A temporary connection issue prevented comments from loading. Please try again.',
   },
   content: {
     title: 'Unable to load content',
