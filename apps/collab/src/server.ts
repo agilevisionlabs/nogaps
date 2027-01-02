@@ -1,14 +1,28 @@
 import { env } from './env';
 import { hkdfSync } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { Server } from '@hocuspocus/server';
 import { jwtVerify } from 'jose';
 import { z } from 'zod';
-import { withWorkspace } from '@nogaps/db';
+import {
+  and,
+  eq,
+  isNull,
+  pages,
+  spaceMembers,
+  spaces,
+  sql,
+  withWorkspace,
+  workspaceMembers,
+  type Database,
+} from '@nogaps/db';
 import {
   canPerformAction,
   hasMinRole,
   resolveEffectiveLevel,
+  workspaceRoleToLevel,
 } from '@nogaps/permissions';
 import type {
   PermissionLevel,
@@ -62,6 +76,142 @@ async function readRequestBody(request: IncomingMessage): Promise<string> {
 
 const parsedPort = Number(env.COLLAB_PORT ?? 3001);
 const port = Number.isFinite(parsedPort) && parsedPort > 0 ? parsedPort : 3001;
+
+/**
+ * Authorize whether a user may edit a collaborative document inside an active
+ * RLS-scoped `withWorkspace` transaction.
+ *
+ * Query budget on the shared `pg.Client` (always strictly sequential, never `Promise.all`):
+ * 1. Joined workspace membership + active non-deleted page + parent space lookup
+ *    (returns immediately for missing rows, workspace admins/owners, and open-space members).
+ * 2. Sequential `space_members` lookup (returns immediately when space role grants `edit_page`).
+ * 3. Single `WITH RECURSIVE ancestors` CTE joined with `page_permissions` (up to depth 50,
+ *    with cycle detection and `deleted_at IS NULL` filtering).
+ */
+export async function authorizeCollabDocumentEdit(
+  db: Database,
+  params: {
+    workspaceId: string;
+    userId: string;
+    pagePath: string;
+  }
+): Promise<boolean> {
+  const { workspaceId, userId, pagePath } = params;
+
+  // Query 1: Load workspace membership, active non-deleted page, and parent space together.
+  const [target] = await db
+    .select({
+      workspaceRole: workspaceMembers.role,
+      pageId: pages.id,
+      spaceId: spaces.id,
+      spaceVisibility: spaces.visibility,
+    })
+    .from(workspaceMembers)
+    .innerJoin(
+      pages,
+      and(
+        eq(pages.workspaceId, workspaceMembers.workspaceId),
+        eq(pages.filePath, pagePath),
+        isNull(pages.deletedAt)
+      )
+    )
+    .innerJoin(
+      spaces,
+      and(
+        eq(spaces.id, pages.spaceId),
+        eq(spaces.workspaceId, pages.workspaceId)
+      )
+    )
+    .where(
+      and(
+        eq(workspaceMembers.workspaceId, workspaceId),
+        eq(workspaceMembers.userId, userId)
+      )
+    )
+    .limit(1);
+
+  if (!target) {
+    return false;
+  }
+
+  const userRole = target.workspaceRole as WorkspaceRole;
+  const spaceVisibility: SpaceVisibility =
+    target.spaceVisibility === 'private' ? 'private' : 'open';
+
+  if (
+    hasMinRole(userRole, 'admin') ||
+    canPerformAction(
+      workspaceRoleToLevel(userRole, spaceVisibility),
+      'edit_page'
+    )
+  ) {
+    return true;
+  }
+
+  // Query 2: Sequential space_members lookup on the shared pg.Client.
+  const [spaceMember] = await db
+    .select({ role: spaceMembers.role })
+    .from(spaceMembers)
+    .where(
+      and(
+        eq(spaceMembers.workspaceId, workspaceId),
+        eq(spaceMembers.spaceId, target.spaceId),
+        eq(spaceMembers.userId, userId)
+      )
+    )
+    .limit(1);
+
+  const spaceRole = (spaceMember?.role as SpaceRole | undefined) ?? null;
+  const spaceLevel = resolveEffectiveLevel({
+    workspaceRole: userRole,
+    spaceVisibility,
+    spaceRole,
+  });
+
+  if (canPerformAction(spaceLevel, 'edit_page')) {
+    return true;
+  }
+
+  // Query 3: Resolve highest inherited page_permissions grant across the page and up to 50 ancestors.
+  const result = await db.execute(sql`
+    WITH RECURSIVE ancestors AS (
+      SELECT id, parent_page_id, ARRAY[id] AS path, 0 AS depth
+      FROM pages
+      WHERE id = ${target.pageId}
+        AND workspace_id = ${workspaceId}
+        AND deleted_at IS NULL
+      UNION ALL
+      SELECT p.id, p.parent_page_id, a.path || p.id, a.depth + 1
+      FROM pages p
+      JOIN ancestors a ON a.parent_page_id = p.id
+      WHERE p.workspace_id = ${workspaceId}
+        AND p.deleted_at IS NULL
+        AND NOT (p.id = ANY(a.path))
+        AND a.depth < 50
+    )
+    SELECT pp.level
+    FROM page_permissions pp
+    JOIN ancestors a ON pp.page_id = a.id
+    WHERE pp.principal_id = ${userId}
+      AND pp.principal_type = 'user'
+      AND pp.workspace_id = ${workspaceId}
+    ORDER BY CASE pp.level WHEN 'editor' THEN 2 WHEN 'viewer' THEN 1 END DESC
+    LIMIT 1
+  `);
+  const rows = result.rows as Array<{ level: string }>;
+  const rawLevel = rows[0]?.level;
+  const pageRole: PermissionLevel | null =
+    rawLevel === 'editor' || rawLevel === 'viewer' ? rawLevel : null;
+
+  const effectiveLevel = resolveEffectiveLevel({
+    workspaceRole: userRole,
+    spaceVisibility,
+    spaceRole,
+    pageRole,
+  });
+
+  return canPerformAction(effectiveLevel, 'edit_page');
+}
 
 const server = new Server({
   port,
@@ -191,115 +341,13 @@ const server = new Server({
 
     // Re-verify active workspace membership and live edit_page permission
     // via RLS-scoped withWorkspace (never adminDb).
-    const authorized = await withWorkspace(workspaceId, async (db) => {
-      const membership = await db.query.workspaceMembers.findFirst({
-        where: (wm, { and, eq }) =>
-          and(eq(wm.workspaceId, workspaceId), eq(wm.userId, userId)),
-      });
-
-      if (!membership) {
-        return false;
-      }
-
-      const page = await db.query.pages.findFirst({
-        where: (p, { and, eq, isNull }) =>
-          and(
-            eq(p.workspaceId, workspaceId),
-            eq(p.filePath, pagePath),
-            isNull(p.deletedAt)
-          ),
-        with: {
-          space: true,
-        },
-      });
-
-      if (!page || !page.space) {
-        return false;
-      }
-
-      const userRole = membership.role as WorkspaceRole;
-      if (hasMinRole(userRole, 'admin')) {
-        return true;
-      }
-
-      const [spaceMember, userPagePerms] = await Promise.all([
-        db.query.spaceMembers.findFirst({
-          where: (sm, { and, eq }) =>
-            and(
-              eq(sm.workspaceId, workspaceId),
-              eq(sm.spaceId, page.space.id),
-              eq(sm.userId, userId)
-            ),
-        }),
-        db.query.pagePermissions.findMany({
-          where: (pp, { and, eq }) =>
-            and(
-              eq(pp.workspaceId, workspaceId),
-              eq(pp.principalId, userId),
-              eq(pp.principalType, 'user')
-            ),
-        }),
-      ]);
-
-      let pageRole: PermissionLevel | null = null;
-      if (userPagePerms.length > 0) {
-        const permByPageId = new Map<string, PermissionLevel>();
-        for (const perm of userPagePerms) {
-          if (perm.level === 'editor' || perm.level === 'viewer') {
-            permByPageId.set(perm.pageId, perm.level);
-          }
-        }
-
-        const visited = new Set<string>([page.id]);
-        let currentId: string | null = page.id;
-        let currentParentId: string | null = page.parentPageId;
-        let depth = 0;
-
-        while (currentId && depth < 50) {
-          const direct = permByPageId.get(currentId);
-          if (direct === 'editor') {
-            pageRole = 'editor';
-            break;
-          }
-          if (direct === 'viewer' && !pageRole) {
-            pageRole = 'viewer';
-          }
-
-          if (!currentParentId || visited.has(currentParentId)) {
-            break;
-          }
-          visited.add(currentParentId);
-
-          const parent = await db.query.pages.findFirst({
-            where: (p, { and, eq, isNull }) =>
-              and(
-                eq(p.workspaceId, workspaceId),
-                eq(p.id, currentParentId!),
-                isNull(p.deletedAt)
-              ),
-            columns: { id: true, parentPageId: true },
-          });
-
-          if (!parent) {
-            break;
-          }
-          currentId = parent.id;
-          currentParentId = parent.parentPageId;
-          depth += 1;
-        }
-      }
-
-      const effectiveLevel = resolveEffectiveLevel({
-        workspaceRole: userRole,
-        spaceVisibility: (page.space.visibility === 'private'
-          ? 'private'
-          : 'open') as SpaceVisibility,
-        spaceRole: (spaceMember?.role as SpaceRole | undefined) ?? null,
-        pageRole,
-      });
-
-      return canPerformAction(effectiveLevel, 'edit_page');
-    });
+    const authorized = await withWorkspace(workspaceId, (db) =>
+      authorizeCollabDocumentEdit(db, {
+        workspaceId,
+        userId,
+        pagePath,
+      })
+    );
 
     if (!authorized) {
       throw new Error('User is not authorized to edit this document');
@@ -326,5 +374,12 @@ const server = new Server({
   },
 });
 
-server.listen();
-console.log(`Hocuspocus collab server running on port ${port}`);
+const isMainModule =
+  process.argv[1] !== undefined &&
+  path.resolve(process.argv[1]) ===
+    path.resolve(fileURLToPath(import.meta.url));
+
+if (isMainModule) {
+  server.listen();
+  console.log(`Hocuspocus collab server running on port ${port}`);
+}
