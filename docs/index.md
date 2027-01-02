@@ -1,6 +1,7 @@
 ---
 title: Home
 nav_order: 1
+description: Open-source, Markdown-first team knowledge base backed by Git or S3. Task-oriented user guides, local setup, and self-hosting documentation for NoGaps.
 ---
 
 # NoGaps
@@ -13,6 +14,18 @@ NoGaps combines a clean Markdown-first editing experience with real-time collabo
 [Self-Hosting Guide](/self-hosting/){: .btn .fs-5 .mb-4 .mb-md-0 }
 
 ---
+
+## User Guides
+
+Task-oriented guides walking through everyday workflows for reading, writing, organizing, and backing up your team's knowledge base:
+
+- **[Getting Started](/guides/getting-started/)** — Sign in at `/login` with a magic link or Google, choose or create a workspace on `/dashboard`, and create your first page.
+- **[Spaces and Navigation](/guides/spaces-and-navigation/)** — Organize content with open and private spaces, reorder nested pages via drag-and-drop, and search or move pages with `Cmd+K` / `Ctrl+K`.
+- **[Editor and Markdown](/guides/editor-and-markdown/)** — Use all 11 slash commands, `[[` internal page links, image uploads (up to 25 MiB) with size and alignment controls, 16 code block languages, Mermaid diagrams, and interactive table hover menus.
+- **[Collaboration and Comments](/guides/collaboration-and-comments/)** — Edit pages together in real time and review drafts with docked or inline threaded comments for Viewer and Editor roles.
+- **[Version History and Export](/guides/version-history-and-export/)** — Compare revisions with diff and preview views, restore earlier versions, and export workspaces or spaces as ZIP archives.
+- **[Permissions and Roles](/guides/permissions-and-roles/)** — Understand workspace roles, open and private spaces, hierarchical page permissions, and guest access rules.
+- **[Publishing and Sharing](/guides/publishing-and-sharing/)** — Grant workspace access, create expiring password-protected share links, and publish pages to the public web.
 
 ## Features
 
@@ -42,6 +55,7 @@ packages/
   shared/         Shared types, validation & AES-256-GCM secret encryption
   storage/        Unified StorageBackend interface (Git & S3)
 docker/           Local dev & Tailscale VPS Docker Compose stacks
+docs/             User guides, self-hosting, and developer documentation
 scripts/          Local bootstrap, seeding & VPS setup scripts
 tests/            Security regression tests & Playwright E2E suites
 ```

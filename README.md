@@ -18,16 +18,26 @@
 
 ---
 
+## User Documentation
+
+New to NoGaps? Start with the [User Documentation Hub](./docs/index.md) or jump directly to a task-oriented guide:
+
+- [Getting Started](./docs/guides/getting-started.md) — Sign in at `/login`, select a workspace on `/dashboard`, and create your first page.
+- [Spaces and Navigation](./docs/guides/spaces-and-navigation.md) — Open and private spaces, drag-and-drop page tree reordering, and the `Cmd+K` / `Ctrl+K` command palette.
+- [Editor and Markdown](./docs/guides/editor-and-markdown.md) — All 11 slash commands, `[[` internal page links, image uploads (up to 25 MiB) and layout controls, 16 code block languages, Mermaid diagrams, and table hover menus.
+- [Collaboration and Comments](./docs/guides/collaboration-and-comments.md) — Real-time Yjs multi-user editing and docked or inline threaded comments.
+- [Version History and Export](./docs/guides/version-history-and-export.md) — Revision diff, preview, and restore plus workspace and space ZIP exports.
+
 ## Features
 
 - **Markdown-first WYSIWYG editor** — Built on [Milkdown](https://milkdown.dev/) (ProseMirror, CommonMark + GFM), with Markdown shortcuts, interactive tables, Mermaid diagrams, slash commands, and portable page/attachment links.
 - **Git & S3 storage backends** — Store pages, frontmatter, and attachments in Git repositories (with full revision history and diffs) or S3-compatible object storage (AWS S3 / RustFS).
 - **Real-time collaboration** — Multi-user live editing powered by Yjs and Hocuspocus with HKDF-scoped WebSocket authentication.
-- **Multi-tenant access control** — PostgreSQL Row-Level Security (RLS) across all tenant tables, workspace roles (`owner`, `admin`, `member`, `guest`), open & private spaces, and hierarchical page permissions.
-- **Publishing & sharing** — Publish pages to clean, SEO-ready static HTML URLs (`/pub/...`) or share privately via expiring, optionally password-protected links.
+- **Multi-tenant access control** — PostgreSQL Row-Level Security (RLS) across all tenant tables, workspace roles (`owner`, `admin`, `member`, `guest`), open & private spaces, and hierarchical page permissions ([Permissions and Roles guide](./docs/guides/permissions-and-roles.md)).
+- **Publishing & sharing** — Publish pages to clean, SEO-ready static HTML URLs (`/pub/...`) or share privately via expiring, optionally password-protected links ([Publishing and Sharing guide](./docs/guides/publishing-and-sharing.md)).
 - **AI & developer integrations** —
-  - **MCP Server** (`/api/mcp`, Streamable HTTP) for AI agents to search, inspect outlines, grep, read, create, and patch pages.
-  - **REST API v1** (`/api/v1/*`) with scoped API keys (`ngp_` prefix, SHA-256 hashed) and Redis/Valkey-backed rate limiting.
+  - **[MCP Server](./docs/developers/mcp-server.md)** (`/api/mcp`, Streamable HTTP) for AI agents to search, inspect outlines, grep, read, create, and patch pages.
+  - **[REST API v1](./docs/developers/rest-api.md)** (`/api/v1/*`) with scoped API keys (`ngp_` prefix, SHA-256 hashed) and Redis/Valkey-backed rate limiting.
   - **Webhooks** with HMAC signing, SSRF-hardened DNS-pinned delivery, and BullMQ retries.
   - **GitHub workspace sync** to push workspace Markdown and attachments to a GitHub repository.
 - **Flexible authentication** — Passwordless magic-link sign-in (Console, SMTP, or AWS SES) and optional Google OAuth via Auth.js.
@@ -61,7 +71,9 @@ With `EMAIL_PROVIDER=console` (the default in dev), magic sign-in links are prin
 
 ## Self-Hosting (Docker Compose + Tailscale)
 
-NoGaps ships with a zero-public-port production Compose stack (`docker/docker-compose.vps.yml`) that exposes the app privately inside your Tailscale tailnet with automatic HTTPS:
+NoGaps ships with a zero-public-port production Compose stack (`docker/docker-compose.vps.yml`) that exposes the app privately inside your Tailscale tailnet with automatic HTTPS.
+
+Before starting, enable **MagicDNS** and **HTTPS Certificates** in Tailscale Admin and create a reusable or tagged auth key. Then run:
 
 ```bash
 git clone https://github.com/agilevisionlabs/nogaps.git
@@ -71,9 +83,15 @@ docker compose -f docker/docker-compose.vps.yml --env-file docker/.env.vps pull
 docker compose -f docker/docker-compose.vps.yml --env-file docker/.env.vps up -d
 ```
 
+To also run RustFS for optional S3-backed workspaces, pass `--profile s3` before the subcommand:
+
+```bash
+docker compose -f docker/docker-compose.vps.yml --env-file docker/.env.vps --profile s3 pull
+docker compose -f docker/docker-compose.vps.yml --env-file docker/.env.vps --profile s3 up -d
+```
+
 - Prebuilt multi-arch (`linux/amd64` & `linux/arm64`) images are published to `ghcr.io/agilevisionlabs/nogaps-web` and `ghcr.io/agilevisionlabs/nogaps-collab`.
-- Review `docker/.env.vps` to configure `TS_AUTHKEY`, `AUTH_URL`, `EMAIL_PROVIDER` (`console`, `smtp`, or `ses`), and optional Google OAuth credentials.
-- Add `--profile s3` to also run RustFS for S3-backed workspaces.
+- See the [Docker Compose + Tailscale Self-Hosting Guide](./docs/self-hosting/docker-tailscale.md) for Tailscale prerequisites, email setup (Console, SMTP, AWS SES), Google OAuth, Git vs. S3 storage, backups, and upgrades.
 
 ## Repository Structure
 
@@ -89,13 +107,19 @@ packages/
   shared/         Shared types, validation & AES-256-GCM secret encryption
   storage/        Unified StorageBackend interface (Git & S3)
 docker/           Local dev & Tailscale VPS Docker Compose stacks
+docs/             Self-hosting and configuration documentation
 scripts/          Local bootstrap, seeding & VPS setup scripts
 tests/            Security regression tests & Playwright E2E suites
 ```
 
+## Documentation
+
+- [Permissions and Roles](./docs/guides/permissions-and-roles.md) — Workspace roles (`owner`, `admin`, `member`, `guest`), role-capability matrix, open vs. private spaces, recursive page inheritance, breadcrumb filtering, and guest restrictions.
+- [Publishing and Sharing](./docs/guides/publishing-and-sharing.md) — Member grants, admin-only email invites, private `/pub/link/[token]` share links (passwords, expiration, rate limits), public publishing (`/pub/...`), 60-second ISR caching, and SEO rules.
+
 ## Environment Variables
 
-See [`.env.example`](./.env.example) for local development and [`docker/.env.vps.example`](./docker/.env.vps.example) for production VPS deployments.
+See the [Configuration Reference](./docs/self-hosting/configuration.md) for every runtime and deployment variable, [`.env.example`](./.env.example) for local development, and [`docker/.env.vps.example`](./docker/.env.vps.example) for production VPS deployments.
 
 ## Contributing
 
