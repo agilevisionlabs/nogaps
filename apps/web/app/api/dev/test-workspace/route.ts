@@ -27,7 +27,7 @@ function isE2EEnabled() {
 }
 
 const memberInputSchema = z.object({
-  email: z.string().email(),
+  email: z.email(),
   name: z.string().min(1).max(100).optional(),
   role: z.enum(['owner', 'admin', 'member', 'guest']).default('member'),
 });
@@ -45,7 +45,7 @@ const spaceInputSchema = z.object({
   members: z
     .array(
       z.object({
-        email: z.string().email(),
+        email: z.email(),
         role: z.enum(['editor', 'viewer']),
       })
     )
@@ -60,7 +60,7 @@ const pageInputSchema = z.object({
   permissions: z
     .array(
       z.object({
-        email: z.string().email(),
+        email: z.email(),
         level: z.enum(['editor', 'viewer']),
       })
     )
@@ -76,15 +76,15 @@ const createTestWorkspaceSchema = z.object({
     .regex(/^[a-z0-9-]+$/)
     .optional(),
   storageBackend: z.enum(['git', 's3']).default('git'),
-  ownerEmail: z.string().email().optional(),
+  ownerEmail: z.email().optional(),
   members: z.array(memberInputSchema).optional(),
   spaces: z.array(spaceInputSchema).optional(),
   pages: z.array(pageInputSchema).optional(),
   pagePermissions: z
     .array(
       z.object({
-        pageId: z.string().uuid(),
-        email: z.string().email(),
+        pageId: z.uuid(),
+        email: z.email(),
         level: z.enum(['editor', 'viewer']),
       })
     )

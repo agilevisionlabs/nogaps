@@ -598,7 +598,7 @@ describe('enforceWorkspace per-request caching regression', () => {
     try {
       const testRouter = router({
         ping: workspaceProcedure
-          .input(z.object({ workspaceId: z.string().uuid() }))
+          .input(z.object({ workspaceId: z.uuid() }))
           .query(({ ctx }) => ({
             workspaceId: ctx.workspace.id,
             role: ctx.membership.role,

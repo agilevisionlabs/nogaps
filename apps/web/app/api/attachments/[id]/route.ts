@@ -17,7 +17,7 @@ import { requirePageAccessById } from '@/server/access';
 import { createWorkspaceStorageBackend } from '@/server/storage-backend';
 import { sniffInlineRasterImage } from '@/lib/attachment-urls';
 
-const uuidSchema = z.string().uuid();
+const uuidSchema = z.uuid();
 
 export async function GET(
   request: NextRequest,
