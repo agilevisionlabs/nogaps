@@ -48,14 +48,12 @@ export const webhooksRouter = router({
       }
 
       try {
-        return await withWorkspace(ctx.workspace.id, (db) =>
-          createWebhookEndpoint(db, {
-            workspaceId: ctx.workspace.id,
-            url: input.url,
-            events: input.events as WebhookEventType[],
-            description: input.description,
-          })
-        );
+        return await createWebhookEndpoint({
+          workspaceId: ctx.workspace.id,
+          url: input.url,
+          events: input.events as WebhookEventType[],
+          description: input.description,
+        });
       } catch (err) {
         if (err instanceof TRPCError) throw err;
         throw new TRPCError({
@@ -90,14 +88,12 @@ export const webhooksRouter = router({
       const { endpointId, workspaceId: _workspaceId, ...updates } = input;
       let updated: boolean;
       try {
-        updated = await withWorkspace(ctx.workspace.id, (db) =>
-          updateWebhookEndpoint(db, ctx.workspace.id, endpointId, {
-            url: updates.url,
-            events: updates.events as WebhookEventType[] | undefined,
-            description: updates.description,
-            enabled: updates.enabled,
-          })
-        );
+        updated = await updateWebhookEndpoint(ctx.workspace.id, endpointId, {
+          url: updates.url,
+          events: updates.events as WebhookEventType[] | undefined,
+          description: updates.description,
+          enabled: updates.enabled,
+        });
       } catch (err) {
         if (err instanceof TRPCError) throw err;
         throw new TRPCError({
