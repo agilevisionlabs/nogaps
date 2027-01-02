@@ -6,6 +6,7 @@ import { formatTrpcError } from '@/lib/format-error';
 import { useDocumentTitle } from '@/lib/use-document-title';
 import { getSiteUrl } from '@/lib/site-url';
 import { FormField } from '@/components/ui/form-field';
+import { QueryErrorState } from '@/components/ui/query-error-state';
 import {
   AdminOnlyNotice,
   useSettingsWorkspace,
@@ -107,7 +108,16 @@ function McpDocsSection() {
       <p className="mt-2 text-sm text-[var(--text-secondary)]">
         Connect AI agents (Claude Code, Cursor, Claude Desktop, etc.) to this
         workspace via the Model Context Protocol. Authentication uses the same
-        API keys as the REST API.
+        API keys as the REST API. See the{' '}
+        <a
+          href="https://nogaps.ai/"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="font-medium text-[var(--accent-text)] underline underline-offset-2 hover:opacity-80"
+        >
+          full REST API &amp; MCP documentation
+        </a>
+        .
       </p>
 
       <dl className="mt-5 space-y-4 text-sm">
@@ -179,8 +189,16 @@ function McpDocsSection() {
               desc="CRUD operations. Writes go through the workspace storage backend (Git or S3) and emit page.* webhooks."
             />
             <ToolRow
+              name="patch_page"
+              desc="Apply targeted exact-text replacements without rewriting the full markdown body."
+            />
+            <ToolRow
               name="search_pages"
               desc="Full-text search across the workspace, ranked by relevance."
+            />
+            <ToolRow
+              name="page_outline"
+              desc="List all Markdown headings with nesting paths and 1-indexed line ranges."
             />
             <ToolRow
               name="page_head / page_tail / page_section"
@@ -417,7 +435,16 @@ function CreateKeyForm({ workspaceId }: { workspaceId: string }) {
 }
 
 function KeysList({ workspaceId }: { workspaceId: string }) {
-  const { data: keys, isLoading } = trpc.apiKeys.list.useQuery({ workspaceId });
+  const {
+    data: keys,
+    isLoading,
+    error,
+    refetch,
+    isFetching,
+  } = trpc.apiKeys.list.useQuery(
+    { workspaceId },
+    { meta: { resource: 'api_keys' } }
+  );
   const utils = trpc.useUtils();
   const [hideRevoked, setHideRevoked] = useState(false);
   const [confirmAction, setConfirmAction] = useState<{
@@ -444,6 +471,18 @@ function KeysList({ workspaceId }: { workspaceId: string }) {
       <div className="mt-6 flex justify-center">
         <Loader2 className="h-5 w-5 animate-spin text-[var(--text-tertiary)]" />
       </div>
+    );
+  }
+
+  if (error && keys === undefined) {
+    return (
+      <QueryErrorState
+        error={error}
+        resource="api_keys"
+        onRetry={() => refetch()}
+        isRetrying={isFetching}
+        className="mt-6 min-h-[240px]"
+      />
     );
   }
 

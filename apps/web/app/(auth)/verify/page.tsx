@@ -44,7 +44,7 @@ export default async function VerifyPage({
             <>
               We sent a sign-in link to{' '}
               <span
-                className="font-medium"
+                className="font-medium break-words"
                 style={{ color: 'var(--text-primary)' }}
               >
                 {emailHint}
@@ -54,6 +54,11 @@ export default async function VerifyPage({
           ) : (
             'We sent you a sign-in link. Click it to continue.'
           )}
+        </p>
+
+        <p className="mt-3 text-xs" style={{ color: 'var(--text-secondary)' }}>
+          Do not see it? Check your spam or junk folder, or return to sign in to
+          request a new link.
         </p>
 
         <div className="mt-6">

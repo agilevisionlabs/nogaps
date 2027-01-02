@@ -6,10 +6,15 @@ import { jsonOk, jsonError } from '@/server/api-response';
 import { requirePageAccessById } from '@/server/access';
 import { toNextErrorResponse } from '@/server/http-error';
 import { revalidatePublishedSlugsForPage } from '@/server/published-revalidation';
-import { pages, withWorkspace, workspaces } from '@nogaps/db';
+import {
+  pages,
+  PAGE_METADATA_COLUMNS,
+  withWorkspace,
+  workspaces,
+} from '@nogaps/db';
 import { stripMarkdownForExcerpt } from '@nogaps/markdown';
 
-const uuidSchema = z.string().uuid();
+const uuidSchema = z.uuid();
 
 export async function GET(
   request: NextRequest,
@@ -167,7 +172,7 @@ export async function PATCH(
           contentPlain: stripMarkdownForExcerpt(newContent),
         })
         .where(and(eq(pages.id, id), eq(pages.workspaceId, ctx.workspaceId)))
-        .returning();
+        .returning(PAGE_METADATA_COLUMNS);
       return row;
     });
 

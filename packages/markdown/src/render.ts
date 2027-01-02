@@ -11,10 +11,12 @@ import {
   getMarkdownImageClassNames,
   parseMarkdownImageTitle,
 } from './image-presentation';
+import { stripMarkdownForExcerpt } from './extract';
 
 type HastNode = {
   type?: string;
   tagName?: string;
+  value?: string;
   properties?: Record<string, unknown>;
   children?: HastNode[];
 };
@@ -31,13 +33,39 @@ type VFileLike = {
 };
 
 const RENDER_OPTIONS_DATA_KEY = 'nogapsRenderMarkdownOptions';
+const RENDER_HEADINGS_DATA_KEY = 'nogapsRenderMarkdownHeadings';
 
-const MARKDOWN_IMAGE_SANITIZE_SCHEMA = {
+const HEADING_TAGS = new Set(['h1', 'h2', 'h3', 'h4', 'h5', 'h6']);
+
+/**
+ * Guard against DOM clobbering globals when generating clean heading `id`
+ * attributes without the `user-content-` prefix.
+ */
+const RESERVED_HEADING_SLUGS = new Set([
+  'window',
+  'document',
+  'location',
+  'top',
+  'self',
+  'parent',
+  'frames',
+  'length',
+  'history',
+  'navigator',
+  'constructor',
+  '__proto__',
+  'prototype',
+  'tostring',
+  'valueof',
+]);
+
+const MARKDOWN_SANITIZE_SCHEMA: typeof defaultSchema = {
   ...defaultSchema,
+  clobberPrefix: '',
   attributes: {
     ...defaultSchema.attributes,
     img: [
-      ...((defaultSchema.attributes?.img as any[]) ?? []),
+      ...(defaultSchema.attributes?.img ?? []),
       [
         'className',
         'nogaps-image',
@@ -49,8 +77,115 @@ const MARKDOWN_IMAGE_SANITIZE_SCHEMA = {
         'nogaps-image--align-right',
       ],
     ],
+    code: [
+      ['className', 'hljs', /^hljs-[a-z0-9_-]+$/i, /^language-[a-z0-9_+-]+$/i],
+    ],
+    span: [
+      ...(defaultSchema.attributes?.span ?? []),
+      ['className', 'hljs', /^hljs-[a-z0-9_-]+$/i],
+    ],
   },
 };
+
+export interface MarkdownHeading {
+  id: string;
+  text: string;
+  level: 2 | 3;
+}
+
+export interface RenderMarkdownResult {
+  html: string;
+  headings: MarkdownHeading[];
+  readingTimeMinutes: number;
+}
+
+/**
+ * Convert heading text into a deterministic, URL-safe ASCII slug.
+ */
+export function slugifyHeading(text: string): string {
+  const normalized = text
+    .trim()
+    .toLowerCase()
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9\s-]/g, '')
+    .replace(/\s+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '');
+
+  if (!normalized) {
+    return 'section';
+  }
+  if (RESERVED_HEADING_SLUGS.has(normalized)) {
+    return `section-${normalized}`;
+  }
+  return normalized;
+}
+
+/**
+ * Estimate reading time in minutes (200 WPM, minimum 1 minute).
+ */
+export function estimateReadingTimeMinutes(markdown: string): number {
+  const plain = stripMarkdownForExcerpt(markdown, 0);
+  if (!plain) return 1;
+  const wordCount = plain.split(/\s+/).filter(Boolean).length;
+  return Math.max(1, Math.ceil(wordCount / 200));
+}
+
+function extractHastText(node: HastNode): string {
+  if (node.type === 'text' && typeof node.value === 'string') {
+    return node.value;
+  }
+  if (!node.children || node.children.length === 0) {
+    return '';
+  }
+  return node.children.map(extractHastText).join('');
+}
+
+function assignHeadingAnchors(
+  node: HastNode,
+  slugCounts: Map<string, number>,
+  headings: MarkdownHeading[]
+): void {
+  if (node.tagName && HEADING_TAGS.has(node.tagName)) {
+    const text = extractHastText(node).replace(/\s+/g, ' ').trim();
+    if (text) {
+      const baseSlug = slugifyHeading(text);
+      const count = slugCounts.get(baseSlug) ?? 0;
+      slugCounts.set(baseSlug, count + 1);
+      const id = count === 0 ? baseSlug : `${baseSlug}-${count}`;
+
+      node.properties = node.properties ?? {};
+      node.properties.id = id;
+
+      if (node.tagName === 'h2' || node.tagName === 'h3') {
+        headings.push({
+          id,
+          text,
+          level: node.tagName === 'h2' ? 2 : 3,
+        });
+      }
+    }
+  }
+
+  if (!node.children) {
+    return;
+  }
+
+  for (const child of node.children) {
+    assignHeadingAnchors(child, slugCounts, headings);
+  }
+}
+
+function rehypeHeadingAnchors() {
+  return (tree: HastNode, file: VFileLike) => {
+    const slugCounts = new Map<string, number>();
+    const headings: MarkdownHeading[] = [];
+    assignHeadingAnchors(tree, slugCounts, headings);
+    file.data = file.data ?? {};
+    file.data[RENDER_HEADINGS_DATA_KEY] = headings;
+  };
+}
 
 function toClassNameList(value: unknown): string[] {
   if (typeof value === 'string') {
@@ -188,20 +323,36 @@ const markdownProcessor = unified()
   .use(remarkGfm)
   .use(remarkRehype)
   .use(rehypeHighlight)
+  .use(rehypeHeadingAnchors)
   .use(rehypeMarkdownImagePresentation)
-  .use(rehypeSanitize, MARKDOWN_IMAGE_SANITIZE_SCHEMA)
+  .use(rehypeSanitize, MARKDOWN_SANITIZE_SCHEMA)
   .use(rehypeStringify)
   .freeze();
 
-export async function renderMarkdown(
+export async function renderMarkdownDocument(
   markdown: string,
   options: RenderMarkdownOptions = {}
-): Promise<string> {
+): Promise<RenderMarkdownResult> {
   const result = await markdownProcessor.process({
     value: markdown,
     data: {
       [RENDER_OPTIONS_DATA_KEY]: options,
     },
   });
-  return String(result);
+  const headings =
+    (result.data?.[RENDER_HEADINGS_DATA_KEY] as
+      MarkdownHeading[] | undefined) ?? [];
+  return {
+    html: String(result),
+    headings,
+    readingTimeMinutes: estimateReadingTimeMinutes(markdown),
+  };
+}
+
+export async function renderMarkdown(
+  markdown: string,
+  options: RenderMarkdownOptions = {}
+): Promise<string> {
+  const { html } = await renderMarkdownDocument(markdown, options);
+  return html;
 }

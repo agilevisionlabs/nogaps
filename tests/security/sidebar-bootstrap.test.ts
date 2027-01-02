@@ -5,6 +5,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { TRPCError } from '@trpc/server';
 
 import {
@@ -12,13 +14,16 @@ import {
   pages,
   spaces,
   spaceMembers,
+  userStars,
   type Database,
 } from '../../packages/db/src/index';
 import {
   loadSidebarBootstrap,
   loadSpaceIndexState,
   toPageUrlPath,
+  type SidebarWorkspaceSummary,
 } from '@/server/sidebar-bootstrap';
+import { WorkspaceProvider, useWorkspace } from '@/components/workspace-shell';
 import { createCallerFactory, router, workspaceProcedure } from '@/server/trpc';
 import { z } from 'zod';
 
@@ -60,16 +65,25 @@ interface MockGrantRow {
   space_id: string;
 }
 
+interface MockUserStarRow {
+  workspaceId: string;
+  userId: string;
+  pageId: string;
+  sortOrder: number;
+  createdAt: Date;
+}
+
 /**
  * Lightweight mock Drizzle `Database` that counts every SQL query executed
  * inside a single `withWorkspace` transaction and returns rows matching the
- * queried table (`spaces`, `spaceMembers`, `pages`, or `execute` for CTEs).
+ * queried table (`spaces`, `spaceMembers`, `pages`, `userStars`, or `execute` for CTEs).
  */
 function createMockWorkspaceDb(fixture: {
   spaces: MockSpaceRow[];
   pages: MockPageRow[];
   spaceMembers: MockSpaceMemberRow[];
   grantedPages: MockGrantRow[];
+  userStars?: MockUserStarRow[];
   allowedSpaceIdsForFilter?: Set<string>;
   allowedPageIdsForFilter?: Set<string>;
 }) {
@@ -87,7 +101,9 @@ function createMockWorkspaceDb(fixture: {
                 ? 'space_members'
                 : table === pages
                   ? 'pages'
-                  : 'unknown';
+                  : table === userStars
+                    ? 'user_stars'
+                    : 'unknown';
 
           const run = () => {
             queryCount += 1;
@@ -127,6 +143,17 @@ function createMockWorkspaceDb(fixture: {
                   )
                 : nonDeleted;
               return [...filtered].sort((a, b) => a.sortOrder - b.sortOrder);
+            }
+
+            if (table === userStars) {
+              const stars = fixture.userStars ?? [];
+              return [...stars]
+                .sort(
+                  (a, b) =>
+                    a.sortOrder - b.sortOrder ||
+                    a.createdAt.getTime() - b.createdAt.getTime()
+                )
+                .map((s) => ({ pageId: s.pageId }));
             }
 
             return [];
@@ -249,11 +276,11 @@ describe('Sidebar bootstrap O(1) query count and permission parity', () => {
       });
 
       assert.ok(
-        getQueryCount() <= 5,
-        `Expected <= 5 queries for role=${role} with 15 spaces, got ${getQueryCount()}`
+        getQueryCount() <= 6,
+        `Expected <= 6 queries for role=${role} with 15 spaces, got ${getQueryCount()}`
       );
       if (role === 'owner' || role === 'admin') {
-        assert.equal(getQueryCount(), 2);
+        assert.equal(getQueryCount(), 3);
         assert.equal(result.spaces.length, 15);
         for (const s of result.spaces) {
           assert.equal(s.canEdit, true);
@@ -511,6 +538,137 @@ describe('Sidebar bootstrap O(1) query count and permission parity', () => {
     );
   });
 
+  it('returns starredPageIds ordered by sortOrder and createdAt while filtering out soft-deleted and inaccessible pages', async () => {
+    const workspaceId = randomUUID();
+    const userId = randomUUID();
+    const t1 = new Date('2026-01-01T00:00:00Z');
+    const t2 = new Date('2026-01-02T00:00:00Z');
+    const t3 = new Date('2026-01-03T00:00:00Z');
+
+    const openSpace: MockSpaceRow = {
+      id: randomUUID(),
+      workspaceId,
+      name: 'Open',
+      slug: 'open',
+      icon: null,
+      description: null,
+      visibility: 'open',
+      gitPath: 'open',
+      sortOrder: 0,
+      createdAt: t1,
+      updatedAt: t1,
+    };
+    const secretSpace: MockSpaceRow = {
+      id: randomUUID(),
+      workspaceId,
+      name: 'Secret',
+      slug: 'secret',
+      icon: null,
+      description: null,
+      visibility: 'private',
+      gitPath: 'secret',
+      sortOrder: 1,
+      createdAt: t1,
+      updatedAt: t1,
+    };
+
+    const pageA: MockPageRow = {
+      id: randomUUID(),
+      workspaceId,
+      spaceId: openSpace.id,
+      title: 'Page A',
+      filePath: 'open/a.md',
+      parentPageId: null,
+      sortOrder: 0,
+      lastModifiedAt: t1,
+      deletedAt: null,
+    };
+    const pageB: MockPageRow = {
+      id: randomUUID(),
+      workspaceId,
+      spaceId: openSpace.id,
+      title: 'Page B',
+      filePath: 'open/b.md',
+      parentPageId: null,
+      sortOrder: 1,
+      lastModifiedAt: t1,
+      deletedAt: null,
+    };
+    const pageC: MockPageRow = {
+      id: randomUUID(),
+      workspaceId,
+      spaceId: openSpace.id,
+      title: 'Page C',
+      filePath: 'open/c.md',
+      parentPageId: null,
+      sortOrder: 2,
+      lastModifiedAt: t1,
+      deletedAt: null,
+    };
+    const deletedPage: MockPageRow = {
+      id: randomUUID(),
+      workspaceId,
+      spaceId: openSpace.id,
+      title: 'Deleted',
+      filePath: 'open/deleted.md',
+      parentPageId: null,
+      sortOrder: 3,
+      lastModifiedAt: t1,
+      deletedAt: t2,
+    };
+    const inaccessiblePage: MockPageRow = {
+      id: randomUUID(),
+      workspaceId,
+      spaceId: secretSpace.id,
+      title: 'Secret Page',
+      filePath: 'secret/page.md',
+      parentPageId: null,
+      sortOrder: 0,
+      lastModifiedAt: t1,
+      deletedAt: null,
+    };
+
+    const mock = createMockWorkspaceDb({
+      spaces: [openSpace, secretSpace],
+      pages: [pageA, pageB, pageC, deletedPage, inaccessiblePage],
+      spaceMembers: [],
+      grantedPages: [],
+      allowedSpaceIdsForFilter: new Set([openSpace.id]),
+      allowedPageIdsForFilter: new Set([pageA.id, pageB.id, pageC.id]),
+      userStars: [
+        { workspaceId, userId, pageId: pageC.id, sortOrder: 1, createdAt: t1 },
+        {
+          workspaceId,
+          userId,
+          pageId: deletedPage.id,
+          sortOrder: 0,
+          createdAt: t1,
+        },
+        {
+          workspaceId,
+          userId,
+          pageId: inaccessiblePage.id,
+          sortOrder: 0,
+          createdAt: t1,
+        },
+        { workspaceId, userId, pageId: pageB.id, sortOrder: 0, createdAt: t3 },
+        { workspaceId, userId, pageId: pageA.id, sortOrder: 0, createdAt: t2 },
+      ],
+    });
+
+    const result = await loadSidebarBootstrap(mock.db, {
+      workspaceId,
+      userId,
+      userRole: 'member',
+    });
+
+    assert.deepEqual(
+      result.starredPageIds,
+      [pageA.id, pageB.id, pageC.id],
+      'starredPageIds must be ordered by sortOrder then createdAt and exclude deleted or inaccessible pages'
+    );
+  });
+
   it('toPageUrlPath strips spaceSlug prefix and .md suffix accurately', () => {
     assert.equal(
       toPageUrlPath('eng/getting-started.md', 'eng'),
@@ -598,7 +756,7 @@ describe('enforceWorkspace per-request caching regression', () => {
     try {
       const testRouter = router({
         ping: workspaceProcedure
-          .input(z.object({ workspaceId: z.string().uuid() }))
+          .input(z.object({ workspaceId: z.uuid() }))
           .query(({ ctx }) => ({
             workspaceId: ctx.workspace.id,
             role: ctx.membership.role,
@@ -720,6 +878,146 @@ describe('Sidebar waterfall and Server Component redirect regression guards', ()
       shellSrc.includes('workspace.getBySlug'),
       false,
       'WorkspaceShell should receive server-verified workspace metadata from layout.tsx'
+    );
+  });
+
+  it('WorkspaceProvider supplies the server-resolved workspace via useWorkspace()', () => {
+    const serverWorkspace: SidebarWorkspaceSummary = {
+      id: randomUUID(),
+      name: 'Acme Engineering',
+      slug: 'acme-eng',
+      storageBackend: 'git',
+      role: 'admin',
+      currentUserId: randomUUID(),
+      currentUser: {
+        id: 'user-1',
+        name: 'Alice',
+        email: 'alice@example.com',
+      },
+    };
+
+    let observed: SidebarWorkspaceSummary | null = null;
+    function Consumer() {
+      observed = useWorkspace();
+      return React.createElement(
+        'div',
+        null,
+        `${observed.name}:${observed.storageBackend}:${observed.currentUserId}`
+      );
+    }
+
+    const html = renderToStaticMarkup(
+      React.createElement(
+        WorkspaceProvider,
+        { value: serverWorkspace },
+        React.createElement(Consumer)
+      )
+    );
+
+    assert.deepEqual(observed, serverWorkspace);
+    assert.equal(
+      html,
+      `<div>Acme Engineering:git:${serverWorkspace.currentUserId}</div>`
+    );
+  });
+
+  it('useWorkspace() throws when rendered outside WorkspaceProvider', () => {
+    function OrphanConsumer() {
+      useWorkspace();
+      return React.createElement('div');
+    }
+
+    assert.throws(
+      () => renderToStaticMarkup(React.createElement(OrphanConsumer)),
+      /useWorkspace must be used within WorkspaceShell/
+    );
+  });
+
+  it('WorkspaceLayout passes storageBackend and currentUserId to WorkspaceShell', async () => {
+    const bootstrapSrc = await fs.readFile(
+      path.join(repoRoot, 'apps/web/server/sidebar-bootstrap.ts'),
+      'utf8'
+    );
+    const layoutSrc = await fs.readFile(
+      path.join(repoRoot, 'apps/web/app/(app)/[workspaceSlug]/layout.tsx'),
+      'utf8'
+    );
+
+    assert.match(
+      bootstrapSrc,
+      /columns:\s*\{\s*id:\s*true,\s*name:\s*true,\s*slug:\s*true,\s*storageBackend:\s*true\s*\}/,
+      'getAuthorizedWorkspaceBySlug must select storageBackend'
+    );
+    assert.equal(
+      layoutSrc.includes('storageBackend: authorized.workspace.storageBackend'),
+      true,
+      'WorkspaceLayout must pass storageBackend in initialWorkspace'
+    );
+    assert.equal(
+      layoutSrc.includes('currentUserId: userId'),
+      true,
+      'WorkspaceLayout must pass currentUserId in initialWorkspace'
+    );
+  });
+
+  it('Page, Search, and Settings routes read workspace from useWorkspace() without workspace.getBySlug or space.getBySlug', async () => {
+    const pageSrc = await fs.readFile(
+      path.join(
+        repoRoot,
+        'apps/web/app/(app)/[workspaceSlug]/[spaceSlug]/[...pagePath]/page.tsx'
+      ),
+      'utf8'
+    );
+    const searchSrc = await fs.readFile(
+      path.join(repoRoot, 'apps/web/app/(app)/[workspaceSlug]/search/page.tsx'),
+      'utf8'
+    );
+    const settingsLayoutSrc = await fs.readFile(
+      path.join(
+        repoRoot,
+        'apps/web/app/(app)/[workspaceSlug]/settings/layout.tsx'
+      ),
+      'utf8'
+    );
+    const settingsPageSrc = await fs.readFile(
+      path.join(
+        repoRoot,
+        'apps/web/app/(app)/[workspaceSlug]/settings/page.tsx'
+      ),
+      'utf8'
+    );
+
+    for (const [label, src] of [
+      ['page view', pageSrc],
+      ['search page', searchSrc],
+      ['settings layout', settingsLayoutSrc],
+    ] as const) {
+      assert.equal(
+        src.includes('workspace.getBySlug'),
+        false,
+        `${label} must not call trpc.workspace.getBySlug.useQuery`
+      );
+      assert.equal(
+        src.includes('useWorkspace()'),
+        true,
+        `${label} must read workspace from useWorkspace()`
+      );
+    }
+
+    assert.equal(
+      pageSrc.includes('space.getBySlug'),
+      false,
+      'PageViewContent must not call trpc.space.getBySlug.useQuery during normal page loads'
+    );
+    assert.equal(
+      settingsPageSrc.includes('workspace.getBySlug'),
+      false,
+      'General settings page must not invalidate removed workspace.getBySlug query'
+    );
+    assert.equal(
+      settingsPageSrc.includes('router.refresh()'),
+      true,
+      'General settings page must call router.refresh() after renaming workspace'
     );
   });
 

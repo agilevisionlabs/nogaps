@@ -2,13 +2,10 @@
 
 import { createContext, useContext } from 'react';
 import Link from 'next/link';
-import type { inferRouterOutputs } from '@trpc/server';
-import type { AppRouter } from '@/server/routers/_app';
-
-type WorkspaceBySlug = inferRouterOutputs<AppRouter>['workspace']['getBySlug'];
+import type { SidebarWorkspaceSummary } from '@/server/sidebar-bootstrap';
 
 export interface SettingsWorkspaceContextValue {
-  workspace: WorkspaceBySlug;
+  workspace: SidebarWorkspaceSummary;
   workspaceSlug: string;
   isAdmin: boolean;
 }
