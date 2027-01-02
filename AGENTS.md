@@ -20,8 +20,18 @@ pnpm test:security:unit # Self-contained security & unit tests (no DB required)
 pnpm test:contrast      # Theme accessibility contrast checks
 ```
 
+## Container Builds
+
+Pull requests verify both production container images for `linux/amd64` in `.github/workflows/quality.yml`. When modifying Dockerfiles, lockfiles, workspace packaging, or build configuration, verify both images build locally:
+
+```bash
+docker build -f Dockerfile.web .
+docker build -f Dockerfile.collab .
+```
+
 ## Guardrails
 
 - Never commit `.env*` files, secrets, or real credentials.
 - Any new tenant-scoped database table in `packages/db/src/schema/` must include `workspace_id`, appropriate composite foreign keys, and PostgreSQL Row-Level Security (RLS) policies.
 - Preserve existing CI job IDs and display names in `.github/workflows/quality.yml`.
+- See [CONTRIBUTING.md](./CONTRIBUTING.md) for local setup, database migrations, and full security/E2E test suites.
