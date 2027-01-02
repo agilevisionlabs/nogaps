@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { cn } from '@/lib/cn';
 
 export interface ConfirmActionProps {
@@ -34,6 +34,59 @@ export interface ConfirmActionProps {
   onConfirm: () => void | Promise<unknown>;
 }
 
+export interface ConfirmActionKeyEvent {
+  key: string;
+  preventDefault: () => void;
+  stopPropagation: () => void;
+}
+
+export interface ConfirmActionCancelDeps {
+  isPending: boolean;
+  setConfirming: (next: boolean) => void;
+  markRestoreFocus: () => void;
+}
+
+export interface ConfirmActionConfirmDeps {
+  onConfirm: () => void | Promise<unknown>;
+  setConfirming: (next: boolean) => void;
+  markRestoreFocus: () => void;
+}
+
+export function handleConfirmActionCancel({
+  isPending,
+  setConfirming,
+  markRestoreFocus,
+}: ConfirmActionCancelDeps): void {
+  if (isPending) return;
+  markRestoreFocus();
+  setConfirming(false);
+}
+
+export function handleConfirmActionKeyDown(
+  event: ConfirmActionKeyEvent,
+  deps: ConfirmActionCancelDeps
+): void {
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    event.stopPropagation();
+    handleConfirmActionCancel(deps);
+  }
+}
+
+export async function runConfirmAction({
+  onConfirm,
+  setConfirming,
+  markRestoreFocus,
+}: ConfirmActionConfirmDeps): Promise<void> {
+  try {
+    await onConfirm();
+    markRestoreFocus();
+    setConfirming(false);
+  } catch {
+    // Keep confirmation open on error so the user can retry or cancel.
+  }
+}
+
 export function ConfirmAction({
   trigger,
   triggerClassName,
@@ -65,27 +118,33 @@ export function ConfirmAction({
   }, [confirming]);
 
   function handleCancel() {
-    if (isPending) return;
-    shouldRestoreFocusRef.current = true;
-    setConfirming(false);
+    handleConfirmActionCancel({
+      isPending,
+      setConfirming,
+      markRestoreFocus: () => {
+        shouldRestoreFocusRef.current = true;
+      },
+    });
   }
 
   function handleKeyDown(event: React.KeyboardEvent<HTMLButtonElement>) {
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      event.stopPropagation();
-      handleCancel();
-    }
+    handleConfirmActionKeyDown(event, {
+      isPending,
+      setConfirming,
+      markRestoreFocus: () => {
+        shouldRestoreFocusRef.current = true;
+      },
+    });
   }
 
   async function handleConfirm() {
-    try {
-      await onConfirm();
-      shouldRestoreFocusRef.current = true;
-      setConfirming(false);
-    } catch {
-      // Keep confirmation open on error so the user can retry or cancel.
-    }
+    await runConfirmAction({
+      onConfirm,
+      setConfirming,
+      markRestoreFocus: () => {
+        shouldRestoreFocusRef.current = true;
+      },
+    });
   }
 
   if (confirming) {

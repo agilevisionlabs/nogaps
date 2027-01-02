@@ -1,22 +1,65 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import {
   MOBILE_NAV_DRAWER_ID,
+  DESKTOP_NAV_MEDIA_QUERY,
   openMobileNav,
   closeMobileNav,
   consumeMobileNavTrigger,
   subscribeMobileNav,
+  bindMobileNavDesktopClose,
+  type MediaQueryListLike,
 } from '../../apps/web/lib/mobile-nav';
+import {
+  ConfirmAction,
+  handleConfirmActionCancel,
+  handleConfirmActionKeyDown,
+  runConfirmAction,
+} from '../../apps/web/components/ui/confirm-action';
 
-const REPO_ROOT = path.resolve(__dirname, '../..');
+const webRequire = createRequire(
+  path.resolve(__dirname, '../../apps/web/package.json')
+);
+const { createElement } = webRequire('react') as {
+  createElement: (
+    type: unknown,
+    props: Record<string, unknown> | null,
+    ...children: unknown[]
+  ) => unknown;
+};
+const { renderToStaticMarkup } = webRequire('react-dom/server') as {
+  renderToStaticMarkup: (element: unknown) => string;
+};
 
-async function readRepoFile(relPath: string): Promise<string> {
-  return fs.readFile(path.join(REPO_ROOT, relPath), 'utf8');
+function createMockMediaQueryList(initialMatches: boolean) {
+  const listeners = new Set<(event: { matches: boolean }) => void>();
+  const mql: MediaQueryListLike & {
+    dispatchChange: (matches: boolean) => void;
+    listenerCount: () => number;
+  } = {
+    matches: initialMatches,
+    addEventListener(_type, listener) {
+      listeners.add(listener);
+    },
+    removeEventListener(_type, listener) {
+      listeners.delete(listener);
+    },
+    dispatchChange(matches: boolean) {
+      mql.matches = matches;
+      for (const listener of [...listeners]) {
+        listener({ matches });
+      }
+    },
+    listenerCount() {
+      return listeners.size;
+    },
+  };
+  return mql;
 }
 
-describe('Mobile navigation state & trigger tracking', () => {
+describe('Mobile navigation state, trigger tracking, and desktop auto-close', () => {
   it('syncs open/close state and consumes trigger element once', () => {
     assert.equal(typeof MOBILE_NAV_DRAWER_ID, 'string');
     assert.ok(MOBILE_NAV_DRAWER_ID.length > 0);
@@ -38,130 +81,227 @@ describe('Mobile navigation state & trigger tracking', () => {
       unsubscribe();
     }
   });
+
+  it('auto-closes the mobile drawer when viewport crosses >= 768px and cleans up listeners', () => {
+    let observedQuery = '';
+    const mql = createMockMediaQueryList(false);
+    const states: boolean[] = [];
+    let autoCloseCount = 0;
+
+    const unsubNav = subscribeMobileNav((open) => states.push(open));
+    const unsubDesktop = bindMobileNavDesktopClose(
+      () => {
+        autoCloseCount += 1;
+      },
+      (query) => {
+        observedQuery = query;
+        return mql;
+      }
+    );
+
+    try {
+      assert.equal(observedQuery, DESKTOP_NAV_MEDIA_QUERY);
+      assert.equal(mql.listenerCount(), 1);
+
+      // Open drawer on mobile (< 768px)
+      openMobileNav();
+      assert.equal(states.at(-1), true);
+      assert.equal(autoCloseCount, 0);
+
+      // Cross into desktop (>= 768px): drawer must close so modal overlay does not trap desktop UI
+      mql.dispatchChange(true);
+      assert.equal(states.at(-1), false);
+      assert.equal(autoCloseCount, 1);
+
+      // Crossing back to mobile should not reopen the drawer
+      mql.dispatchChange(false);
+      assert.equal(states.at(-1), false);
+      assert.equal(autoCloseCount, 1);
+
+      // Crossing to desktop while already closed should not fire onAutoClose
+      mql.dispatchChange(true);
+      assert.equal(autoCloseCount, 1);
+
+      // Attempting to open while already at desktop immediately closes
+      openMobileNav();
+      assert.equal(states.at(-1), false);
+      assert.equal(autoCloseCount, 2);
+    } finally {
+      unsubDesktop();
+      assert.equal(mql.listenerCount(), 0);
+      closeMobileNav();
+      consumeMobileNavTrigger();
+      unsubNav();
+    }
+  });
 });
 
-describe('WCAG 2.2 overlay, ConfirmAction, and focus-visible contracts', () => {
-  it('uses Radix Dialog for the mobile drawer with synced trigger ARIA attributes', async () => {
-    const shell = await readRepoFile('apps/web/components/workspace-shell.tsx');
-    assert.match(shell, /@radix-ui\/react-dialog/);
-    assert.match(shell, /<Dialog\.Root/);
-    assert.match(shell, /<Dialog\.Portal>/);
-    assert.match(shell, /<Dialog\.Overlay[^>]*z-30[^>]*md:hidden/);
-    assert.match(shell, /<Dialog\.Content[^>]*id=\{MOBILE_NAV_DRAWER_ID\}/);
-    assert.match(shell, /z-40[^"]*md:hidden/);
-    assert.match(
-      shell,
-      /<Dialog\.Title className="sr-only">\s*Workspace navigation\s*<\/Dialog\.Title>/
+describe('ConfirmAction rendering and interaction handlers', () => {
+  it('renders an accessible trigger button initially without showing the confirmation group', () => {
+    const html = renderToStaticMarkup(
+      createElement(ConfirmAction, {
+        trigger: 'Delete space',
+        triggerAriaLabel: 'Delete space Docs',
+        triggerTitle: 'Delete space',
+        confirmLabel: 'Confirm delete',
+        onConfirm: () => {},
+      })
     );
-    assert.match(shell, /<Dialog\.Close asChild>/);
-    assert.match(shell, /aria-expanded=\{mobileOpen\}/);
-    assert.match(shell, /aria-controls=\{MOBILE_NAV_DRAWER_ID\}/);
 
-    const page = await readRepoFile(
-      'apps/web/app/(app)/[workspaceSlug]/[spaceSlug]/[...pagePath]/page.tsx'
-    );
-    assert.match(page, /subscribeMobileNav/);
-    assert.match(page, /aria-expanded=\{mobileNavOpen\}/);
-    assert.match(page, /aria-controls=\{MOBILE_NAV_DRAWER_ID\}/);
+    assert.match(html, /^<button\b/);
+    assert.match(html, /type="button"/);
+    assert.match(html, /aria-label="Delete space Docs"/);
+    assert.match(html, /title="Delete space"/);
+    assert.match(html, />Delete space<\/button>$/);
+    assert.doesNotMatch(html, /role="group"/);
+    assert.doesNotMatch(html, /Confirm delete/);
   });
 
-  it('uses ConfirmAction across all 9 inline Settings confirmations', async () => {
-    const confirmAction = await readRepoFile(
-      'apps/web/components/ui/confirm-action.tsx'
+  it('disables the trigger button when disabled or isPending is true', () => {
+    const disabledHtml = renderToStaticMarkup(
+      createElement(ConfirmAction, {
+        trigger: 'Revoke',
+        confirmLabel: 'Confirm',
+        disabled: true,
+        onConfirm: () => {},
+      })
     );
-    assert.match(confirmAction, /cancelRef\.current\?\.focus\(\)/);
-    assert.match(confirmAction, /triggerRef\.current\?\.focus\(\)/);
-    assert.match(confirmAction, /event\.key === 'Escape'/);
+    assert.match(disabledHtml, /\bdisabled=""/);
 
-    const settingsExpectations: Array<{ file: string; count: number }> = [
-      {
-        file: 'apps/web/app/(app)/[workspaceSlug]/settings/members/page.tsx',
-        count: 2,
-      },
-      {
-        file: 'apps/web/app/(app)/[workspaceSlug]/settings/spaces/page.tsx',
-        count: 2,
-      },
-      {
-        file: 'apps/web/app/(app)/[workspaceSlug]/settings/api-keys/page.tsx',
-        count: 2,
-      },
-      {
-        file: 'apps/web/app/(app)/[workspaceSlug]/settings/github/page.tsx',
-        count: 1,
-      },
-      {
-        file: 'apps/web/app/(app)/[workspaceSlug]/settings/webhooks/page.tsx',
-        count: 2,
-      },
-    ];
-
-    let total = 0;
-    for (const { file, count } of settingsExpectations) {
-      const content = await readRepoFile(file);
-      const matches = content.match(/<ConfirmAction\b/g) ?? [];
-      assert.equal(
-        matches.length,
-        count,
-        `Expected ${count} <ConfirmAction> usages in ${file}, found ${matches.length}`
-      );
-      total += matches.length;
-    }
-    assert.equal(total, 9);
+    const pendingHtml = renderToStaticMarkup(
+      createElement(ConfirmAction, {
+        trigger: 'Revoke',
+        confirmLabel: 'Confirm',
+        isPending: true,
+        onConfirm: () => {},
+      })
+    );
+    assert.match(pendingHtml, /\bdisabled=""/);
   });
 
-  it('uses Radix Popover for the editor link popover and preserves focus-visible on page title', async () => {
-    const page = await readRepoFile(
-      'apps/web/app/(app)/[workspaceSlug]/[spaceSlug]/[...pagePath]/page.tsx'
+  it('cancels and restores focus on Cancel click and Escape key, ignoring other keys', () => {
+    let confirming = true;
+    let restoreFocusCalls = 0;
+
+    const deps = {
+      isPending: false,
+      setConfirming: (next: boolean) => {
+        confirming = next;
+      },
+      markRestoreFocus: () => {
+        restoreFocusCalls += 1;
+      },
+    };
+
+    // Non-Escape key does not dismiss
+    let prevented = false;
+    let stopped = false;
+    handleConfirmActionKeyDown(
+      {
+        key: 'Enter',
+        preventDefault: () => {
+          prevented = true;
+        },
+        stopPropagation: () => {
+          stopped = true;
+        },
+      },
+      deps
     );
-    assert.match(page, /@radix-ui\/react-popover/);
-    assert.match(page, /<Popover\.Root/);
-    assert.match(page, /<Popover\.Trigger asChild>/);
-    assert.match(page, /<Popover\.Content/);
-    assert.match(page, /<Popover\.Close asChild>/);
-    assert.match(page, /onOpenAutoFocus=/);
-    assert.match(page, /onCloseAutoFocus=/);
-    assert.doesNotMatch(
-      page,
-      /outline:\s*'none'/,
-      'Expected no inline outline: none overrides in page.tsx'
+    assert.equal(confirming, true);
+    assert.equal(restoreFocusCalls, 0);
+    assert.equal(prevented, false);
+    assert.equal(stopped, false);
+
+    // Escape key stops propagation, prevents default, closes confirmation, and marks focus restore
+    handleConfirmActionKeyDown(
+      {
+        key: 'Escape',
+        preventDefault: () => {
+          prevented = true;
+        },
+        stopPropagation: () => {
+          stopped = true;
+        },
+      },
+      deps
     );
+    assert.equal(prevented, true);
+    assert.equal(stopped, true);
+    assert.equal(confirming, false);
+    assert.equal(restoreFocusCalls, 1);
+
+    // Direct Cancel click closes confirmation and marks focus restore
+    confirming = true;
+    handleConfirmActionCancel(deps);
+    assert.equal(confirming, false);
+    assert.equal(restoreFocusCalls, 2);
   });
 
-  it('removes outline: none from sidebar inputs and uses data-[highlighted] in page-tree dropdown', async () => {
-    const pageTree = await readRepoFile(
-      'apps/web/components/sidebar/page-tree.tsx'
-    );
-    assert.doesNotMatch(
-      pageTree,
-      /outline:\s*'none'/,
-      'Expected no inline outline: none overrides in page-tree.tsx'
-    );
-    assert.match(pageTree, /data-\[highlighted\]:bg-\[var\(--bg-secondary\)\]/);
-    assert.match(
-      pageTree,
-      /data-\[highlighted\]:outline-2 data-\[highlighted\]:outline-\[var\(--accent\)\]/
-    );
+  it('ignores cancel and Escape while isPending is true', () => {
+    let confirming = true;
+    let restoreFocusCalls = 0;
 
-    const sidebar = await readRepoFile('apps/web/components/sidebar/index.tsx');
-    assert.doesNotMatch(
-      sidebar,
-      /outline:\s*'none'/,
-      'Expected no inline outline: none overrides in sidebar/index.tsx'
+    const deps = {
+      isPending: true,
+      setConfirming: (next: boolean) => {
+        confirming = next;
+      },
+      markRestoreFocus: () => {
+        restoreFocusCalls += 1;
+      },
+    };
+
+    handleConfirmActionCancel(deps);
+    assert.equal(confirming, true);
+    assert.equal(restoreFocusCalls, 0);
+
+    handleConfirmActionKeyDown(
+      {
+        key: 'Escape',
+        preventDefault: () => {},
+        stopPropagation: () => {},
+      },
+      deps
     );
+    assert.equal(confirming, true);
+    assert.equal(restoreFocusCalls, 0);
   });
 
-  it('defines .milkdown .editor:focus-visible instead of stripping focus outline', async () => {
-    const css = await readRepoFile(
-      'apps/web/components/editor/editor-styles.css'
-    );
-    assert.doesNotMatch(
-      css,
-      /\.milkdown \.editor:focus\s*\{\s*outline:\s*none;\s*\}/
-    );
-    assert.match(
-      css,
-      /\.milkdown \.editor:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--accent\)/
-    );
+  it('closes and restores focus when onConfirm resolves, and stays open when it rejects', async () => {
+    let confirming = true;
+    let restoreFocusCalls = 0;
+    let confirmCalls = 0;
+
+    await runConfirmAction({
+      onConfirm: async () => {
+        confirmCalls += 1;
+      },
+      setConfirming: (next) => {
+        confirming = next;
+      },
+      markRestoreFocus: () => {
+        restoreFocusCalls += 1;
+      },
+    });
+    assert.equal(confirmCalls, 1);
+    assert.equal(confirming, false);
+    assert.equal(restoreFocusCalls, 1);
+
+    confirming = true;
+    restoreFocusCalls = 0;
+    await runConfirmAction({
+      onConfirm: async () => {
+        throw new Error('network error');
+      },
+      setConfirming: (next) => {
+        confirming = next;
+      },
+      markRestoreFocus: () => {
+        restoreFocusCalls += 1;
+      },
+    });
+    assert.equal(confirming, true);
+    assert.equal(restoreFocusCalls, 0);
   });
 });

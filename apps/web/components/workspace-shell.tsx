@@ -13,6 +13,7 @@ import {
   consumeMobileNavTrigger,
   subscribeMobileNav,
   subscribeCustomMobileHeader,
+  bindMobileNavDesktopClose,
 } from '@/lib/mobile-nav';
 import type { SidebarWorkspaceSummary } from '@/server/sidebar-bootstrap';
 
@@ -30,20 +31,24 @@ export function WorkspaceShell({
   const [hasCustomMobileHeader, setHasCustomMobileHeader] = useState(false);
   const mobileOpenRef = useRef(false);
   const prevPathnameRef = useRef(pathname);
-  const closingDueToRouteChangeRef = useRef(false);
+  const suppressCloseFocusRestoreRef = useRef(false);
 
   useEffect(() => {
     const unsubNav = subscribeMobileNav((open) => {
       mobileOpenRef.current = open;
       if (open) {
-        closingDueToRouteChangeRef.current = false;
+        suppressCloseFocusRestoreRef.current = false;
       }
       setMobileOpen(open);
     });
     const unsubHeader = subscribeCustomMobileHeader(setHasCustomMobileHeader);
+    const unsubDesktopClose = bindMobileNavDesktopClose(() => {
+      suppressCloseFocusRestoreRef.current = true;
+    });
     return () => {
       unsubNav();
       unsubHeader();
+      unsubDesktopClose();
     };
   }, []);
 
@@ -52,7 +57,7 @@ export function WorkspaceShell({
     if (prevPathnameRef.current !== pathname) {
       prevPathnameRef.current = pathname;
       if (mobileOpenRef.current) {
-        closingDueToRouteChangeRef.current = true;
+        suppressCloseFocusRestoreRef.current = true;
         closeMobileNav();
       }
     }
@@ -84,8 +89,8 @@ export function WorkspaceShell({
             style={{ background: 'var(--bg-secondary)' }}
             onCloseAutoFocus={(event) => {
               const trigger = consumeMobileNavTrigger();
-              if (closingDueToRouteChangeRef.current) {
-                closingDueToRouteChangeRef.current = false;
+              if (suppressCloseFocusRestoreRef.current) {
+                suppressCloseFocusRestoreRef.current = false;
                 event.preventDefault();
                 return;
               }
