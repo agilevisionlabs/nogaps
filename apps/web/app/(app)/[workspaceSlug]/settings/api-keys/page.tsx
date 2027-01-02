@@ -1,7 +1,8 @@
 'use client';
 
 import { useId, useState } from 'react';
-import { trpc } from '@/lib/trpc';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useTRPC } from '@/lib/trpc';
 import { formatTrpcError } from '@/lib/format-error';
 import { useDocumentTitle } from '@/lib/use-document-title';
 import { getSiteUrl } from '@/lib/site-url';
@@ -288,15 +289,18 @@ function CreateKeyForm({ workspaceId }: { workspaceId: string }) {
   const [expiresAt, setExpiresAt] = useState<string>('never');
   const [createdKey, setCreatedKey] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
-  const utils = trpc.useUtils();
+  const trpc = useTRPC();
+  const queryClient = useQueryClient();
 
-  const create = trpc.apiKeys.create.useMutation({
-    onSuccess: (data) => {
-      setCreatedKey(data.raw);
-      setName('');
-      utils.apiKeys.list.invalidate();
-    },
-  });
+  const create = useMutation(
+    trpc.apiKeys.create.mutationOptions({
+      onSuccess: (data) => {
+        setCreatedKey(data.raw);
+        setName('');
+        queryClient.invalidateQueries(trpc.apiKeys.list.pathFilter());
+      },
+    })
+  );
 
   function getExpiresAtDate(): string | null {
     if (expiresAt === 'never') return null;
@@ -436,30 +440,37 @@ function CreateKeyForm({ workspaceId }: { workspaceId: string }) {
 }
 
 function KeysList({ workspaceId }: { workspaceId: string }) {
+  const trpc = useTRPC();
+  const queryClient = useQueryClient();
   const {
     data: keys,
     isLoading,
     error,
     refetch,
     isFetching,
-  } = trpc.apiKeys.list.useQuery(
-    { workspaceId },
-    { meta: { resource: 'api_keys' } }
+  } = useQuery(
+    trpc.apiKeys.list.queryOptions(
+      { workspaceId },
+      { meta: { resource: 'api_keys' } }
+    )
   );
-  const utils = trpc.useUtils();
   const [hideRevoked, setHideRevoked] = useState(false);
 
-  const revoke = trpc.apiKeys.revoke.useMutation({
-    onSuccess: () => {
-      utils.apiKeys.list.invalidate();
-    },
-  });
+  const revoke = useMutation(
+    trpc.apiKeys.revoke.mutationOptions({
+      onSuccess: () => {
+        queryClient.invalidateQueries(trpc.apiKeys.list.pathFilter());
+      },
+    })
+  );
 
-  const deleteKey = trpc.apiKeys.delete.useMutation({
-    onSuccess: () => {
-      utils.apiKeys.list.invalidate();
-    },
-  });
+  const deleteKey = useMutation(
+    trpc.apiKeys.delete.mutationOptions({
+      onSuccess: () => {
+        queryClient.invalidateQueries(trpc.apiKeys.list.pathFilter());
+      },
+    })
+  );
 
   if (isLoading) {
     return (

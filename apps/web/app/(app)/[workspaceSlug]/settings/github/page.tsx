@@ -1,7 +1,8 @@
 'use client';
 
 import { useEffect, useId, useState } from 'react';
-import { trpc } from '@/lib/trpc';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useTRPC } from '@/lib/trpc';
 import { classifyQueryError, formatTrpcError } from '@/lib/format-error';
 import { getPollingBackoffInterval } from '@/lib/query-cache-error';
 import { useDocumentTitle } from '@/lib/use-document-title';
@@ -77,31 +78,37 @@ function UnsupportedStorageNotice() {
 }
 
 function Body({ workspaceId }: { workspaceId: string }) {
-  const utilsRoot = trpc.useUtils();
+  const trpc = useTRPC();
+  const queryClient = useQueryClient();
   const {
     data: integration,
     isLoading,
     error,
     refetch,
     isFetching,
-  } = trpc.githubIntegrations.get.useQuery(
-    { workspaceId },
-    {
-      meta: { resource: 'github_integration' },
-      refetchInterval: (q) =>
-        q.state.data?.lastSyncStatus === 'running' ? 1500 : false,
-    }
+  } = useQuery(
+    trpc.githubIntegrations.get.queryOptions(
+      { workspaceId },
+      {
+        meta: { resource: 'github_integration' },
+        refetchInterval: (q) =>
+          q.state.data?.lastSyncStatus === 'running' ? 1500 : false,
+      }
+    )
   );
 
   // Whenever the integration's status flips, refresh the runs list so the
   // history panel reflects the latest run without waiting for its own poll.
   useEffect(() => {
     if (!integration) return;
-    utilsRoot.githubIntegrations.recentRuns.invalidate({ workspaceId });
+    queryClient.invalidateQueries(
+      trpc.githubIntegrations.recentRuns.queryFilter({ workspaceId })
+    );
   }, [
     integration?.lastSyncStatus,
     integration?.lastSyncedAt,
-    utilsRoot,
+    queryClient,
+    trpc,
     workspaceId,
     integration,
   ]);
@@ -137,16 +144,19 @@ function ConnectForm({ workspaceId }: { workspaceId: string }) {
   const [repoUrl, setRepoUrl] = useState('');
   const [branch, setBranch] = useState('');
   const [token, setToken] = useState('');
-  const utils = trpc.useUtils();
+  const trpc = useTRPC();
+  const queryClient = useQueryClient();
 
-  const connect = trpc.githubIntegrations.connect.useMutation({
-    onSuccess: () => {
-      setRepoUrl('');
-      setBranch('');
-      setToken('');
-      utils.githubIntegrations.get.invalidate();
-    },
-  });
+  const connect = useMutation(
+    trpc.githubIntegrations.connect.mutationOptions({
+      onSuccess: () => {
+        setRepoUrl('');
+        setBranch('');
+        setToken('');
+        queryClient.invalidateQueries(trpc.githubIntegrations.get.pathFilter());
+      },
+    })
+  );
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -306,30 +316,45 @@ function StatusCard({
   workspaceId: string;
   integration: Integration;
 }) {
-  const utils = trpc.useUtils();
+  const trpc = useTRPC();
+  const queryClient = useQueryClient();
   const [showRotate, setShowRotate] = useState(false);
 
-  const update = trpc.githubIntegrations.update.useMutation({
-    onSuccess: () => utils.githubIntegrations.get.invalidate(),
-  });
-  const syncNow = trpc.githubIntegrations.syncNow.useMutation({
-    onMutate: async () => {
-      await utils.githubIntegrations.get.cancel({ workspaceId });
-      utils.githubIntegrations.get.setData({ workspaceId }, (prev) =>
-        prev ? { ...prev, lastSyncStatus: 'running' } : prev
-      );
-    },
-    onSettled: () => {
-      utils.githubIntegrations.get.invalidate();
-      utils.githubIntegrations.recentRuns.invalidate({ workspaceId });
-    },
-  });
-  const disconnect = trpc.githubIntegrations.disconnect.useMutation({
-    onSuccess: () => {
-      utils.githubIntegrations.get.invalidate();
-      utils.githubIntegrations.recentRuns.invalidate();
-    },
-  });
+  const update = useMutation(
+    trpc.githubIntegrations.update.mutationOptions({
+      onSuccess: () =>
+        queryClient.invalidateQueries(trpc.githubIntegrations.get.pathFilter()),
+    })
+  );
+  const syncNow = useMutation(
+    trpc.githubIntegrations.syncNow.mutationOptions({
+      onMutate: async () => {
+        await queryClient.cancelQueries(
+          trpc.githubIntegrations.get.queryFilter({ workspaceId })
+        );
+        queryClient.setQueryData(
+          trpc.githubIntegrations.get.queryKey({ workspaceId }),
+          (prev) => (prev ? { ...prev, lastSyncStatus: 'running' } : prev)
+        );
+      },
+      onSettled: () => {
+        queryClient.invalidateQueries(trpc.githubIntegrations.get.pathFilter());
+        queryClient.invalidateQueries(
+          trpc.githubIntegrations.recentRuns.queryFilter({ workspaceId })
+        );
+      },
+    })
+  );
+  const disconnect = useMutation(
+    trpc.githubIntegrations.disconnect.mutationOptions({
+      onSuccess: () => {
+        queryClient.invalidateQueries(trpc.githubIntegrations.get.pathFilter());
+        queryClient.invalidateQueries(
+          trpc.githubIntegrations.recentRuns.pathFilter()
+        );
+      },
+    })
+  );
 
   const cadenceSummary = !integration.enabled
     ? 'Scheduled auto-sync is paused'
@@ -567,14 +592,17 @@ function RotateTokenForm({
   onDone: () => void;
 }) {
   const [token, setToken] = useState('');
-  const utils = trpc.useUtils();
-  const rotate = trpc.githubIntegrations.rotateToken.useMutation({
-    onSuccess: () => {
-      setToken('');
-      utils.githubIntegrations.get.invalidate();
-      onDone();
-    },
-  });
+  const trpc = useTRPC();
+  const queryClient = useQueryClient();
+  const rotate = useMutation(
+    trpc.githubIntegrations.rotateToken.mutationOptions({
+      onSuccess: () => {
+        setToken('');
+        queryClient.invalidateQueries(trpc.githubIntegrations.get.pathFilter());
+        onDone();
+      },
+    })
+  );
 
   const isDisabled = rotate.isPending || !token.trim();
 
@@ -632,17 +660,21 @@ function RotateTokenForm({
 }
 
 function RecentRuns({ workspaceId }: { workspaceId: string }) {
+  const trpc = useTRPC();
   const {
     data: runs,
     error,
     refetch,
     isFetching,
-  } = trpc.githubIntegrations.recentRuns.useQuery(
-    { workspaceId, limit: 10 },
-    {
-      meta: { resource: 'github_integration' },
-      refetchInterval: (q) => getPollingBackoffInterval(q.state, 5000, 30_000),
-    }
+  } = useQuery(
+    trpc.githubIntegrations.recentRuns.queryOptions(
+      { workspaceId, limit: 10 },
+      {
+        meta: { resource: 'github_integration' },
+        refetchInterval: (q) =>
+          getPollingBackoffInterval(q.state, 5000, 30_000),
+      }
+    )
   );
 
   if (error && runs === undefined) {

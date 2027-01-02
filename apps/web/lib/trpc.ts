@@ -1,10 +1,14 @@
-import { createTRPCReact, type CreateTRPCReact } from '@trpc/react-query';
-import { httpBatchLink } from '@trpc/client';
+import { createTRPCContext } from '@trpc/tanstack-react-query';
+import {
+  createTRPCClient as createBaseTRPCClient,
+  httpBatchLink,
+  routerType,
+} from '@trpc/client';
 import superjson from 'superjson';
 import type { AppRouter } from '@/server/routers/_app';
 
-export const trpc: CreateTRPCReact<AppRouter, unknown> =
-  createTRPCReact<AppRouter>();
+export const { TRPCProvider, useTRPC, useTRPCClient } =
+  createTRPCContext<AppRouter>();
 
 function getBaseUrl() {
   if (typeof window !== 'undefined') return '';
@@ -14,7 +18,8 @@ function getBaseUrl() {
 }
 
 export function createTRPCClient() {
-  return trpc.createClient({
+  return createBaseTRPCClient({
+    router: routerType<AppRouter>(),
     links: [
       httpBatchLink({
         url: `${getBaseUrl()}/api/trpc`,

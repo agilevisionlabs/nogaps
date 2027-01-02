@@ -1,7 +1,8 @@
 'use client';
 
 import { useCallback } from 'react';
-import { trpc } from '@/lib/trpc';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useTRPC } from '@/lib/trpc';
 import { formatTrpcError } from '@/lib/format-error';
 import { toast } from '@/lib/toast-store';
 
@@ -24,45 +25,60 @@ export function toggleStarredPageIds(
  * `trpc.workspace.bootstrap` cache and rollback + error toast on failure.
  */
 export function useToggleStar(workspaceId: string) {
-  const utils = trpc.useUtils();
+  const trpc = useTRPC();
+  const queryClient = useQueryClient();
 
-  const mutation = trpc.star.toggle.useMutation({
-    meta: { suppressGlobalErrorToast: true },
-    onMutate: async (variables) => {
-      await utils.workspace.bootstrap.cancel({ workspaceId });
-      const previous = utils.workspace.bootstrap.getData({ workspaceId });
+  const mutation = useMutation(
+    trpc.star.toggle.mutationOptions({
+      meta: { suppressGlobalErrorToast: true },
+      onMutate: async (variables) => {
+        await queryClient.cancelQueries(
+          trpc.workspace.bootstrap.queryFilter({ workspaceId })
+        );
+        const previous = queryClient.getQueryData(
+          trpc.workspace.bootstrap.queryKey({ workspaceId })
+        );
 
-      if (previous) {
-        utils.workspace.bootstrap.setData({ workspaceId }, (prev) => {
-          if (!prev) return prev;
-          return {
-            ...prev,
-            starredPageIds: toggleStarredPageIds(
-              prev.starredPageIds,
-              variables.pageId
-            ),
-          };
+        if (previous) {
+          queryClient.setQueryData(
+            trpc.workspace.bootstrap.queryKey({ workspaceId }),
+            (prev) => {
+              if (!prev) return prev;
+              return {
+                ...prev,
+                starredPageIds: toggleStarredPageIds(
+                  prev.starredPageIds,
+                  variables.pageId
+                ),
+              };
+            }
+          );
+        }
+
+        return { previous };
+      },
+      onError: (error, _variables, context) => {
+        if (context?.previous) {
+          queryClient.setQueryData(
+            trpc.workspace.bootstrap.queryKey({ workspaceId }),
+            context.previous
+          );
+        }
+        toast.error({
+          title: 'Could not update star',
+          description: formatTrpcError(
+            error,
+            'Failed to update starred status. Please try again.'
+          ),
         });
-      }
-
-      return { previous };
-    },
-    onError: (error, _variables, context) => {
-      if (context?.previous) {
-        utils.workspace.bootstrap.setData({ workspaceId }, context.previous);
-      }
-      toast.error({
-        title: 'Could not update star',
-        description: formatTrpcError(
-          error,
-          'Failed to update starred status. Please try again.'
-        ),
-      });
-    },
-    onSettled: () => {
-      void utils.workspace.bootstrap.invalidate({ workspaceId });
-    },
-  });
+      },
+      onSettled: () => {
+        void queryClient.invalidateQueries(
+          trpc.workspace.bootstrap.queryFilter({ workspaceId })
+        );
+      },
+    })
+  );
 
   const toggleStar = useCallback(
     (pageId: string) => {

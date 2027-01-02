@@ -847,23 +847,23 @@ describe('Sidebar waterfall and Server Component redirect regression guards', ()
     );
 
     assert.equal(
-      sidebarSrc.includes('trpc.page.list.useQuery'),
+      sidebarSrc.includes('trpc.page.list.queryOptions'),
       false,
-      'SpaceWithPages must not call trpc.page.list.useQuery per space'
+      'SpaceWithPages must not call trpc.page.list.queryOptions per space'
     );
     assert.equal(
-      sidebarSrc.includes('trpc.space.list.useQuery'),
+      sidebarSrc.includes('trpc.space.list.queryOptions'),
       false,
-      'Sidebar must use trpc.workspace.bootstrap.useQuery instead of trpc.space.list.useQuery'
+      'Sidebar must use trpc.workspace.bootstrap.queryOptions instead of trpc.space.list.queryOptions'
     );
     assert.equal(
-      sidebarSrc.includes('trpc.workspace.bootstrap.useQuery'),
+      sidebarSrc.includes('trpc.workspace.bootstrap.queryOptions'),
       true,
-      'Sidebar must fetch data via trpc.workspace.bootstrap.useQuery'
+      'Sidebar must fetch data via trpc.workspace.bootstrap.queryOptions'
     );
     assert.match(
       sidebarSrc,
-      /trpc\.workspace\.list\.useQuery\(\s*undefined,\s*\{\s*enabled:\s*switcherOpen,?\s*\}\s*\)/,
+      /trpc\.workspace\.list\.queryOptions\(\s*undefined,\s*\{\s*enabled:\s*switcherOpen,?\s*\}\s*\)/,
       'Sidebar must defer workspace.list until switcherOpen is true'
     );
   });

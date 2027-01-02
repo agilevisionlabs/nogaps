@@ -3,7 +3,8 @@
 import { Suspense, useState, useCallback, useRef, useEffect } from 'react';
 import { useParams, useSearchParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { trpc } from '@/lib/trpc';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useTRPC } from '@/lib/trpc';
 import { formatTrpcError } from '@/lib/format-error';
 import { highlightSearchTerms } from '@/lib/highlight-search-terms';
 import { useDocumentTitle } from '@/lib/use-document-title';
@@ -39,7 +40,8 @@ function SearchPageContent() {
   const { workspaceSlug } = params;
   const searchParams = useSearchParams();
   const router = useRouter();
-  const utils = trpc.useUtils();
+  const trpc = useTRPC();
+  const queryClient = useQueryClient();
 
   const query = searchParams.get('q') ?? '';
   const spaceId = searchParams.get('spaceId') ?? '';
@@ -64,9 +66,11 @@ function SearchPageContent() {
   const workspace = useWorkspace();
 
   // Load accessible spaces for filter dropdown
-  const { data: spaces } = trpc.space.list.useQuery({
-    workspaceId: workspace.id,
-  });
+  const { data: spaces } = useQuery(
+    trpc.space.list.queryOptions({
+      workspaceId: workspace.id,
+    })
+  );
 
   useDocumentTitle(['Search', workspace.name]);
 
@@ -77,17 +81,19 @@ function SearchPageContent() {
     data: initialResults,
     isLoading: searchLoading,
     error: searchError,
-  } = trpc.search.query.useQuery(
-    {
-      workspaceId: workspace.id,
-      query,
-      spaceId: spaceId || undefined,
-      limit: PAGE_SIZE + 1,
-      offset: 0,
-    },
-    {
-      enabled: query.trim().length > 0 && !isQueryTooLong,
-    }
+  } = useQuery(
+    trpc.search.query.queryOptions(
+      {
+        workspaceId: workspace.id,
+        query,
+        spaceId: spaceId || undefined,
+        limit: PAGE_SIZE + 1,
+        offset: 0,
+      },
+      {
+        enabled: query.trim().length > 0 && !isQueryTooLong,
+      }
+    )
   );
 
   type SearchResultItem = NonNullable<typeof initialResults>[number];
@@ -191,13 +197,15 @@ function SearchPageContent() {
     });
 
     try {
-      const batch = await utils.search.query.fetch({
-        workspaceId: workspace.id,
-        query,
-        spaceId: spaceId || undefined,
-        limit: PAGE_SIZE + 1,
-        offset: nextOffset,
-      });
+      const batch = await queryClient.fetchQuery(
+        trpc.search.query.queryOptions({
+          workspaceId: workspace.id,
+          query,
+          spaceId: spaceId || undefined,
+          limit: PAGE_SIZE + 1,
+          offset: nextOffset,
+        })
+      );
 
       if (searchKeyRef.current !== requestKey) return;
 
@@ -243,7 +251,8 @@ function SearchPageContent() {
     hasMore,
     searchKey,
     results.length,
-    utils.search.query,
+    queryClient,
+    trpc,
     initialItems,
     initialHasMore,
   ]);

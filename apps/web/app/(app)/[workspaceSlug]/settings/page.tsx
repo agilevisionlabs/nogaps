@@ -3,7 +3,8 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Download, Loader2, Save } from 'lucide-react';
-import { trpc } from '@/lib/trpc';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useTRPC } from '@/lib/trpc';
 import { formatTrpcError } from '@/lib/format-error';
 import { useDocumentTitle } from '@/lib/use-document-title';
 import { useSettingsWorkspace } from './_components/settings-context';
@@ -70,20 +71,25 @@ function WorkspaceNameForm({
   const [prevInitialName, setPrevInitialName] = useState(initialName);
   const [name, setName] = useState(initialName);
   const router = useRouter();
-  const utils = trpc.useUtils();
+  const trpc = useTRPC();
+  const queryClient = useQueryClient();
 
   if (prevInitialName !== initialName) {
     setPrevInitialName(initialName);
     setName(initialName);
   }
 
-  const updateWorkspace = trpc.workspace.update.useMutation({
-    onSuccess: () => {
-      utils.workspace.bootstrap.invalidate({ workspaceId });
-      utils.workspace.list.invalidate();
-      router.refresh();
-    },
-  });
+  const updateWorkspace = useMutation(
+    trpc.workspace.update.mutationOptions({
+      onSuccess: () => {
+        queryClient.invalidateQueries(
+          trpc.workspace.bootstrap.queryFilter({ workspaceId })
+        );
+        queryClient.invalidateQueries(trpc.workspace.list.pathFilter());
+        router.refresh();
+      },
+    })
+  );
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();

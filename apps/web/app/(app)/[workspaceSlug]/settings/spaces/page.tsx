@@ -12,7 +12,8 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { trpc } from '@/lib/trpc';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useTRPC } from '@/lib/trpc';
 import { cn } from '@/lib/cn';
 import { formatTrpcError } from '@/lib/format-error';
 import { spaceColor } from '@/lib/space-color';
@@ -87,24 +88,29 @@ function SpacesSettingsContent({ workspaceId }: { workspaceId: string }) {
   const searchParams = useSearchParams();
   const initialSpaceId = searchParams.get('space');
 
+  const trpc = useTRPC();
   const {
     data: spaces,
     isLoading,
     error: spacesError,
     refetch: refetchSpaces,
     isFetching: spacesFetching,
-  } = trpc.space.list.useQuery(
-    { workspaceId },
-    { meta: { resource: 'spaces' } }
+  } = useQuery(
+    trpc.space.list.queryOptions(
+      { workspaceId },
+      { meta: { resource: 'spaces' } }
+    )
   );
   const {
     data: members,
     error: membersError,
     refetch: refetchMembers,
     isFetching: membersFetching,
-  } = trpc.workspace.members.useQuery(
-    { workspaceId },
-    { meta: { resource: 'members' } }
+  } = useQuery(
+    trpc.workspace.members.queryOptions(
+      { workspaceId },
+      { meta: { resource: 'members' } }
+    )
   );
 
   const [prevInitialSpaceId, setPrevInitialSpaceId] = useState(initialSpaceId);
@@ -334,14 +340,17 @@ function CreateSpaceCard({
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [visibility, setVisibility] = useState<'open' | 'private'>('open');
-  const utils = trpc.useUtils();
+  const trpc = useTRPC();
+  const queryClient = useQueryClient();
 
-  const createSpace = trpc.space.create.useMutation({
-    onSuccess: (created) => {
-      utils.space.list.invalidate();
-      onCreated(created.id);
-    },
-  });
+  const createSpace = useMutation(
+    trpc.space.create.mutationOptions({
+      onSuccess: (created) => {
+        queryClient.invalidateQueries(trpc.space.list.pathFilter());
+        onCreated(created.id);
+      },
+    })
+  );
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -503,27 +512,36 @@ function SpaceEditCard({
     space.visibility === 'private' ? 'private' : 'open'
   );
   const [savedNotice, setSavedNotice] = useState(false);
-  const utils = trpc.useUtils();
+  const trpc = useTRPC();
+  const queryClient = useQueryClient();
 
-  const { data: spaceMembers } = trpc.space.listMembers.useQuery({
-    workspaceId,
-    spaceId: space.id,
-  });
+  const { data: spaceMembers } = useQuery(
+    trpc.space.listMembers.queryOptions({
+      workspaceId,
+      spaceId: space.id,
+    })
+  );
 
-  const updateSpace = trpc.space.update.useMutation({
-    onSuccess: () => {
-      utils.space.list.invalidate();
-      utils.space.getBySlug.invalidate({ workspaceId, slug: space.slug });
-      setSavedNotice(true);
-    },
-  });
+  const updateSpace = useMutation(
+    trpc.space.update.mutationOptions({
+      onSuccess: () => {
+        queryClient.invalidateQueries(trpc.space.list.pathFilter());
+        queryClient.invalidateQueries(
+          trpc.space.getBySlug.queryFilter({ workspaceId, slug: space.slug })
+        );
+        setSavedNotice(true);
+      },
+    })
+  );
 
-  const deleteSpace = trpc.space.delete.useMutation({
-    onSuccess: () => {
-      utils.space.list.invalidate();
-      onDeleted();
-    },
-  });
+  const deleteSpace = useMutation(
+    trpc.space.delete.mutationOptions({
+      onSuccess: () => {
+        queryClient.invalidateQueries(trpc.space.list.pathFilter());
+        onDeleted();
+      },
+    })
+  );
 
   const trimmedName = name.trim();
   const trimmedIcon = icon.trim();
@@ -866,7 +884,8 @@ function SpaceMembersPanel({
   const [selectedRole, setSelectedRole] = useState<'viewer' | 'editor'>(
     'viewer'
   );
-  const utils = trpc.useUtils();
+  const trpc = useTRPC();
+  const queryClient = useQueryClient();
 
   const {
     data: spaceMembers,
@@ -874,26 +893,36 @@ function SpaceMembersPanel({
     error: spaceMembersError,
     refetch: refetchSpaceMembers,
     isFetching: spaceMembersFetching,
-  } = trpc.space.listMembers.useQuery(
-    {
-      workspaceId,
-      spaceId,
-    },
-    { meta: { resource: 'members' } }
+  } = useQuery(
+    trpc.space.listMembers.queryOptions(
+      {
+        workspaceId,
+        spaceId,
+      },
+      { meta: { resource: 'members' } }
+    )
   );
 
-  const addMember = trpc.space.addMember.useMutation({
-    onSuccess: () => {
-      utils.space.listMembers.invalidate({ workspaceId, spaceId });
-      setSelectedUserId('');
-    },
-  });
+  const addMember = useMutation(
+    trpc.space.addMember.mutationOptions({
+      onSuccess: () => {
+        queryClient.invalidateQueries(
+          trpc.space.listMembers.queryFilter({ workspaceId, spaceId })
+        );
+        setSelectedUserId('');
+      },
+    })
+  );
 
-  const removeMember = trpc.space.removeMember.useMutation({
-    onSuccess: () => {
-      utils.space.listMembers.invalidate({ workspaceId, spaceId });
-    },
-  });
+  const removeMember = useMutation(
+    trpc.space.removeMember.mutationOptions({
+      onSuccess: () => {
+        queryClient.invalidateQueries(
+          trpc.space.listMembers.queryFilter({ workspaceId, spaceId })
+        );
+      },
+    })
+  );
 
   const existingIds = new Set(spaceMembers?.map((m) => m.userId) ?? []);
   const eligibleMembers = workspaceMembers.filter(

@@ -75,7 +75,8 @@ import {
 } from '@nogaps/markdown/src/image-presentation';
 
 import { useParams, useRouter } from 'next/navigation';
-import { trpc } from '@/lib/trpc';
+import { useQueryClient } from '@tanstack/react-query';
+import { useTRPC } from '@/lib/trpc';
 import { useCollabUrl } from '@/components/runtime-config';
 import {
   resolveFromPage,
@@ -2303,7 +2304,8 @@ export const MilkdownEditor = memo(function MilkdownEditor({
   const params = useParams();
   const workspaceSlug =
     typeof params?.workspaceSlug === 'string' ? params.workspaceSlug : null;
-  const utils = trpc.useUtils();
+  const trpc = useTRPC();
+  const queryClient = useQueryClient();
 
   const handleClick = useCallback(
     async (event: React.MouseEvent<HTMLDivElement>) => {
@@ -2350,10 +2352,12 @@ export const MilkdownEditor = memo(function MilkdownEditor({
       let targetFilePath: string | null = null;
       if (id) {
         try {
-          const row = await utils.page.getFilePathById.fetch({
-            workspaceId: pageContext.workspaceId,
-            pageId: id,
-          });
+          const row = await queryClient.fetchQuery(
+            trpc.page.getFilePathById.queryOptions({
+              workspaceId: pageContext.workspaceId,
+              pageId: id,
+            })
+          );
           targetFilePath = row?.filePath ?? null;
         } catch {
           targetFilePath = null;
@@ -2367,7 +2371,7 @@ export const MilkdownEditor = memo(function MilkdownEditor({
       const inAppPath = targetFilePath.replace(/\.md$/, '');
       router.push(`/${workspaceSlug}/${inAppPath}`);
     },
-    [editable, pageContext, router, utils, workspaceSlug]
+    [editable, pageContext, queryClient, router, trpc, workspaceSlug]
   );
 
   return (

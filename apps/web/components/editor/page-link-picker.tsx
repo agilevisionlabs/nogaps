@@ -1,7 +1,8 @@
 'use client';
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { trpc } from '@/lib/trpc';
+import { useQuery } from '@tanstack/react-query';
+import { useTRPC } from '@/lib/trpc';
 import { buildPageLinkHref } from '@/lib/portable-paths';
 import { QueryErrorState } from '@/components/ui/query-error-state';
 import { Loader2, FileText } from 'lucide-react';
@@ -42,6 +43,7 @@ export function PageLinkPicker({
       })
   );
 
+  const trpc = useTRPC();
   const {
     data: results,
     isLoading,
@@ -49,9 +51,11 @@ export function PageLinkPicker({
     error,
     refetch,
     isFetching,
-  } = trpc.page.searchByTitle.useQuery(
-    { workspaceId, query, excludePageId, limit: 10 },
-    { staleTime: 5_000 }
+  } = useQuery(
+    trpc.page.searchByTitle.queryOptions(
+      { workspaceId, query, excludePageId, limit: 10 },
+      { staleTime: 5_000 }
+    )
   );
 
   useOverlayDismiss({

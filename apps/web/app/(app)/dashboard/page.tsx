@@ -4,7 +4,8 @@ import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { SLUG_PATTERN, slugify } from '@nogaps/shared';
-import { trpc } from '@/lib/trpc';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useTRPC } from '@/lib/trpc';
 import { formatTrpcError } from '@/lib/format-error';
 import { buildInviteDestination } from '@/lib/invite-redirect';
 import { Plus, Briefcase, ArrowRight, Loader2, Mail } from 'lucide-react';
@@ -27,21 +28,22 @@ function CreateParamSync({ onOpenCreate }: { onOpenCreate: () => void }) {
 
 export default function DashboardPage() {
   const router = useRouter();
-  const utils = trpc.useUtils();
+  const trpc = useTRPC();
+  const queryClient = useQueryClient();
   const {
     data: workspaces,
     isLoading,
     error: workspacesError,
     refetch: refetchWorkspaces,
     isFetching: workspacesFetching,
-  } = trpc.workspace.list.useQuery();
+  } = useQuery(trpc.workspace.list.queryOptions());
   const {
     data: myInvitations,
     isLoading: invitesLoading,
     error: invitesError,
     refetch: refetchInvites,
     isFetching: invitesFetching,
-  } = trpc.workspace.myInvitations.useQuery();
+  } = useQuery(trpc.workspace.myInvitations.queryOptions());
   const [showCreate, setShowCreate] = useState(false);
   const [acceptingInviteId, setAcceptingInviteId] = useState<string | null>(
     null
@@ -51,21 +53,25 @@ export default function DashboardPage() {
     setShowCreate(true);
   }, []);
 
-  const acceptInviteById = trpc.workspace.acceptInviteById.useMutation({
-    onMutate: ({ invitationId }) => {
-      setAcceptingInviteId(invitationId);
-    },
-    onSuccess: (data) => {
-      utils.workspace.list.invalidate();
-      utils.workspace.myInvitations.invalidate();
-      router.push(
-        buildInviteDestination(data.workspaceSlug, data.targetPagePath)
-      );
-    },
-    onError: () => {
-      setAcceptingInviteId(null);
-    },
-  });
+  const acceptInviteById = useMutation(
+    trpc.workspace.acceptInviteById.mutationOptions({
+      onMutate: ({ invitationId }) => {
+        setAcceptingInviteId(invitationId);
+      },
+      onSuccess: (data) => {
+        queryClient.invalidateQueries(trpc.workspace.list.pathFilter());
+        queryClient.invalidateQueries(
+          trpc.workspace.myInvitations.pathFilter()
+        );
+        router.push(
+          buildInviteDestination(data.workspaceSlug, data.targetPagePath)
+        );
+      },
+      onError: () => {
+        setAcceptingInviteId(null);
+      },
+    })
+  );
 
   const isInitialLoading =
     (isLoading && !workspacesError) ||
@@ -322,17 +328,20 @@ function CreateWorkspaceForm({ onCancel }: { onCancel?: () => void }) {
   const [slugEdited, setSlugEdited] = useState(false);
   const [slug, setSlug] = useState('');
   const [validationError, setValidationError] = useState<string | null>(null);
-  const utils = trpc.useUtils();
+  const trpc = useTRPC();
+  const queryClient = useQueryClient();
 
   const autoSlug = useMemo(() => slugify(name), [name]);
   const finalSlug = slugEdited ? slug : autoSlug;
 
-  const createWorkspace = trpc.workspace.create.useMutation({
-    onSuccess: (created) => {
-      utils.workspace.list.invalidate();
-      router.push(created.starterPath || `/${created.slug}`);
-    },
-  });
+  const createWorkspace = useMutation(
+    trpc.workspace.create.mutationOptions({
+      onSuccess: (created) => {
+        queryClient.invalidateQueries(trpc.workspace.list.pathFilter());
+        router.push(created.starterPath || `/${created.slug}`);
+      },
+    })
+  );
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
