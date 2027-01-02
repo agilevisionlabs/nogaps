@@ -15,6 +15,7 @@ import { cn } from '@/lib/cn';
 import { formatTrpcError } from '@/lib/format-error';
 import { useDocumentTitle } from '@/lib/use-document-title';
 import { FormField } from '@/components/ui/form-field';
+import { QueryErrorState } from '@/components/ui/query-error-state';
 import {
   AdminOnlyNotice,
   useSettingsWorkspace,
@@ -90,12 +91,29 @@ function MembersSection({
   currentUserId: string;
   currentUserRole: string;
 }) {
-  const { data: members, isLoading } = trpc.workspace.members.useQuery({
-    workspaceId,
-  });
-  const { data: invitations } = trpc.workspace.listInvitations.useQuery({
-    workspaceId,
-  });
+  const {
+    data: members,
+    isLoading,
+    error: membersError,
+    refetch: refetchMembers,
+    isFetching: membersFetching,
+  } = trpc.workspace.members.useQuery(
+    {
+      workspaceId,
+    },
+    { meta: { resource: 'members' } }
+  );
+  const {
+    data: invitations,
+    error: invitationsError,
+    refetch: refetchInvitations,
+    isFetching: invitationsFetching,
+  } = trpc.workspace.listInvitations.useQuery(
+    {
+      workspaceId,
+    },
+    { meta: { resource: 'invitations' } }
+  );
   const utils = trpc.useUtils();
   const [showInvite, setShowInvite] = useState(false);
   const [confirmRemoveMemberId, setConfirmRemoveMemberId] = useState<
@@ -196,6 +214,15 @@ function MembersSection({
         <div className="mt-4">
           <Loader2 className="h-4 w-4 animate-spin text-[var(--text-tertiary)]" />
         </div>
+      ) : membersError && members === undefined ? (
+        <QueryErrorState
+          variant="inline"
+          error={membersError}
+          resource="members"
+          onRetry={() => refetchMembers()}
+          isRetrying={membersFetching}
+          className="mt-4"
+        />
       ) : (
         <ul className="mt-4 divide-y divide-[var(--border-weak)]">
           {members?.map((member) => {
@@ -310,123 +337,141 @@ function MembersSection({
         </ul>
       )}
 
-      {invitations && invitations.length > 0 && (
+      {invitationsError && invitations === undefined ? (
         <div className="mt-6 border-t border-[var(--border-weak)] pt-4">
           <h3 className="flex items-center gap-1.5 text-xs font-medium uppercase tracking-wide text-[var(--text-secondary)]">
             <Mail className="h-3.5 w-3.5" />
             Pending invitations
           </h3>
-          {revokeInvitation.error && (
-            <p className="mt-2 text-xs text-red-600 dark:text-red-400">
-              {formatTrpcError(revokeInvitation.error)}
-            </p>
-          )}
-          {regenerateInvitation.error && (
-            <p className="mt-2 text-xs text-red-600 dark:text-red-400">
-              {formatTrpcError(regenerateInvitation.error)}
-            </p>
-          )}
-          <ul className="mt-2 divide-y divide-[var(--border-weak)]">
-            {invitations.map((inv) => {
-              const isConfirmingRevoke = confirmRevokeInviteId === inv.id;
-              const isCopied = copiedInviteId === inv.id;
-              const regenLink = regeneratedLinks[inv.id];
+          <QueryErrorState
+            variant="inline"
+            error={invitationsError}
+            resource="invitations"
+            onRetry={() => refetchInvitations()}
+            isRetrying={invitationsFetching}
+            className="mt-3"
+          />
+        </div>
+      ) : (
+        invitations &&
+        invitations.length > 0 && (
+          <div className="mt-6 border-t border-[var(--border-weak)] pt-4">
+            <h3 className="flex items-center gap-1.5 text-xs font-medium uppercase tracking-wide text-[var(--text-secondary)]">
+              <Mail className="h-3.5 w-3.5" />
+              Pending invitations
+            </h3>
+            {revokeInvitation.error && (
+              <p className="mt-2 text-xs text-red-600 dark:text-red-400">
+                {formatTrpcError(revokeInvitation.error)}
+              </p>
+            )}
+            {regenerateInvitation.error && (
+              <p className="mt-2 text-xs text-red-600 dark:text-red-400">
+                {formatTrpcError(regenerateInvitation.error)}
+              </p>
+            )}
+            <ul className="mt-2 divide-y divide-[var(--border-weak)]">
+              {invitations.map((inv) => {
+                const isConfirmingRevoke = confirmRevokeInviteId === inv.id;
+                const isCopied = copiedInviteId === inv.id;
+                const regenLink = regeneratedLinks[inv.id];
 
-              return (
-                <li key={inv.id} className="py-2.5 text-sm">
-                  <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                    <div className="min-w-0">
-                      <p className="truncate font-medium text-[var(--text-primary)]">
-                        {inv.email}
-                      </p>
-                      <p className="text-xs text-[var(--text-secondary)]">
-                        Expires {new Date(inv.expiresAt).toLocaleDateString()}
-                      </p>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="rounded-full bg-[var(--bg-secondary)] px-2 py-0.5 text-xs font-medium text-[var(--text-secondary)]">
-                        {inv.role}
-                      </span>
+                return (
+                  <li key={inv.id} className="py-2.5 text-sm">
+                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                      <div className="min-w-0">
+                        <p className="truncate font-medium text-[var(--text-primary)]">
+                          {inv.email}
+                        </p>
+                        <p className="text-xs text-[var(--text-secondary)]">
+                          Expires {new Date(inv.expiresAt).toLocaleDateString()}
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="rounded-full bg-[var(--bg-secondary)] px-2 py-0.5 text-xs font-medium text-[var(--text-secondary)]">
+                          {inv.role}
+                        </span>
 
-                      {inv.token ? (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            handleCopyInviteLink(inv.id, inv.token!)
-                          }
-                          className="inline-flex items-center gap-1 rounded-md border border-[var(--border-mid)] bg-[var(--bg-secondary)] px-2 py-1 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-tertiary)]"
-                        >
-                          {isCopied ? (
-                            <Check className="h-3 w-3" />
-                          ) : (
-                            <Copy className="h-3 w-3" />
-                          )}
-                          {isCopied ? 'Copied' : 'Copy link'}
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            regenerateInvitation.mutate({
-                              workspaceId,
-                              invitationId: inv.id,
-                            })
-                          }
-                          disabled={regenerateInvitation.isPending}
-                          className="inline-flex items-center gap-1 rounded-md border border-[var(--border-mid)] bg-[var(--bg-secondary)] px-2 py-1 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-tertiary)] disabled:opacity-50"
-                        >
-                          <RefreshCw className="h-3 w-3" />
-                          Regenerate link
-                        </button>
-                      )}
-
-                      {isConfirmingRevoke ? (
-                        <div className="flex items-center gap-1.5">
+                        {inv.token ? (
                           <button
                             type="button"
                             onClick={() =>
-                              revokeInvitation.mutate({
+                              handleCopyInviteLink(inv.id, inv.token!)
+                            }
+                            className="inline-flex items-center gap-1 rounded-md border border-[var(--border-mid)] bg-[var(--bg-secondary)] px-2 py-1 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-tertiary)]"
+                          >
+                            {isCopied ? (
+                              <Check className="h-3 w-3" />
+                            ) : (
+                              <Copy className="h-3 w-3" />
+                            )}
+                            {isCopied ? 'Copied' : 'Copy link'}
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              regenerateInvitation.mutate({
                                 workspaceId,
                                 invitationId: inv.id,
                               })
                             }
-                            disabled={revokeInvitation.isPending}
-                            className="rounded-md bg-red-600 px-2 py-1 text-xs font-medium text-white hover:bg-red-700 disabled:opacity-50"
+                            disabled={regenerateInvitation.isPending}
+                            className="inline-flex items-center gap-1 rounded-md border border-[var(--border-mid)] bg-[var(--bg-secondary)] px-2 py-1 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-tertiary)] disabled:opacity-50"
                           >
-                            Confirm revoke?
+                            <RefreshCw className="h-3 w-3" />
+                            Regenerate link
                           </button>
+                        )}
+
+                        {isConfirmingRevoke ? (
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                revokeInvitation.mutate({
+                                  workspaceId,
+                                  invitationId: inv.id,
+                                })
+                              }
+                              disabled={revokeInvitation.isPending}
+                              className="rounded-md bg-red-600 px-2 py-1 text-xs font-medium text-white hover:bg-red-700 disabled:opacity-50"
+                            >
+                              Confirm revoke?
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmRevokeInviteId(null)}
+                              className="rounded-md px-2 py-1 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : (
                           <button
                             type="button"
-                            onClick={() => setConfirmRevokeInviteId(null)}
-                            className="rounded-md px-2 py-1 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                            onClick={() => setConfirmRevokeInviteId(inv.id)}
+                            disabled={revokeInvitation.isPending}
+                            className="rounded-md border border-red-300 px-2 py-1 text-xs font-medium text-red-600 hover:bg-red-50 disabled:opacity-50 dark:border-red-900/60 dark:text-red-400 dark:hover:bg-red-950/30"
                           >
-                            Cancel
+                            Revoke
                           </button>
-                        </div>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => setConfirmRevokeInviteId(inv.id)}
-                          disabled={revokeInvitation.isPending}
-                          className="rounded-md border border-red-300 px-2 py-1 text-xs font-medium text-red-600 hover:bg-red-50 disabled:opacity-50 dark:border-red-900/60 dark:text-red-400 dark:hover:bg-red-950/30"
-                        >
-                          Revoke
-                        </button>
-                      )}
+                        )}
+                      </div>
                     </div>
-                  </div>
-                  {regenLink && (
-                    <div className="mt-2 w-full min-w-0 overflow-x-auto">
-                      <code className="block rounded bg-[var(--bg-secondary)] px-2.5 py-1.5 font-mono text-xs text-[var(--text-primary)]">
-                        {regenLink}
-                      </code>
-                    </div>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-        </div>
+                    {regenLink && (
+                      <div className="mt-2 w-full min-w-0 overflow-x-auto">
+                        <code className="block rounded bg-[var(--bg-secondary)] px-2.5 py-1.5 font-mono text-xs text-[var(--text-primary)]">
+                          {regenLink}
+                        </code>
+                      </div>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        )
       )}
     </section>
   );

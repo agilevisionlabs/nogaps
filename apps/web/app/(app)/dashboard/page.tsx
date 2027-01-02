@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { trpc } from '@/lib/trpc';
 import { formatTrpcError } from '@/lib/format-error';
+import { buildInviteDestination } from '@/lib/invite-redirect';
 import { Plus, Briefcase, ArrowRight, Loader2, Mail } from 'lucide-react';
 import { FormField } from '@/components/ui/form-field';
 import { QueryErrorState } from '@/components/ui/query-error-state';
@@ -61,7 +62,9 @@ export default function DashboardPage() {
     onSuccess: (data) => {
       utils.workspace.list.invalidate();
       utils.workspace.myInvitations.invalidate();
-      router.push(`/${data.workspaceSlug}`);
+      router.push(
+        buildInviteDestination(data.workspaceSlug, data.targetPagePath)
+      );
     },
   });
 
