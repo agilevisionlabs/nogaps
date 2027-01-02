@@ -20,6 +20,13 @@ describe('login-helpers', () => {
     assert.equal(getSafeCallbackUrl(''), '/');
     assert.equal(getSafeCallbackUrl('//evil.com'), '/');
     assert.equal(getSafeCallbackUrl('https://evil.com/phish'), '/');
+    assert.equal(
+      getSafeCallbackUrl('/dashboard\r\nSet-Cookie: a=b'),
+      '/dashboardSet-Cookie: a=b'
+    );
+    assert.equal(getSafeCallbackUrl('/demo\0?tab=docs'), '/demo?tab=docs');
+    assert.equal(getSafeCallbackUrl('/\r/evil.com'), '/');
+    assert.equal(getSafeCallbackUrl('\r\n\0'), '/');
   });
 
   it('marks only email-related errors as email field errors', () => {

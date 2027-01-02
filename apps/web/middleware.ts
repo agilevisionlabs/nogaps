@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from 'next/server';
+import { sanitizeCallbackUrl } from '@/lib/callback-url';
 
 const PUBLIC_FILE_PATH =
   /\.(?:ico|png|jpg|jpeg|gif|webp|svg|css|js|map|woff2?|txt|xml)$/i;
@@ -22,14 +23,6 @@ const CONTENT_SECURITY_POLICY = [
   "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
   "connect-src 'self' ws: wss:",
 ].join('; ');
-
-function sanitizeCallbackUrl(pathname: string, search: string): string {
-  const combined = `${pathname}${search}`.replace(/[\r\n\0]/g, '');
-  if (!combined.startsWith('/') || combined.startsWith('//')) {
-    return '/';
-  }
-  return combined;
-}
 
 function applyHeaders(
   res: NextResponse,
@@ -66,7 +59,7 @@ function applyHeaders(
 
 export default function middleware(req: NextRequest) {
   const { pathname, search } = req.nextUrl;
-  const callbackUrl = sanitizeCallbackUrl(pathname, search);
+  const callbackUrl = sanitizeCallbackUrl(`${pathname}${search}`);
 
   // Strip/overwrite any incoming x-callback-url header on every request
   const requestHeaders = new Headers(req.headers);

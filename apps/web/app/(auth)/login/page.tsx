@@ -1,14 +1,5 @@
+import { sanitizeCallbackUrl } from '@/lib/callback-url';
 import { LoginForm } from './login-form';
-
-function sanitizeCallbackUrl(raw: string | string[] | undefined): string {
-  const value = Array.isArray(raw) ? raw[0] : raw;
-  if (!value) return '/';
-  const cleaned = value.replace(/[\r\n\0]/g, '');
-  if (!cleaned.startsWith('/') || cleaned.startsWith('//')) {
-    return '/';
-  }
-  return cleaned;
-}
 
 export default async function LoginPage({
   searchParams,

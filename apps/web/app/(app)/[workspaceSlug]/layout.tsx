@@ -6,16 +6,8 @@ import {
   type SidebarWorkspaceSummary,
 } from '@/server/sidebar-bootstrap';
 import { WorkspaceShell } from '@/components/workspace-shell';
+import { sanitizeCallbackUrlOrNull } from '@/lib/callback-url';
 import { RememberWorkspace } from './remember-workspace';
-
-function getSafeCallbackUrl(raw: string | null): string | null {
-  if (!raw) return null;
-  const cleaned = raw.replace(/[\r\n\0]/g, '');
-  if (!cleaned.startsWith('/') || cleaned.startsWith('//')) {
-    return null;
-  }
-  return cleaned;
-}
 
 export default async function WorkspaceLayout({
   children,
@@ -29,7 +21,9 @@ export default async function WorkspaceLayout({
 
   if (!userId) {
     const reqHeaders = await headers();
-    const callbackUrl = getSafeCallbackUrl(reqHeaders.get('x-callback-url'));
+    const callbackUrl = sanitizeCallbackUrlOrNull(
+      reqHeaders.get('x-callback-url')
+    );
     if (callbackUrl) {
       redirect(`/login?callbackUrl=${encodeURIComponent(callbackUrl)}`);
     }
