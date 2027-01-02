@@ -2,11 +2,12 @@
 
 Instructions for coding agents and contributors working in the **NoGaps** repository.
 
-## Prerequisites
+## Runtime & Prerequisites
 
-- **Node.js** `>= 20.16.0` (Node 22 LTS matches CI)
-- **pnpm** `9.15.0` (`corepack enable pnpm`)
-- **Docker** with Docker Compose v2 (required for PostgreSQL 17, Valkey 8, and RustFS S3-compatible storage)
+- **Node.js**: Pinned to Node `26` in `.nvmrc` (`>=26.0.0` in `package.json`). Use `nvm use` (or ensure `node -v` reports `v26.x`).
+- **pnpm**: Pinned to `pnpm@9.15.0` in `package.json` (`packageManager`). Install globally with `npm install -g pnpm@9.15.0` — do **not** run `corepack enable pnpm`, because Node 26 removed Corepack.
+- **Runtime parity**: `.nvmrc`, `package.json` (`engines.node`), `Dockerfile.web`, `Dockerfile.collab`, and `@types/node` across workspace packages must stay on the same Node.js major version. This is enforced automatically by `tests/unit/node-runtime-parity.test.ts`.
+- **Docker**: Docker with Docker Compose v2 (required for PostgreSQL 17, Valkey 8, and RustFS S3-compatible storage).
 
 Install workspace dependencies before running any checks:
 
@@ -16,7 +17,7 @@ pnpm install --frozen-lockfile
 
 ## Reproducing All CI Checks Locally
 
-The `.github/workflows/quality.yml` workflow runs on every pull request and push to `main`. Run the matching commands below before pushing changes.
+The `.github/workflows/quality.yml` workflow runs on every pull request and push to `main`. Run the matching commands below (matching `.github/workflows/quality.yml` and `CONTRIBUTING.md`) before pushing changes.
 
 ### 1. Static Checks, Build & Unit Tests (no Docker required)
 
@@ -104,5 +105,6 @@ pnpm test:security
 ## Guardrails
 
 - **Never enable `ALLOW_E2E_LOGIN=true` in production builds or release workflows.** `/api/dev/login`, `/api/dev/test-workspace`, and `/api/dev/test-page` are strictly development/test endpoints guarded by `NODE_ENV !== 'production' && ALLOW_E2E_LOGIN === 'true'`.
-- **Multi-tenant RLS:** Any new tenant-scoped table in `packages/db/src/schema/` must include `workspace_id` and PostgreSQL Row-Level Security policies compatible with the `nogaps_app` role (`docker/init-db.sql`).
-- **No secrets in git:** Never commit `.env.local`, `.env*` files, or credentials.
+- **Multi-tenant RLS:** Any new tenant-scoped database table in `packages/db/src/schema/` must include `workspace_id`, appropriate composite foreign keys, and PostgreSQL Row-Level Security (RLS) policies compatible with the `nogaps_app` role (`docker/init-db.sql`).
+- **CI job stability:** Preserve existing CI job IDs and display names in `.github/workflows/quality.yml`.
+- **No secrets in git:** Never commit `.env.local`, `.env*` files, secrets, or real credentials.

@@ -1,6 +1,12 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 import { createPortal } from 'react-dom';
 import { commandsCtx, editorViewCtx } from '@milkdown/core';
 import { useInstance } from '@milkdown/react';
@@ -14,350 +20,463 @@ import {
   selectRowCommand,
 } from '@milkdown/preset-gfm';
 import { TextSelection } from '@milkdown/prose/state';
+import {
+  ArrowDown,
+  ArrowLeft,
+  ArrowRight,
+  ArrowUp,
+  ChevronDown,
+  Plus,
+  Trash2,
+} from 'lucide-react';
+import {
+  computeAnchoredOverlayPosition,
+  type OverlayPlacement,
+  type OverlayRect,
+  type OverlaySize,
+} from './overlay-positioning';
+import {
+  getVisibleClipRect,
+  resolveTargetElement,
+} from './table-hover-controller';
+import { useOverlayDismiss } from './use-overlay-dismiss';
 
 interface Props {
   editable: boolean;
 }
 
-type EdgeZone = 'right' | 'left' | 'bottom' | 'top' | null;
-
-interface ClipRect {
-  top: number;
-  left: number;
-  right: number;
-  bottom: number;
-}
-
-interface HoverState {
+interface ActiveTableState {
   cell: HTMLElement;
-  cellRect: DOMRect;
-  tableRect: DOMRect;
-  clipRect: ClipRect;
+  cellRect: OverlayRect;
+  tableRect: OverlayRect;
+  clipRect: OverlayRect;
   rowIndex: number;
   colIndex: number;
-  edgeZone: EdgeZone;
 }
 
-const EDGE_ZONE_PX = 10;
-const EDGE_HYSTERESIS_PX = 2;
-// How far above / to the left of the table the cursor can stray while still
-// "reaching" the row/column handles without us clearing the hover state.
-const HANDLE_REACH_PX = 32;
+interface PositionedOverlay {
+  left: number;
+  top: number;
+  placement: OverlayPlacement;
+}
 
-function getVisibleClipRect(tableEl: HTMLElement): ClipRect {
-  let top = 0;
-  let left = 0;
-  let right = window.innerWidth;
-  let bottom = window.innerHeight;
+const DEFAULT_BAR_SIZE: OverlaySize = { width: 280, height: 38 };
+const DEFAULT_MENU_SIZE: OverlaySize = { width: 184, height: 120 };
 
-  let parent = tableEl.parentElement;
-  while (
-    parent &&
-    parent !== document.body &&
-    parent !== document.documentElement
+function toOverlayRect(rect: DOMRect): OverlayRect {
+  return {
+    top: rect.top,
+    left: rect.left,
+    right: rect.right,
+    bottom: rect.bottom,
+  };
+}
+
+function findCellFromNode(
+  node: Node | null,
+  editorEl: HTMLElement
+): HTMLElement | null {
+  const element = resolveTargetElement(node);
+  if (!element) return null;
+  const cell = element.closest('td, th') as HTMLElement | null;
+  if (!cell || !editorEl.contains(cell)) return null;
+  return cell;
+}
+
+function buildActiveTableState(cell: HTMLElement): ActiveTableState | null {
+  if (!cell.isConnected) return null;
+  const rowEl = cell.closest('tr') as HTMLTableRowElement | null;
+  const tableEl = cell.closest('table');
+  if (!rowEl || !tableEl) return null;
+
+  const allRows = Array.from(
+    tableEl.querySelectorAll('tr')
+  ) as HTMLTableRowElement[];
+  const rowIndex = allRows.indexOf(rowEl);
+  const colIndex = Array.from(rowEl.children).indexOf(cell);
+  if (rowIndex < 0 || colIndex < 0) return null;
+
+  const cellRect = toOverlayRect(cell.getBoundingClientRect());
+  const tableRect = toOverlayRect(tableEl.getBoundingClientRect());
+  const clipRect = getVisibleClipRect(tableEl);
+
+  if (
+    cellRect.bottom < clipRect.top ||
+    cellRect.top > clipRect.bottom ||
+    cellRect.right < clipRect.left ||
+    cellRect.left > clipRect.right
   ) {
-    const style = window.getComputedStyle(parent);
-    const clipsX =
-      style.overflowX === 'auto' ||
-      style.overflowX === 'scroll' ||
-      style.overflowX === 'hidden' ||
-      style.overflowX === 'clip';
-    const clipsY =
-      style.overflowY === 'auto' ||
-      style.overflowY === 'scroll' ||
-      style.overflowY === 'hidden' ||
-      style.overflowY === 'clip';
-    if (clipsX || clipsY) {
-      const rect = parent.getBoundingClientRect();
-      if (clipsX) {
-        left = Math.max(left, rect.left);
-        right = Math.min(right, rect.right);
-      }
-      if (clipsY) {
-        top = Math.max(top, rect.top);
-        bottom = Math.min(bottom, rect.bottom);
-      }
-    }
-    parent = parent.parentElement;
+    return null;
   }
 
-  return { top, left, right, bottom };
+  return {
+    cell,
+    cellRect,
+    tableRect,
+    clipRect,
+    rowIndex,
+    colIndex,
+  };
+}
+
+function isSameTableState(
+  prev: ActiveTableState | null,
+  next: ActiveTableState
+): boolean {
+  if (!prev) return false;
+  return (
+    prev.cell === next.cell &&
+    prev.rowIndex === next.rowIndex &&
+    prev.colIndex === next.colIndex &&
+    prev.cellRect.left === next.cellRect.left &&
+    prev.cellRect.top === next.cellRect.top &&
+    prev.cellRect.right === next.cellRect.right &&
+    prev.cellRect.bottom === next.cellRect.bottom &&
+    prev.tableRect.left === next.tableRect.left &&
+    prev.tableRect.top === next.tableRect.top &&
+    prev.tableRect.right === next.tableRect.right &&
+    prev.tableRect.bottom === next.tableRect.bottom &&
+    prev.clipRect.top === next.clipRect.top &&
+    prev.clipRect.left === next.clipRect.left &&
+    prev.clipRect.right === next.clipRect.right &&
+    prev.clipRect.bottom === next.clipRect.bottom
+  );
+}
+
+function getBarAnchorRect(state: ActiveTableState): OverlayRect {
+  const { tableRect, cellRect, clipRect } = state;
+  if (tableRect.top >= clipRect.top) {
+    return {
+      top: tableRect.top,
+      bottom: Math.min(tableRect.bottom, clipRect.bottom),
+      left: Math.max(tableRect.left, clipRect.left),
+      right: Math.min(tableRect.right, clipRect.right),
+    };
+  }
+  return {
+    top: Math.max(cellRect.top, clipRect.top),
+    bottom: Math.min(cellRect.bottom, clipRect.bottom),
+    left: Math.max(cellRect.left, clipRect.left),
+    right: Math.min(cellRect.right, clipRect.right),
+  };
+}
+
+function isSelectionInsideCell(view: any, cell: HTMLElement): boolean {
+  try {
+    const domAt = view.domAtPos(view.state.selection.from);
+    const node = domAt?.node as Node | null;
+    if (!node) return false;
+    const el =
+      node.nodeType === Node.ELEMENT_NODE
+        ? (node as HTMLElement)
+        : node.parentElement;
+    return Boolean(el && cell.contains(el));
+  } catch {
+    return false;
+  }
+}
+
+function ensureSelectionInCell(
+  view: any,
+  cell: HTMLElement
+): { pos: number } | null {
+  if (isSelectionInsideCell(view, cell)) {
+    return { pos: view.state.selection.from };
+  }
+  const rect = cell.getBoundingClientRect();
+  const coords = view.posAtCoords({
+    left: rect.left + 5,
+    top: rect.top + 5,
+  });
+  if (!coords) return null;
+  const tr = view.state.tr.setSelection(
+    TextSelection.near(view.state.doc.resolve(coords.inside))
+  );
+  view.dispatch(tr);
+  return { pos: coords.inside };
 }
 
 export function TableHoverControls({ editable }: Props) {
-  const [hover, setHover] = useState<HoverState | null>(null);
-  const hoverRef = useRef<HoverState | null>(null);
+  const [active, setActive] = useState<ActiveTableState | null>(null);
+  const activeRef = useRef<ActiveTableState | null>(null);
+  const selectedCellRef = useRef<HTMLElement | null>(null);
+  const hoveredCellRef = useRef<HTMLElement | null>(null);
+
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const [rowMenu, setRowMenu] = useState(false);
-  const [colMenu, setColMenu] = useState(false);
+  const barRef = useRef<HTMLDivElement | null>(null);
+  const rowBtnRef = useRef<HTMLButtonElement | null>(null);
+  const colBtnRef = useRef<HTMLButtonElement | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+
+  const [openMenu, setOpenMenu] = useState<'row' | 'col' | null>(null);
   const [deletePreview, setDeletePreview] = useState<'row' | 'col' | null>(
     null
   );
+  const [barPos, setBarPos] = useState<PositionedOverlay | null>(null);
+  const [menuPos, setMenuPos] = useState<PositionedOverlay | null>(null);
+
   const [, getInstance] = useInstance();
 
   useEffect(() => {
-    hoverRef.current = hover;
-  }, [hover]);
+    activeRef.current = active;
+  }, [active]);
+
+  const dismissMenu = useCallback(() => {
+    setOpenMenu(null);
+    setDeletePreview(null);
+  }, []);
+
+  useOverlayDismiss({
+    enabled: editable && openMenu !== null,
+    containerRefs: [menuRef, rowBtnRef, colBtnRef],
+    onDismiss: dismissMenu,
+  });
 
   useEffect(() => {
-    if (!editable) return;
+    if (!editable) {
+      selectedCellRef.current = null;
+      hoveredCellRef.current = null;
+      setActive(null);
+      setOpenMenu(null);
+      setDeletePreview(null);
+      return;
+    }
 
     let editorEl: HTMLElement | null = null;
+    let editorView: any = null;
 
     const resolveEditor = () => {
-      if (editorEl && editorEl.isConnected) return;
+      if (editorEl && editorEl.isConnected && editorView) return;
       const editor = getInstance();
       if (!editor) return;
       try {
         editor.action((ctx: any) => {
           const view = ctx.get(editorViewCtx);
+          editorView = view;
           editorEl = view.dom as HTMLElement;
         });
       } catch {
-        // editor not ready yet
+        // Editor not ready yet
       }
     };
 
-    const handleMouseMove = (event: MouseEvent) => {
-      resolveEditor();
-      if (!editorEl) return;
-
-      const stack = document.elementsFromPoint(event.clientX, event.clientY);
-      let cell: HTMLElement | null = null;
-      let overControls = false;
-
-      for (const el of stack) {
-        if (
-          !overControls &&
-          containerRef.current &&
-          containerRef.current.contains(el)
-        ) {
-          overControls = true;
-        }
-        if (!cell) {
-          const candidate = (el as HTMLElement).closest?.('td, th') ?? null;
-          if (candidate && editorEl.contains(candidate)) {
-            cell = candidate as HTMLElement;
-          }
-        }
-      }
-
-      if (overControls && hoverRef.current) return;
-
-      if (!cell) {
-        // The cursor is outside any cell, but it may still be travelling from
-        // a cell toward one of the row/column handles (which sit a few px
-        // above / to the left of the table). Keep the current hover state
-        // alive while we're inside that reach buffer so the handle does not
-        // disappear out from under the user.
-        const prev = hoverRef.current;
-        if (prev) {
-          const tableEl = prev.cell.closest('table') as HTMLElement | null;
-          const tableRect = tableEl?.getBoundingClientRect() ?? null;
-          if (tableRect) {
-            const x = event.clientX;
-            const y = event.clientY;
-            const inTopReach =
-              y >= tableRect.top - HANDLE_REACH_PX &&
-              y < tableRect.top &&
-              x >= tableRect.left - HANDLE_REACH_PX &&
-              x <= tableRect.right;
-            const inLeftReach =
-              x >= tableRect.left - HANDLE_REACH_PX &&
-              x < tableRect.left &&
-              y >= tableRect.top - HANDLE_REACH_PX &&
-              y <= tableRect.bottom;
-            if (inTopReach || inLeftReach) return;
-          }
-          setHover(null);
-          setRowMenu(false);
-          setColMenu(false);
+    const syncActiveFromRefs = () => {
+      const targetCell = selectedCellRef.current ?? hoveredCellRef.current;
+      if (!targetCell) {
+        if (activeRef.current) {
+          setActive(null);
+          setOpenMenu(null);
           setDeletePreview(null);
         }
         return;
       }
 
-      const cellRect = cell.getBoundingClientRect();
-      const distRight = cellRect.right - event.clientX;
-      const distLeft = event.clientX - cellRect.left;
-      const distBottom = cellRect.bottom - event.clientY;
-      const distTop = event.clientY - cellRect.top;
-      // Pick the closest edge within EDGE_ZONE_PX. Detecting left/top as well
-      // as right/bottom keeps the divider anchored to a single shared border
-      // when the cursor slides across it — otherwise the divider would
-      // disappear the moment the cursor crossed into the neighbouring cell.
-      const candidates: Array<[EdgeZone, number]> = [];
-      if (distRight >= 0 && distRight <= EDGE_ZONE_PX)
-        candidates.push(['right', distRight]);
-      if (distLeft >= 0 && distLeft <= EDGE_ZONE_PX)
-        candidates.push(['left', distLeft]);
-      if (distBottom >= 0 && distBottom <= EDGE_ZONE_PX)
-        candidates.push(['bottom', distBottom]);
-      if (distTop >= 0 && distTop <= EDGE_ZONE_PX)
-        candidates.push(['top', distTop]);
-      candidates.sort((a, b) => a[1] - b[1]);
-      const prev = hoverRef.current;
-      let edgeZone: EdgeZone = candidates[0]?.[0] ?? null;
-      // Avoid 1px diagonal corner flicker by keeping the previous edge when
-      // it is still within EDGE_HYSTERESIS_PX of the closest candidate.
-      if (
-        prev?.edgeZone &&
-        candidates.length > 1 &&
-        candidates[0] &&
-        prev.edgeZone !== candidates[0][0]
-      ) {
-        const prevCandidate = candidates.find(
-          ([zone]) => zone === prev.edgeZone
-        );
-        if (
-          prevCandidate &&
-          prevCandidate[1] - candidates[0][1] <= EDGE_HYSTERESIS_PX
-        ) {
-          edgeZone = prevCandidate[0];
+      const next = buildActiveTableState(targetCell);
+      if (!next) {
+        if (selectedCellRef.current === targetCell) {
+          selectedCellRef.current = null;
         }
-      }
-
-      const rowEl = cell.closest('tr') as HTMLTableRowElement | null;
-      const tableEl = cell.closest('table');
-      if (!rowEl || !tableEl) return;
-
-      const allRows = Array.from(
-        tableEl.querySelectorAll('tr')
-      ) as HTMLTableRowElement[];
-      const rowIndex = allRows.indexOf(rowEl);
-      const colIndex = Array.from(rowEl.children).indexOf(cell);
-      if (rowIndex < 0 || colIndex < 0) return;
-
-      const next: HoverState = {
-        cell,
-        cellRect,
-        tableRect: tableEl.getBoundingClientRect(),
-        clipRect: getVisibleClipRect(tableEl),
-        rowIndex,
-        colIndex,
-        edgeZone,
-      };
-
-      const sameCell = prev && prev.cell === cell;
-      if (
-        sameCell &&
-        prev.edgeZone === next.edgeZone &&
-        prev.cellRect.left === next.cellRect.left &&
-        prev.cellRect.top === next.cellRect.top &&
-        prev.cellRect.width === next.cellRect.width &&
-        prev.cellRect.height === next.cellRect.height &&
-        prev.tableRect.left === next.tableRect.left &&
-        prev.tableRect.top === next.tableRect.top &&
-        prev.tableRect.width === next.tableRect.width &&
-        prev.tableRect.height === next.tableRect.height
-      ) {
+        if (hoveredCellRef.current === targetCell) {
+          hoveredCellRef.current = null;
+        }
+        setActive(null);
+        setOpenMenu(null);
+        setDeletePreview(null);
         return;
       }
 
-      setHover(next);
+      const prev = activeRef.current;
+      if (isSameTableState(prev, next)) {
+        return;
+      }
+
+      const sameCell = prev && prev.cell === next.cell;
+      setActive(next);
       if (!sameCell) {
-        setRowMenu(false);
-        setColMenu(false);
+        setOpenMenu(null);
         setDeletePreview(null);
+      }
+    };
+
+    const resolveCellFromSelection = (): HTMLElement | null => {
+      resolveEditor();
+      if (!editorEl) return null;
+
+      const domSelection = window.getSelection();
+      if (domSelection && domSelection.rangeCount > 0) {
+        const fromDom = findCellFromNode(domSelection.anchorNode, editorEl);
+        if (fromDom) return fromDom;
+      }
+
+      const fromActive = findCellFromNode(document.activeElement, editorEl);
+      if (fromActive) return fromActive;
+
+      if (editorView?.state?.selection) {
+        try {
+          const domAt = editorView.domAtPos(editorView.state.selection.from);
+          const fromPm = findCellFromNode(domAt?.node ?? null, editorEl);
+          if (fromPm) return fromPm;
+        } catch {
+          // Ignore transient pos resolution errors during doc updates
+        }
+      }
+
+      return null;
+    };
+
+    const handleSelectionOrFocus = () => {
+      const activeElement = document.activeElement;
+      if (
+        activeElement &&
+        containerRef.current &&
+        containerRef.current.contains(activeElement)
+      ) {
+        return;
+      }
+      selectedCellRef.current = resolveCellFromSelection();
+      syncActiveFromRefs();
+    };
+
+    const handlePointerDown = (event: PointerEvent) => {
+      const target = event.target as Node | null;
+      if (target && containerRef.current?.contains(target)) {
+        return;
+      }
+
+      resolveEditor();
+      if (!editorEl) return;
+
+      const cell = findCellFromNode(target, editorEl);
+      selectedCellRef.current = cell;
+      if (!cell) {
+        hoveredCellRef.current = null;
+      }
+      syncActiveFromRefs();
+    };
+
+    const handlePointerMove = (event: PointerEvent) => {
+      // Touch and pen interactions are driven by selection/pointerdown.
+      if (event.pointerType !== 'mouse') return;
+      // When a table cell is actively selected/focused, keep the bar anchored to it.
+      if (selectedCellRef.current && selectedCellRef.current.isConnected) {
+        return;
+      }
+
+      resolveEditor();
+      if (!editorEl) return;
+
+      const target = event.target as Node | null;
+      if (target && containerRef.current?.contains(target)) {
+        return;
+      }
+
+      const cell = findCellFromNode(target, editorEl);
+      if (cell) {
+        hoveredCellRef.current = cell;
+        syncActiveFromRefs();
+      } else if (hoveredCellRef.current) {
+        hoveredCellRef.current = null;
+        syncActiveFromRefs();
       }
     };
 
     const handleScrollOrResize = () => {
-      const prev = hoverRef.current;
-      if (!prev) return;
-      if (!prev.cell.isConnected) {
-        setHover(null);
-        setRowMenu(false);
-        setColMenu(false);
-        setDeletePreview(null);
-        return;
-      }
-      const tableEl = prev.cell.closest('table');
-      if (!tableEl) {
-        setHover(null);
-        return;
-      }
-      const cellRect = prev.cell.getBoundingClientRect();
-      const tableRect = tableEl.getBoundingClientRect();
-      const clipRect = getVisibleClipRect(tableEl);
-      if (
-        cellRect.bottom < clipRect.top ||
-        cellRect.top > clipRect.bottom ||
-        cellRect.right < clipRect.left ||
-        cellRect.left > clipRect.right
-      ) {
-        setHover(null);
-        setRowMenu(false);
-        setColMenu(false);
-        setDeletePreview(null);
-        return;
-      }
-      setHover({
-        ...prev,
-        cellRect,
-        tableRect,
-        clipRect,
-      });
+      if (!activeRef.current) return;
+      syncActiveFromRefs();
     };
 
-    const handleMouseDown = (event: MouseEvent) => {
-      if (!containerRef.current) return;
-      if (containerRef.current.contains(event.target as Node)) return;
-      setRowMenu(false);
-      setColMenu(false);
-      setDeletePreview(null);
-    };
-
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setRowMenu(false);
-        setColMenu(false);
-        setDeletePreview(null);
-      }
-    };
-
-    document.addEventListener('mousemove', handleMouseMove);
-    document.addEventListener('mousedown', handleMouseDown);
-    document.addEventListener('keydown', handleKeyDown);
+    document.addEventListener('selectionchange', handleSelectionOrFocus);
+    document.addEventListener('focusin', handleSelectionOrFocus);
+    document.addEventListener('keyup', handleSelectionOrFocus);
+    document.addEventListener('pointerdown', handlePointerDown, true);
+    document.addEventListener('pointermove', handlePointerMove);
     document.addEventListener('scroll', handleScrollOrResize, true);
     window.addEventListener('resize', handleScrollOrResize);
+
+    // Pick up any pre-existing selection in a table cell on mount.
+    handleSelectionOrFocus();
+
     return () => {
-      document.removeEventListener('mousemove', handleMouseMove);
-      document.removeEventListener('mousedown', handleMouseDown);
-      document.removeEventListener('keydown', handleKeyDown);
+      document.removeEventListener('selectionchange', handleSelectionOrFocus);
+      document.removeEventListener('focusin', handleSelectionOrFocus);
+      document.removeEventListener('keyup', handleSelectionOrFocus);
+      document.removeEventListener('pointerdown', handlePointerDown, true);
+      document.removeEventListener('pointermove', handlePointerMove);
       document.removeEventListener('scroll', handleScrollOrResize, true);
       window.removeEventListener('resize', handleScrollOrResize);
     };
   }, [editable, getInstance]);
 
-  const placeSelectionInCell = (
-    view: any,
-    cell: HTMLElement
-  ): { pos: number } | null => {
-    const rect = cell.getBoundingClientRect();
-    const coords = view.posAtCoords({
-      left: rect.left + 5,
-      top: rect.top + 5,
-    });
-    if (!coords) return null;
-    const tr = view.state.tr.setSelection(
-      TextSelection.near(view.state.doc.resolve(coords.inside))
+  useLayoutEffect(() => {
+    if (!editable || !active) {
+      setBarPos(null);
+      return;
+    }
+
+    const rect = barRef.current?.getBoundingClientRect();
+    const size: OverlaySize = {
+      width: rect && rect.width > 0 ? rect.width : DEFAULT_BAR_SIZE.width,
+      height: rect && rect.height > 0 ? rect.height : DEFAULT_BAR_SIZE.height,
+    };
+
+    setBarPos(
+      computeAnchoredOverlayPosition(getBarAnchorRect(active), size, {
+        preferredPlacement: 'top',
+        align: 'start',
+        offset: 8,
+        margin: 12,
+      })
     );
-    view.dispatch(tr);
-    return { pos: coords.inside };
-  };
+  }, [editable, active]);
+
+  useLayoutEffect(() => {
+    if (!editable || !active || !openMenu) {
+      setMenuPos(null);
+      return;
+    }
+
+    const triggerEl =
+      openMenu === 'row' ? rowBtnRef.current : colBtnRef.current;
+    if (!triggerEl) {
+      setMenuPos(null);
+      return;
+    }
+
+    const triggerRect = toOverlayRect(triggerEl.getBoundingClientRect());
+    const menuRect = menuRef.current?.getBoundingClientRect();
+    const size: OverlaySize = {
+      width:
+        menuRect && menuRect.width > 0
+          ? menuRect.width
+          : DEFAULT_MENU_SIZE.width,
+      height:
+        menuRect && menuRect.height > 0
+          ? menuRect.height
+          : DEFAULT_MENU_SIZE.height,
+    };
+
+    setMenuPos(
+      computeAnchoredOverlayPosition(triggerRect, size, {
+        preferredPlacement: 'bottom',
+        align: 'start',
+        offset: 6,
+        margin: 12,
+      })
+    );
+  }, [editable, active, openMenu, barPos]);
 
   const runAdd = useCallback(
     (commandKey: any) => {
-      const state = hoverRef.current;
+      const state = activeRef.current;
       if (!state) return;
       const editor = getInstance();
       if (!editor) return;
       editor.action((ctx: any) => {
         const view = ctx.get(editorViewCtx);
         const commands = ctx.get(commandsCtx);
-        if (!placeSelectionInCell(view, state.cell)) return;
+        if (!ensureSelectionInCell(view, state.cell)) return;
         commands.call(commandKey);
+        view.focus();
       });
     },
     [getInstance]
@@ -365,7 +484,7 @@ export function TableHoverControls({ editable }: Props) {
 
   const runDelete = useCallback(
     (axis: 'row' | 'col') => {
-      const state = hoverRef.current;
+      const state = activeRef.current;
       if (!state) return;
       const editor = getInstance();
       if (!editor) return;
@@ -373,7 +492,7 @@ export function TableHoverControls({ editable }: Props) {
       editor.action((ctx: any) => {
         const view = ctx.get(editorViewCtx);
         const commands = ctx.get(commandsCtx);
-        const placed = placeSelectionInCell(view, state.cell);
+        const placed = ensureSelectionInCell(view, state.cell);
         if (!placed) return;
         if (axis === 'row') {
           commands.call(selectRowCommand.key, {
@@ -387,28 +506,28 @@ export function TableHoverControls({ editable }: Props) {
           });
         }
         commands.call(deleteSelectedCellsCommand.key);
+        view.focus();
       });
 
-      setHover(null);
-      setRowMenu(false);
-      setColMenu(false);
+      selectedCellRef.current = null;
+      hoveredCellRef.current = null;
+      setActive(null);
+      setOpenMenu(null);
       setDeletePreview(null);
     },
     [getInstance]
   );
 
-  if (!editable || !hover) return null;
+  if (!editable || !active) return null;
   if (typeof document === 'undefined') return null;
 
-  const { cellRect, tableRect, clipRect, edgeZone } = hover;
+  const { cellRect, tableRect, clipRect } = active;
 
-  const stop = (event: React.MouseEvent) => {
+  const stop = (event: React.SyntheticEvent) => {
     event.preventDefault();
     event.stopPropagation();
   };
 
-  // Clamp table bounds to visible scroll containers so dividers never draw
-  // over the top header / sidebar or outside the viewport.
   const tableTop = Math.max(tableRect.top, clipRect.top);
   const tableBottom = Math.min(tableRect.bottom, clipRect.bottom);
   const tableLeft = Math.max(tableRect.left, clipRect.left);
@@ -416,21 +535,23 @@ export function TableHoverControls({ editable }: Props) {
   const tableWidth = Math.max(0, tableRight - tableLeft);
   const tableHeight = Math.max(0, tableBottom - tableTop);
 
-  const cellTop = cellRect.top;
-  const cellLeft = cellRect.left;
-  const cellCenterX = cellLeft + cellRect.width / 2;
-  const cellCenterY = cellTop + cellRect.height / 2;
-
-  // Full-row rect (height/top of the row, width of the visible table) for the
-  // "delete row" preview overlay.
-  const rowEl = hover.cell.closest('tr') as HTMLElement | null;
-  const rowClientRect = rowEl?.getBoundingClientRect() ?? cellRect;
+  const rowEl = active.cell.closest('tr') as HTMLElement | null;
+  const rowClientRect = rowEl
+    ? toOverlayRect(rowEl.getBoundingClientRect())
+    : cellRect;
   const rowTop = Math.max(rowClientRect.top, clipRect.top);
   const rowBottom = Math.min(rowClientRect.bottom, clipRect.bottom);
   const rowHeight = Math.max(0, rowBottom - rowTop);
 
-  // Use a fixed viewport-sized container with overflow:hidden so controls and
-  // dividers can NEVER expand document.body or trigger window scrollbars.
+  const resolvedBarPos =
+    barPos ??
+    computeAnchoredOverlayPosition(getBarAnchorRect(active), DEFAULT_BAR_SIZE, {
+      preferredPlacement: 'top',
+      align: 'start',
+      offset: 8,
+      margin: 12,
+    });
+
   return createPortal(
     <div
       ref={containerRef}
@@ -438,17 +559,16 @@ export function TableHoverControls({ editable }: Props) {
       style={{
         position: 'fixed',
         inset: 0,
-        overflow: 'hidden',
         pointerEvents: 'none',
-        zIndex: 30,
+        zIndex: 35,
       }}
     >
-      {/* Delete preview overlay — shown while hovering "Delete row/column" */}
+      {/* Delete preview overlay — shown while hovering/focusing "Delete row/column" */}
       {deletePreview === 'row' ? (
         <div
           className="milkdown-table-delete-preview"
           style={{
-            position: 'absolute',
+            position: 'fixed',
             top: rowTop,
             left: tableLeft,
             width: tableWidth,
@@ -461,256 +581,232 @@ export function TableHoverControls({ editable }: Props) {
         <div
           className="milkdown-table-delete-preview"
           style={{
-            position: 'absolute',
+            position: 'fixed',
             top: tableTop,
-            left: cellLeft,
-            width: cellRect.width,
+            left: cellRect.left,
+            width: Math.max(0, cellRect.right - cellRect.left),
             height: tableHeight,
             pointerEvents: 'none',
           }}
         />
       ) : null}
 
-      {/* Row handle — outside the left edge of the hovered row */}
-      {cellCenterY >= clipRect.top && cellCenterY <= clipRect.bottom ? (
+      {/* Unified selection-driven floating table action bar */}
+      <div
+        ref={barRef}
+        role="toolbar"
+        aria-label="Table controls"
+        className="milkdown-table-action-bar"
+        data-placement={resolvedBarPos.placement}
+        onMouseDown={stop}
+        style={{
+          position: 'fixed',
+          left: resolvedBarPos.left,
+          top: resolvedBarPos.top,
+          pointerEvents: 'auto',
+        }}
+      >
         <button
+          ref={rowBtnRef}
           type="button"
-          title="Row options"
+          className="milkdown-table-bar-button"
           aria-label="Row options"
-          className="milkdown-table-row-handle"
-          data-active={rowMenu ? 'true' : 'false'}
+          aria-haspopup="menu"
+          aria-expanded={openMenu === 'row'}
+          data-active={openMenu === 'row' ? 'true' : 'false'}
           onMouseDown={stop}
           onClick={(event) => {
             stop(event);
-            setRowMenu((value) => !value);
-            setColMenu(false);
-          }}
-          style={{
-            position: 'absolute',
-            top: cellCenterY - 10,
-            left: tableLeft - 22,
-            pointerEvents: 'auto',
+            setOpenMenu((prev) => (prev === 'row' ? null : 'row'));
+            setDeletePreview(null);
           }}
         >
-          <span aria-hidden="true">⋮</span>
+          <span>Row</span>
+          <ChevronDown size={14} className="h-3.5 w-3.5" aria-hidden="true" />
         </button>
-      ) : null}
 
-      {/* Column handle — outside the top edge of the hovered column */}
-      {tableRect.top - 22 >= clipRect.top &&
-      cellCenterX >= clipRect.left &&
-      cellCenterX <= clipRect.right ? (
+        <button
+          ref={colBtnRef}
+          type="button"
+          className="milkdown-table-bar-button"
+          aria-label="Column options"
+          aria-haspopup="menu"
+          aria-expanded={openMenu === 'col'}
+          data-active={openMenu === 'col' ? 'true' : 'false'}
+          onMouseDown={stop}
+          onClick={(event) => {
+            stop(event);
+            setOpenMenu((prev) => (prev === 'col' ? null : 'col'));
+            setDeletePreview(null);
+          }}
+        >
+          <span>Column</span>
+          <ChevronDown size={14} className="h-3.5 w-3.5" aria-hidden="true" />
+        </button>
+
+        <div className="milkdown-table-bar-separator" aria-hidden="true" />
+
         <button
           type="button"
-          title="Column options"
-          aria-label="Column options"
-          className="milkdown-table-col-handle"
-          data-active={colMenu ? 'true' : 'false'}
+          className="milkdown-table-bar-button"
+          aria-label="Add row"
+          title="Insert row below"
           onMouseDown={stop}
           onClick={(event) => {
             stop(event);
-            setColMenu((value) => !value);
-            setRowMenu(false);
-          }}
-          style={{
-            position: 'absolute',
-            top: tableRect.top - 22,
-            left: cellCenterX - 10,
-            pointerEvents: 'auto',
+            setOpenMenu(null);
+            runAdd(addRowAfterCommand.key);
           }}
         >
-          <span aria-hidden="true">⋯</span>
+          <Plus size={12} className="h-3 w-3" aria-hidden="true" />
+          <span>Row</span>
         </button>
-      ) : null}
 
-      {/* Column edge (right of current cell, or left = right of previous):
-          divider highlight + add-column button anchored on the shared border */}
-      {edgeZone === 'right' || edgeZone === 'left'
-        ? (() => {
-            const borderX =
-              edgeZone === 'right' ? cellRect.right : cellRect.left;
-            const command =
-              edgeZone === 'right'
-                ? addColAfterCommand.key
-                : addColBeforeCommand.key;
-            return (
-              <>
-                <div
-                  className="milkdown-table-divider milkdown-table-divider-col"
-                  style={{
-                    position: 'absolute',
-                    top: tableTop,
-                    left: borderX - 1,
-                    width: 2,
-                    height: tableHeight,
-                    pointerEvents: 'none',
-                  }}
-                />
-                <button
-                  type="button"
-                  title="Add column"
-                  aria-label="Add column"
-                  className="milkdown-table-add-handle milkdown-table-add-col"
-                  onMouseDown={stop}
-                  onClick={(event) => {
-                    stop(event);
-                    runAdd(command);
-                  }}
-                  style={{
-                    position: 'absolute',
-                    top: cellCenterY - 10,
-                    left: borderX - 10,
-                    pointerEvents: 'auto',
-                  }}
-                >
-                  +
-                </button>
-              </>
-            );
-          })()
-        : null}
+        <button
+          type="button"
+          className="milkdown-table-bar-button"
+          aria-label="Add column"
+          title="Insert column right"
+          onMouseDown={stop}
+          onClick={(event) => {
+            stop(event);
+            setOpenMenu(null);
+            runAdd(addColAfterCommand.key);
+          }}
+        >
+          <Plus size={12} className="h-3 w-3" aria-hidden="true" />
+          <span>Col</span>
+        </button>
+      </div>
 
-      {/* Row edge (bottom of current cell, or top = bottom of previous):
-          divider highlight + add-row button anchored on the shared border */}
-      {edgeZone === 'bottom' || edgeZone === 'top'
-        ? (() => {
-            const borderY =
-              edgeZone === 'bottom' ? cellRect.bottom : cellRect.top;
-            const command =
-              edgeZone === 'bottom'
-                ? addRowAfterCommand.key
-                : addRowBeforeCommand.key;
-            return (
-              <>
-                <div
-                  className="milkdown-table-divider milkdown-table-divider-row"
-                  style={{
-                    position: 'absolute',
-                    top: borderY - 1,
-                    left: tableLeft,
-                    width: tableWidth,
-                    height: 2,
-                    pointerEvents: 'none',
-                  }}
-                />
-                <button
-                  type="button"
-                  title="Add row"
-                  aria-label="Add row"
-                  className="milkdown-table-add-handle milkdown-table-add-row"
-                  onMouseDown={stop}
-                  onClick={(event) => {
-                    stop(event);
-                    runAdd(command);
-                  }}
-                  style={{
-                    position: 'absolute',
-                    top: borderY - 10,
-                    left: cellCenterX - 10,
-                    pointerEvents: 'auto',
-                  }}
-                >
-                  +
-                </button>
-              </>
-            );
-          })()
-        : null}
-
-      {/* Row menu — anchored next to the row handle */}
-      {rowMenu ? (
+      {/* Clamped Row dropdown menu */}
+      {openMenu === 'row' ? (
         <div
+          ref={menuRef}
+          role="menu"
+          tabIndex={-1}
+          aria-label="Row actions"
           className="milkdown-table-menu-popup"
+          data-placement={menuPos?.placement ?? 'bottom'}
           onMouseDown={stop}
           style={{
-            position: 'absolute',
-            top: cellCenterY + 14,
-            left: tableLeft - 22,
+            position: 'fixed',
+            left: menuPos?.left ?? resolvedBarPos.left,
+            top: menuPos?.top ?? resolvedBarPos.top + 44,
             pointerEvents: 'auto',
           }}
         >
           <button
             type="button"
+            role="menuitem"
             className="milkdown-table-menu-item"
+            onMouseDown={stop}
             onClick={(event) => {
               stop(event);
               runAdd(addRowBeforeCommand.key);
-              setRowMenu(false);
+              setOpenMenu(null);
             }}
           >
-            Insert row above
+            <ArrowUp size={14} className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Insert row above</span>
           </button>
           <button
             type="button"
+            role="menuitem"
             className="milkdown-table-menu-item"
+            onMouseDown={stop}
             onClick={(event) => {
               stop(event);
               runAdd(addRowAfterCommand.key);
-              setRowMenu(false);
+              setOpenMenu(null);
             }}
           >
-            Insert row below
+            <ArrowDown size={14} className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Insert row below</span>
           </button>
+          <div className="milkdown-table-menu-separator" role="separator" />
           <button
             type="button"
+            role="menuitem"
             className="milkdown-table-menu-item milkdown-table-menu-item-danger"
+            onMouseDown={stop}
             onMouseEnter={() => setDeletePreview('row')}
             onMouseLeave={() => setDeletePreview(null)}
+            onFocus={() => setDeletePreview('row')}
+            onBlur={() => setDeletePreview(null)}
             onClick={(event) => {
               stop(event);
               runDelete('row');
             }}
           >
-            Delete row
+            <Trash2 size={14} className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Delete row</span>
           </button>
         </div>
       ) : null}
 
-      {/* Column menu — anchored below the column handle */}
-      {colMenu ? (
+      {/* Clamped Column dropdown menu */}
+      {openMenu === 'col' ? (
         <div
+          ref={menuRef}
+          role="menu"
+          tabIndex={-1}
+          aria-label="Column actions"
           className="milkdown-table-menu-popup"
+          data-placement={menuPos?.placement ?? 'bottom'}
           onMouseDown={stop}
           style={{
-            position: 'absolute',
-            top: tableTop - 2,
-            left: cellCenterX + 14,
+            position: 'fixed',
+            left: menuPos?.left ?? resolvedBarPos.left,
+            top: menuPos?.top ?? resolvedBarPos.top + 44,
             pointerEvents: 'auto',
           }}
         >
           <button
             type="button"
+            role="menuitem"
             className="milkdown-table-menu-item"
+            onMouseDown={stop}
             onClick={(event) => {
               stop(event);
               runAdd(addColBeforeCommand.key);
-              setColMenu(false);
+              setOpenMenu(null);
             }}
           >
-            Insert column left
+            <ArrowLeft size={14} className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Insert column left</span>
           </button>
           <button
             type="button"
+            role="menuitem"
             className="milkdown-table-menu-item"
+            onMouseDown={stop}
             onClick={(event) => {
               stop(event);
               runAdd(addColAfterCommand.key);
-              setColMenu(false);
+              setOpenMenu(null);
             }}
           >
-            Insert column right
+            <ArrowRight size={14} className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Insert column right</span>
           </button>
+          <div className="milkdown-table-menu-separator" role="separator" />
           <button
             type="button"
+            role="menuitem"
             className="milkdown-table-menu-item milkdown-table-menu-item-danger"
+            onMouseDown={stop}
             onMouseEnter={() => setDeletePreview('col')}
             onMouseLeave={() => setDeletePreview(null)}
+            onFocus={() => setDeletePreview('col')}
+            onBlur={() => setDeletePreview(null)}
             onClick={(event) => {
               stop(event);
               runDelete('col');
             }}
           >
-            Delete column
+            <Trash2 size={14} className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Delete column</span>
           </button>
         </div>
       ) : null}

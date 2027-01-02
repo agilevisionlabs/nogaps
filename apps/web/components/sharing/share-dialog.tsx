@@ -576,7 +576,7 @@ function InvitePeopleSection({
           type="button"
           onClick={() => setShowEmailForm(true)}
           className="mt-2 inline-flex items-center gap-1 text-xs font-medium transition-colors hover:underline"
-          style={{ color: 'var(--accent)' }}
+          style={{ color: 'var(--accent-text)' }}
         >
           <Mail className="h-3.5 w-3.5" />
           Invite someone new by email

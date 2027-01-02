@@ -6,6 +6,121 @@ import nextPlugin from '@next/eslint-plugin-next';
 import jsxA11y from 'eslint-plugin-jsx-a11y';
 import prettier from 'eslint-config-prettier';
 
+const FOREGROUND_ACCENT_CLASS_RE =
+  /(?:^|[\s:'"`])(?:[a-z0-9-]+:)*(?:text|outline|border(?:-[trblxyse])?|ring|divide|decoration|stroke|fill|caret|accent)-\[var\(--accent\)\]/;
+const FOREGROUND_ACCENT_SHORTHAND_RE =
+  /(?:^|[\s;])(?:\d+(?:\.\d+)?(?:px|rem|em)\s+(?:solid|dashed|dotted|double|0)\s+)var\(--accent\)/;
+const ACCENT_VAR_RE = /var\(--accent\)/;
+const FOREGROUND_STYLE_PROPS = new Set([
+  'color',
+  'border',
+  'borderTop',
+  'borderRight',
+  'borderBottom',
+  'borderLeft',
+  'borderColor',
+  'borderTopColor',
+  'borderRightColor',
+  'borderBottomColor',
+  'borderLeftColor',
+  'outline',
+  'outlineColor',
+  'boxShadow',
+  'textDecorationColor',
+  'stroke',
+  'fill',
+  'caretColor',
+]);
+
+function exprContainsAccentVar(node) {
+  if (!node) return false;
+  if (node.type === 'Literal' && typeof node.value === 'string') {
+    return ACCENT_VAR_RE.test(node.value);
+  }
+  if (node.type === 'TemplateLiteral') {
+    return node.quasis.some((q) => ACCENT_VAR_RE.test(q.value.raw));
+  }
+  if (node.type === 'ConditionalExpression') {
+    return (
+      exprContainsAccentVar(node.consequent) ||
+      exprContainsAccentVar(node.alternate)
+    );
+  }
+  if (node.type === 'LogicalExpression') {
+    return (
+      exprContainsAccentVar(node.left) || exprContainsAccentVar(node.right)
+    );
+  }
+  return false;
+}
+
+const nogapsContrastPlugin = {
+  rules: {
+    'no-accent-foreground': {
+      meta: {
+        type: 'problem',
+        docs: {
+          description:
+            'Disallow var(--accent) on foreground text, icons, borders, and focus outlines; use var(--accent-text) instead.',
+        },
+        messages: {
+          useAccentText:
+            'Do not use var(--accent) for foreground text, icons, borders, or focus outlines (fails WCAG 2.2 AA contrast in dark mode). Reserve --accent for solid button fills with white text and use var(--accent-text) instead.',
+        },
+        schema: [],
+      },
+      create(context) {
+        function checkStringValue(node, value) {
+          if (
+            FOREGROUND_ACCENT_CLASS_RE.test(value) ||
+            FOREGROUND_ACCENT_SHORTHAND_RE.test(value)
+          ) {
+            context.report({ node, messageId: 'useAccentText' });
+          }
+        }
+
+        return {
+          Literal(node) {
+            if (typeof node.value === 'string') {
+              checkStringValue(node, node.value);
+            }
+          },
+          TemplateElement(node) {
+            checkStringValue(node, node.value.raw);
+          },
+          Property(node) {
+            const keyName =
+              node.key.type === 'Identifier'
+                ? node.key.name
+                : node.key.type === 'Literal' &&
+                    typeof node.key.value === 'string'
+                  ? node.key.value
+                  : null;
+            if (
+              keyName &&
+              FOREGROUND_STYLE_PROPS.has(keyName) &&
+              exprContainsAccentVar(node.value)
+            ) {
+              context.report({ node, messageId: 'useAccentText' });
+            }
+          },
+          AssignmentExpression(node) {
+            if (
+              node.left.type === 'MemberExpression' &&
+              !node.left.computed &&
+              node.left.property.type === 'Identifier' &&
+              FOREGROUND_STYLE_PROPS.has(node.left.property.name) &&
+              exprContainsAccentVar(node.right)
+            ) {
+              context.report({ node, messageId: 'useAccentText' });
+            }
+          },
+        };
+      },
+    },
+  },
+};
+
 export default [
   {
     ignores: [
@@ -44,6 +159,7 @@ export default [
       'react-hooks': reactHooks,
       '@next/next': nextPlugin,
       'jsx-a11y': jsxA11y,
+      nogaps: nogapsContrastPlugin,
     },
     rules: {
       ...react.configs.recommended.rules,
@@ -54,6 +170,7 @@ export default [
       'jsx-a11y/label-has-associated-control': 'error',
       'jsx-a11y/no-autofocus': 'error',
       'jsx-a11y/no-static-element-interactions': 'warn',
+      'nogaps/no-accent-foreground': 'error',
       'react/react-in-jsx-scope': 'off',
       'react/no-unescaped-entities': 'warn',
       'react/prop-types': 'off',

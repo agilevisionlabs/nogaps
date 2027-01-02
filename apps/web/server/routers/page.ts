@@ -21,7 +21,12 @@ import {
   serializePage,
   stripMarkdownForExcerpt,
 } from '@nogaps/markdown';
-import { createPageSchema, slugify, updatePageSchema } from '@nogaps/shared';
+import {
+  createPageSchema,
+  renamePageSchema,
+  slugify,
+  updatePageSchema,
+} from '@nogaps/shared';
 import type { SpaceRole, WorkspaceRole } from '@nogaps/shared';
 import {
   canManageSharing,
@@ -856,6 +861,123 @@ export const pageRouter = router({
         data: { id: updated.id, title: newTitle },
       });
       updateEmitter.flush();
+
+      await revalidatePublishedSlugsForPage(input.pageId);
+
+      return updated;
+    }),
+
+  rename: workspaceProcedure
+    .input(
+      z
+        .object({ workspaceId: z.uuid(), pageId: z.uuid() })
+        .extend(renamePageSchema.shape)
+    )
+    .mutation(async ({ ctx, input }) => {
+      const userRole = ctx.membership.role as WorkspaceRole;
+      const actor = getActor(ctx.user);
+      const { page } = await requirePageAccessById({
+        workspaceId: ctx.workspace.id,
+        userId: ctx.user!.id!,
+        userRole,
+        pageId: input.pageId,
+        action: 'edit_page',
+      });
+
+      const newTitle = input.title;
+      if (newTitle === page.title) {
+        return page;
+      }
+
+      const renameEmitter = createEventEmitter(ctx.workspace.id);
+      const backend = getBackend(ctx.workspace);
+
+      // Read existing file to preserve frontmatter metadata and body content
+      const existingRaw = await backend.readFile(page.filePath);
+      const existingParsed = parsePage(existingRaw.toString('utf-8'));
+      const existingFm = existingParsed.frontmatter;
+      const preservedContent = existingParsed.content;
+
+      const commitMeta = {
+        authorId: actor.id,
+        authorName: actor.name ?? actor.email ?? 'Unknown',
+        authorEmail: actor.email ?? '',
+        message: `Rename: ${page.title} → ${newTitle}`,
+      };
+
+      let newFilePath = page.filePath;
+      const dir = page.filePath.substring(0, page.filePath.lastIndexOf('/'));
+      const baseSlug = slugify(newTitle) || 'untitled';
+      const candidateBasePath = `${dir}/${baseSlug}.md`;
+      if (candidateBasePath !== page.filePath) {
+        newFilePath = await withWorkspace(ctx.workspace.id, (db) =>
+          resolveUniquePageFilePath(db, {
+            workspaceId: ctx.workspace.id,
+            directory: dir,
+            baseSlug,
+          })
+        );
+      }
+
+      const serialized = serializePage(
+        { ...existingFm, title: newTitle },
+        preservedContent
+      );
+
+      let revision;
+      if (newFilePath !== page.filePath) {
+        await backend.moveFile(page.filePath, newFilePath, commitMeta);
+        revision = await backend.writeFile(
+          newFilePath,
+          Buffer.from(serialized, 'utf-8'),
+          commitMeta
+        );
+      } else {
+        revision = await backend.writeFile(
+          page.filePath,
+          Buffer.from(serialized, 'utf-8'),
+          commitMeta
+        );
+      }
+
+      const updated = await withWorkspace(ctx.workspace.id, async (db) => {
+        const [result] = await db
+          .update(pages)
+          .set({
+            title: newTitle,
+            filePath: newFilePath,
+            lastRevisionId: revision.id,
+            lastModifiedAt: new Date(),
+            lastModifiedBy: actor.id,
+            contentTsv: sql`to_tsvector('english', ${newTitle} || ' ' || ${preservedContent})`,
+            contentPlain: stripMarkdownForExcerpt(preservedContent),
+          })
+          .where(
+            and(
+              eq(pages.id, input.pageId),
+              eq(pages.workspaceId, ctx.workspace.id)
+            )
+          )
+          .returning(PAGE_METADATA_COLUMNS);
+
+        if (newFilePath !== page.filePath) {
+          await recordSlugHistory(
+            db,
+            ctx.workspace.id,
+            page.id,
+            page.filePath,
+            newFilePath
+          );
+        }
+
+        return result;
+      });
+
+      renameEmitter.emit({
+        type: 'page.updated',
+        data: { id: updated.id, title: newTitle },
+      });
+      renameEmitter.flush();
 
       await revalidatePublishedSlugsForPage(input.pageId);
 

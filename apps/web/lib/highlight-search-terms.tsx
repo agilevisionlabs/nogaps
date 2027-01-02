@@ -55,7 +55,7 @@ export function highlightSearchTerms(text: string, query: string): ReactNode {
     segment.highlighted ? (
       <mark
         key={index}
-        className="rounded bg-[var(--accent-light)] px-1 py-0.5 font-medium text-[var(--accent)]"
+        className="rounded bg-[var(--accent-light)] px-1 py-0.5 font-medium text-[var(--accent-text)]"
       >
         {segment.text}
       </mark>

@@ -2,6 +2,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { ESLint } from 'eslint';
 
 interface RgbaColor {
   r: number;
@@ -14,27 +15,75 @@ interface ContrastPair {
   label: string;
   fg: string;
   bg: string;
+  /** Optional opaque base surface under a semi-transparent bg token */
+  baseBg?: string;
   minRatio: number;
 }
 
 const REPO_ROOT = path.resolve(__dirname, '../..');
+const WEB_ROOT = path.join(REPO_ROOT, 'apps/web');
 const GLOBALS_CSS_PATH = path.join(REPO_ROOT, 'apps/web/app/globals.css');
 
-const AUDITED_COMPONENT_FILES = [
-  'apps/web/app/(app)/[workspaceSlug]/search/page.tsx',
-  'apps/web/components/comments/comment-thread.tsx',
-  'apps/web/components/comments/comment-section.tsx',
-  'apps/web/components/sharing/share-dialog.tsx',
-  'apps/web/app/pub/[workspaceSlug]/[...pagePath]/password-gate.tsx',
-  'apps/web/app/pub/link/[token]/share-link-client.tsx',
-  'apps/web/app/pub/link/[token]/page.tsx',
-  'apps/web/app/pub/[workspaceSlug]/[...pagePath]/page.tsx',
-  'apps/web/app/pub/[workspaceSlug]/[...pagePath]/published-page-view.tsx',
-  'apps/web/components/ui/form-field.tsx',
-  'apps/web/components/sidebar/index.tsx',
-  'apps/web/components/sidebar/page-tree.tsx',
-  'apps/web/components/search-dialog.tsx',
+const IGNORED_DIRS = new Set(['node_modules', '.next', '.turbo', 'dist']);
+
+async function collectWebSourceFiles(
+  dir: string,
+  extensions: Set<string>
+): Promise<string[]> {
+  const entries = await fs.readdir(dir, { withFileTypes: true });
+  const results: string[] = [];
+  for (const entry of entries) {
+    if (entry.isDirectory()) {
+      if (IGNORED_DIRS.has(entry.name)) continue;
+      results.push(
+        ...(await collectWebSourceFiles(path.join(dir, entry.name), extensions))
+      );
+    } else if (entry.isFile() && extensions.has(path.extname(entry.name))) {
+      results.push(path.join(dir, entry.name));
+    }
+  }
+  return results.sort();
+}
+
+const ACCENT_FOREGROUND_PATTERNS: Array<{ label: string; regex: RegExp }> = [
+  {
+    label: 'Tailwind foreground/border/outline utility using var(--accent)',
+    regex:
+      /(?:^|[\s:'"`])(?:[a-z0-9-]+:)*(?:text|outline|border(?:-[trblxyse])?|ring|divide|decoration|stroke|fill|caret|accent)-\[var\(--accent\)\]/,
+  },
+  {
+    label: 'Inline style property using var(--accent)',
+    regex:
+      /\b(?:color|border(?:Top|Right|Bottom|Left)?(?:Color)?|outline(?:Color)?|boxShadow|textDecorationColor|stroke|fill|caretColor)\s*[:=]\s*(?:[^;\n]*?)\bvar\(--accent\)/,
+  },
+  {
+    label: 'CSS border/outline/shadow shorthand using var(--accent)',
+    regex:
+      /(?:\d+(?:\.\d+)?(?:px|rem|em)\s+(?:solid|dashed|dotted|double|0)\s+)var\(--accent\)/,
+  },
+  {
+    label: 'CSS foreground/border/outline declaration using var(--accent)',
+    regex:
+      /(?:^|[\s;{])(?:color|border(?:-(?:top|right|bottom|left))?(?:-color)?|outline(?:-color)?|text-decoration-color|caret-color)\s*:\s*[^;\n]*var\(--accent\)/,
+  },
 ];
+
+function findAccentForegroundViolations(
+  content: string,
+  relPath: string
+): string[] {
+  const violations: string[] = [];
+  const lines = content.split('\n');
+  lines.forEach((line, idx) => {
+    for (const { label, regex } of ACCENT_FOREGROUND_PATTERNS) {
+      if (regex.test(line)) {
+        violations.push(`${relPath}:${idx + 1}: ${label}`);
+        break;
+      }
+    }
+  });
+  return violations;
+}
 
 function stripCssComments(css: string): string {
   return css.replace(/\/\*[\s\S]*?\*\//g, '');
@@ -162,9 +211,25 @@ function relativeLuminance(color: RgbaColor): number {
   );
 }
 
-function contrastRatio(fgRaw: string, bgRaw: string): number {
-  const bg = parseColor(bgRaw);
-  assert.equal(bg.a, 1, `Background color must be opaque, got "${bgRaw}"`);
+function contrastRatio(
+  fgRaw: string,
+  bgRaw: string,
+  baseBgRaw?: string
+): number {
+  let bg = parseColor(bgRaw);
+  if (bg.a < 1) {
+    assert.ok(
+      baseBgRaw,
+      `Semi-transparent background "${bgRaw}" requires a baseBg surface`
+    );
+    const base = parseColor(baseBgRaw);
+    assert.equal(
+      base.a,
+      1,
+      `Base background color must be opaque, got "${baseBgRaw}"`
+    );
+    bg = compositeOver(bg, base);
+  }
   const fg = compositeOver(parseColor(fgRaw), bg);
   const l1 = relativeLuminance(fg);
   const l2 = relativeLuminance(bg);
@@ -175,14 +240,37 @@ function contrastRatio(fgRaw: string, bgRaw: string): number {
 
 function resolveColor(
   tokens: Record<string, string>,
-  tokenOrColor: string
+  tokenOrColor: string,
+  seen = new Set<string>()
 ): string {
-  if (tokenOrColor.startsWith('--')) {
-    const val = tokens[tokenOrColor];
-    assert.ok(val, `Missing CSS custom property ${tokenOrColor}`);
-    return val;
+  let current = tokenOrColor.trim();
+
+  if (current.startsWith('--')) {
+    assert.ok(
+      !seen.has(current),
+      `Cyclic CSS custom property reference: ${current}`
+    );
+    seen.add(current);
+    const val = tokens[current];
+    assert.ok(val, `Missing CSS custom property ${current}`);
+    current = val.trim();
   }
-  return tokenOrColor;
+
+  const varRef = /^var\(\s*(--[a-zA-Z0-9-]+)(?:\s*,\s*([^)]+))?\s*\)$/.exec(
+    current
+  );
+  if (varRef) {
+    const targetToken = varRef[1];
+    if (tokens[targetToken]) {
+      return resolveColor(tokens, targetToken, seen);
+    }
+    if (varRef[2]) {
+      return resolveColor(tokens, varRef[2], seen);
+    }
+    assert.fail(`Missing CSS custom property ${targetToken}`);
+  }
+
+  return current;
 }
 
 const TOKEN_CONTRAST_PAIRS: ContrastPair[] = [
@@ -451,6 +539,233 @@ const TOKEN_CONTRAST_PAIRS: ContrastPair[] = [
     bg: '--bg-secondary',
     minRatio: 3.0,
   },
+
+  // Destructive button fills (>= 4.5:1, WCAG 2.2 SC 1.4.3 / Technique G18)
+  {
+    label: 'white text on danger button',
+    fg: '#ffffff',
+    bg: '--danger',
+    minRatio: 4.5,
+  },
+  {
+    label: 'white text on danger-hover button',
+    fg: '#ffffff',
+    bg: '--danger-hover',
+    minRatio: 4.5,
+  },
+
+  // Semantic status text (>= 4.5:1, WCAG 2.2 SC 1.4.3 / Technique G18)
+  {
+    label: 'danger-text on bg-primary',
+    fg: '--danger-text',
+    bg: '--bg-primary',
+    minRatio: 4.5,
+  },
+  {
+    label: 'danger-text on bg-secondary',
+    fg: '--danger-text',
+    bg: '--bg-secondary',
+    minRatio: 4.5,
+  },
+  {
+    label: 'danger-text on danger-bg (over bg-primary)',
+    fg: '--danger-text',
+    bg: '--danger-bg',
+    baseBg: '--bg-primary',
+    minRatio: 4.5,
+  },
+  {
+    label: 'danger-text on danger-bg (over bg-secondary)',
+    fg: '--danger-text',
+    bg: '--danger-bg',
+    baseBg: '--bg-secondary',
+    minRatio: 4.5,
+  },
+  {
+    label: 'danger-text on danger-bg-subtle (over bg-primary)',
+    fg: '--danger-text',
+    bg: '--danger-bg-subtle',
+    baseBg: '--bg-primary',
+    minRatio: 4.5,
+  },
+  {
+    label: 'error-text on bg-primary',
+    fg: '--error-text',
+    bg: '--bg-primary',
+    minRatio: 4.5,
+  },
+  {
+    label: 'error-text on bg-secondary',
+    fg: '--error-text',
+    bg: '--bg-secondary',
+    minRatio: 4.5,
+  },
+  {
+    label: 'error-text on error-bg (over bg-primary)',
+    fg: '--error-text',
+    bg: '--error-bg',
+    baseBg: '--bg-primary',
+    minRatio: 4.5,
+  },
+  {
+    label: 'error-text on error-bg (over bg-secondary)',
+    fg: '--error-text',
+    bg: '--error-bg',
+    baseBg: '--bg-secondary',
+    minRatio: 4.5,
+  },
+  {
+    label: 'success-text on bg-primary',
+    fg: '--success-text',
+    bg: '--bg-primary',
+    minRatio: 4.5,
+  },
+  {
+    label: 'success-text on bg-secondary',
+    fg: '--success-text',
+    bg: '--bg-secondary',
+    minRatio: 4.5,
+  },
+  {
+    label: 'success-text on success-bg',
+    fg: '--success-text',
+    bg: '--success-bg',
+    minRatio: 4.5,
+  },
+  {
+    label: 'warning-text on bg-primary',
+    fg: '--warning-text',
+    bg: '--bg-primary',
+    minRatio: 4.5,
+  },
+  {
+    label: 'warning-text on bg-secondary',
+    fg: '--warning-text',
+    bg: '--bg-secondary',
+    minRatio: 4.5,
+  },
+  {
+    label: 'warning-text on warning-bg',
+    fg: '--warning-text',
+    bg: '--warning-bg',
+    minRatio: 4.5,
+  },
+
+  // Semantic status borders (>= 3.0:1, WCAG 2.2 SC 1.4.11 / Technique G209)
+  {
+    label: 'danger-border on bg-primary',
+    fg: '--danger-border',
+    bg: '--bg-primary',
+    minRatio: 3.0,
+  },
+  {
+    label: 'danger-border on bg-secondary',
+    fg: '--danger-border',
+    bg: '--bg-secondary',
+    minRatio: 3.0,
+  },
+  {
+    label: 'danger-border on danger-bg (over bg-primary)',
+    fg: '--danger-border',
+    bg: '--danger-bg',
+    baseBg: '--bg-primary',
+    minRatio: 3.0,
+  },
+  {
+    label: 'danger-border on danger-bg (over bg-secondary)',
+    fg: '--danger-border',
+    bg: '--danger-bg',
+    baseBg: '--bg-secondary',
+    minRatio: 3.0,
+  },
+  {
+    label: 'error-border on bg-primary',
+    fg: '--error-border',
+    bg: '--bg-primary',
+    minRatio: 3.0,
+  },
+  {
+    label: 'error-border on bg-secondary',
+    fg: '--error-border',
+    bg: '--bg-secondary',
+    minRatio: 3.0,
+  },
+  {
+    label: 'error-border on error-bg (over bg-primary)',
+    fg: '--error-border',
+    bg: '--error-bg',
+    baseBg: '--bg-primary',
+    minRatio: 3.0,
+  },
+  {
+    label: 'error-border on error-bg (over bg-secondary)',
+    fg: '--error-border',
+    bg: '--error-bg',
+    baseBg: '--bg-secondary',
+    minRatio: 3.0,
+  },
+  {
+    label: 'success-border on bg-primary',
+    fg: '--success-border',
+    bg: '--bg-primary',
+    minRatio: 3.0,
+  },
+  {
+    label: 'success-border on bg-secondary',
+    fg: '--success-border',
+    bg: '--bg-secondary',
+    minRatio: 3.0,
+  },
+  {
+    label: 'success-border on success-bg',
+    fg: '--success-border',
+    bg: '--success-bg',
+    minRatio: 3.0,
+  },
+  {
+    label: 'warning-border on bg-primary',
+    fg: '--warning-border',
+    bg: '--bg-primary',
+    minRatio: 3.0,
+  },
+  {
+    label: 'warning-border on bg-secondary',
+    fg: '--warning-border',
+    bg: '--bg-secondary',
+    minRatio: 3.0,
+  },
+  {
+    label: 'warning-border on warning-bg',
+    fg: '--warning-border',
+    bg: '--warning-bg',
+    minRatio: 3.0,
+  },
+
+  // Interactive editor controls & quote/link underlines (>= 3.0:1, SC 1.4.11)
+  {
+    label: 'editor-control-border on editor-bg',
+    fg: '--editor-control-border',
+    bg: '--editor-bg',
+    minRatio: 3.0,
+  },
+  {
+    label: 'editor-control-border on editor-muted',
+    fg: '--editor-control-border',
+    bg: '--editor-muted',
+    minRatio: 3.0,
+  },
+  {
+    label: 'editor-quote-border on editor-bg',
+    fg: '--editor-quote-border',
+    bg: '--editor-bg',
+    minRatio: 3.0,
+  },
+  {
+    label: 'editor-quote-border on editor-muted',
+    fg: '--editor-quote-border',
+    bg: '--editor-muted',
+    minRatio: 3.0,
+  },
 ];
 
 describe('WCAG 2.2 AA theme token contrast (globals.css)', () => {
@@ -462,7 +777,10 @@ describe('WCAG 2.2 AA theme token contrast (globals.css)', () => {
     for (const pair of TOKEN_CONTRAST_PAIRS) {
       const fgVal = resolveColor(light, pair.fg);
       const bgVal = resolveColor(light, pair.bg);
-      const ratio = contrastRatio(fgVal, bgVal);
+      const baseBgVal = pair.baseBg
+        ? resolveColor(light, pair.baseBg)
+        : undefined;
+      const ratio = contrastRatio(fgVal, bgVal, baseBgVal);
       if (ratio < pair.minRatio) {
         failures.push(
           `[light] ${pair.label} (${pair.fg}=${fgVal} on ${pair.bg}=${bgVal}): ${ratio.toFixed(2)}:1 < ${pair.minRatio}:1`
@@ -485,7 +803,10 @@ describe('WCAG 2.2 AA theme token contrast (globals.css)', () => {
     for (const pair of TOKEN_CONTRAST_PAIRS) {
       const fgVal = resolveColor(dark, pair.fg);
       const bgVal = resolveColor(dark, pair.bg);
-      const ratio = contrastRatio(fgVal, bgVal);
+      const baseBgVal = pair.baseBg
+        ? resolveColor(dark, pair.baseBg)
+        : undefined;
+      const ratio = contrastRatio(fgVal, bgVal, baseBgVal);
       if (ratio < pair.minRatio) {
         failures.push(
           `[dark] ${pair.label} (${pair.fg}=${fgVal} on ${pair.bg}=${bgVal}): ${ratio.toFixed(2)}:1 < ${pair.minRatio}:1`
@@ -497,6 +818,68 @@ describe('WCAG 2.2 AA theme token contrast (globals.css)', () => {
       failures,
       [],
       `Dark-theme contrast failures:\n${failures.join('\n')}`
+    );
+  });
+
+  it('passes WCAG 2.2 AA contrast for semantic diff tokens in light and dark themes', async () => {
+    const css = await fs.readFile(GLOBALS_CSS_PATH, 'utf8');
+    const themes = parseThemeTokens(css);
+
+    const failures: string[] = [];
+    for (const [mode, tokens] of Object.entries(themes)) {
+      const editorMuted = parseColor(resolveColor(tokens, '--editor-muted'));
+      const addedBg = compositeOver(
+        parseColor(resolveColor(tokens, '--diff-added-bg')),
+        editorMuted
+      );
+      const removedBg = compositeOver(
+        parseColor(resolveColor(tokens, '--diff-removed-bg')),
+        editorMuted
+      );
+      const toRgb = (c: RgbaColor) =>
+        `rgb(${Math.round(c.r)}, ${Math.round(c.g)}, ${Math.round(c.b)})`;
+
+      const diffPairs: ContrastPair[] = [
+        {
+          label: 'diff-added-text on diff-added-bg (over editor-muted)',
+          fg: resolveColor(tokens, '--diff-added-text'),
+          bg: toRgb(addedBg),
+          minRatio: 4.5,
+        },
+        {
+          label: 'diff-removed-text on diff-removed-bg (over editor-muted)',
+          fg: resolveColor(tokens, '--diff-removed-text'),
+          bg: toRgb(removedBg),
+          minRatio: 4.5,
+        },
+        {
+          label: 'text-secondary on diff-hunk-bg',
+          fg: resolveColor(tokens, '--text-secondary'),
+          bg: resolveColor(tokens, '--diff-hunk-bg'),
+          minRatio: 4.5,
+        },
+        {
+          label: 'text-secondary on diff-hunk-hover-bg',
+          fg: resolveColor(tokens, '--text-secondary'),
+          bg: resolveColor(tokens, '--diff-hunk-hover-bg'),
+          minRatio: 4.5,
+        },
+      ];
+
+      for (const pair of diffPairs) {
+        const ratio = contrastRatio(pair.fg, pair.bg);
+        if (ratio < pair.minRatio) {
+          failures.push(
+            `[${mode}] ${pair.label}: ${ratio.toFixed(2)}:1 < ${pair.minRatio}:1`
+          );
+        }
+      }
+    }
+
+    assert.deepEqual(
+      failures,
+      [],
+      `Diff token contrast failures:\n${failures.join('\n')}`
     );
   });
 
@@ -512,10 +895,16 @@ describe('WCAG 2.2 AA theme token contrast (globals.css)', () => {
     );
   });
 
-  it('has no un-themed text-red-600 or #d85a30 declarations in audited views', async () => {
+  it('has no un-themed text-red-600 or #d85a30 declarations across apps/web/', async () => {
+    const files = await collectWebSourceFiles(
+      WEB_ROOT,
+      new Set(['.ts', '.tsx'])
+    );
+    assert.ok(files.length > 13, 'Expected full-tree scan of apps/web/');
+
     const violations: string[] = [];
-    for (const relPath of AUDITED_COMPONENT_FILES) {
-      const absPath = path.join(REPO_ROOT, relPath);
+    for (const absPath of files) {
+      const relPath = path.relative(REPO_ROOT, absPath);
       const content = await fs.readFile(absPath, 'utf8');
       const lines = content.split('\n');
       lines.forEach((line, idx) => {
@@ -533,5 +922,83 @@ describe('WCAG 2.2 AA theme token contrast (globals.css)', () => {
       [],
       `Un-themed danger color violations found:\n${violations.join('\n')}`
     );
+  });
+
+  it('has no foreground, icon, border, or focus-outline var(--accent) usages across apps/web/', async () => {
+    const files = await collectWebSourceFiles(
+      WEB_ROOT,
+      new Set(['.ts', '.tsx', '.css'])
+    );
+    assert.ok(files.length > 13, 'Expected full-tree scan of apps/web/');
+
+    const violations: string[] = [];
+    for (const absPath of files) {
+      const relPath = path.relative(REPO_ROOT, absPath);
+      const content = await fs.readFile(absPath, 'utf8');
+      violations.push(...findAccentForegroundViolations(content, relPath));
+    }
+
+    assert.deepEqual(
+      violations,
+      [],
+      `Foreground/border/outline var(--accent) violations found:\n${violations.join('\n')}`
+    );
+  });
+
+  it('rejects foreground var(--accent) regressions in both static and ESLint guards', async () => {
+    const badSamples = [
+      `export const A = () => <span className="text-[var(--accent)]">Hi</span>;`,
+      `export const B = () => <button className="focus-visible:outline-[var(--accent)]">Go</button>;`,
+      `export const C = () => <input className="focus:border-[var(--accent)]" />;`,
+      `export const D = () => <a style={{ color: 'var(--accent)' }}>Link</a>;`,
+    ];
+
+    for (const sample of badSamples) {
+      assert.ok(
+        findAccentForegroundViolations(sample, 'synthetic.tsx').length > 0,
+        `Expected static guard to reject: ${sample}`
+      );
+    }
+
+    const goodSamples = [
+      `export const OkBtn = () => <button className="bg-[var(--accent)] text-white hover:bg-[var(--accent-hover)]">Save</button>;`,
+      `export const OkLink = () => <a className="text-[var(--accent-text)]" style={{ backgroundColor: 'var(--accent)' }}>Save</a>;`,
+    ];
+
+    for (const sample of goodSamples) {
+      assert.deepEqual(
+        findAccentForegroundViolations(sample, 'synthetic.tsx'),
+        [],
+        `Expected static guard to allow: ${sample}`
+      );
+    }
+
+    const eslint = new ESLint({ cwd: REPO_ROOT });
+    for (const sample of badSamples) {
+      const [result] = await eslint.lintText(sample, {
+        filePath: path.join(REPO_ROOT, 'apps/web/components/__synthetic__.tsx'),
+      });
+      const accentErrors = result.messages.filter(
+        (m) => m.ruleId === 'nogaps/no-accent-foreground'
+      );
+      assert.ok(
+        accentErrors.length > 0,
+        `Expected ESLint nogaps/no-accent-foreground to reject: ${sample}`
+      );
+    }
+
+    for (const sample of goodSamples) {
+      const [result] = await eslint.lintText(sample, {
+        filePath: path.join(REPO_ROOT, 'apps/web/components/__synthetic__.tsx'),
+      });
+      const accentErrors = result.messages.filter(
+        (m) => m.ruleId === 'nogaps/no-accent-foreground'
+      );
+      assert.deepEqual(
+        accentErrors,
+        [],
+        `Expected ESLint nogaps/no-accent-foreground to allow: ${sample}`
+      );
+    }
   });
 });

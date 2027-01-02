@@ -23,7 +23,7 @@ import {
   hashInvitationToken,
 } from '../lib/invite-token';
 import type { StorageBackend } from '@nogaps/storage';
-import { parsePage } from '@nogaps/markdown';
+import { parsePage, type MarkdownHeading } from '@nogaps/markdown';
 import { createShareLinkBaseSchema } from '@nogaps/shared';
 import type { WorkspaceRole } from '@nogaps/shared';
 import { hasMinRole } from '@nogaps/permissions';
@@ -32,7 +32,7 @@ import { createWorkspaceStorageBackend } from '../storage-backend';
 import { hashPassword, verifyPassword } from '../lib/password';
 import {
   loadPublishedPage,
-  renderMarkdownWithAttachmentShareToken,
+  renderMarkdownDocumentWithAttachmentShareToken,
 } from '../published-page';
 import {
   SHARE_UNLOCK_COOKIE_NAME,
@@ -133,8 +133,12 @@ async function loadPublicShareContent(
 ): Promise<{
   title: string;
   html: string;
+  headings: MarkdownHeading[];
+  readingTimeMinutes: number;
   workspaceName: string;
   allowIndexing: boolean;
+  updatedAt: string;
+  authors: string[];
 }> {
   if (!link.pageId) {
     throw new TRPCError({
@@ -189,7 +193,7 @@ async function loadPublicShareContent(
   const backend = getBackend(workspace);
   const raw = await backend.readFile(page.filePath);
   const parsed = parsePage(raw.toString('utf-8'));
-  const html = await renderMarkdownWithAttachmentShareToken({
+  const rendered = await renderMarkdownDocumentWithAttachmentShareToken({
     markdown: parsed.content,
     workspaceId: workspace.id,
     pageId: page.id,
@@ -199,9 +203,13 @@ async function loadPublicShareContent(
 
   return {
     title: page.title,
-    html,
+    html: rendered.html,
+    headings: rendered.headings,
+    readingTimeMinutes: rendered.readingTimeMinutes,
     workspaceName: workspace.name,
     allowIndexing: link.allowIndexing,
+    updatedAt: (page.lastModifiedAt ?? page.createdAt).toISOString(),
+    authors: parsed.frontmatter.authors ?? [],
   };
 }
 
@@ -645,11 +653,14 @@ export const sharingRouter = router({
             title: result.title,
             description: result.description,
             html: result.html,
+            headings: result.headings,
+            readingTimeMinutes: result.readingTimeMinutes,
             workspaceName: result.workspaceName,
             allowIndexing: result.allowIndexing,
             publishedAt: result.publishedAt,
             updatedAt: result.updatedAt,
             authors: result.authors,
+            breadcrumbs: result.breadcrumbs,
             navLinks: result.navLinks,
           };
         case 'needs-password':

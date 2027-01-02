@@ -1,0 +1,30 @@
+$color-scheme: dark;
+
+// Surface & border tokens (apps/web/app/globals.css)
+$body-background-color: #1c1c1a;
+$sidebar-color: #141412;
+$code-background-color: #242422;
+$table-background-color: #242422;
+$search-background-color: #242422;
+$base-button-color: #242422;
+$feedback-color: #242422;
+$border-color: rgba(255, 255, 255, 0.1);
+
+// Text, link & accent tokens
+$body-text-color: #ededea;
+$body-heading-color: #ffffff;
+$nav-child-link-color: #a8a8a0;
+$search-result-preview-color: #a8a8a0;
+$link-color: #a59ef0;
+$btn-primary-color: #5b53c2;
+
+// Typography stacks (apps/web/app/globals.css)
+$body-font-family:
+  'Inter',
+  -apple-system,
+  BlinkMacSystemFont,
+  'Segoe UI',
+  sans-serif;
+$mono-font-family: 'SF Mono', 'Fira Code', 'Cascadia Code', monospace;
+
+@import './vendor/OneDarkJekyll/syntax';
