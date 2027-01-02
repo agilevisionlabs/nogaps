@@ -137,7 +137,7 @@ function CreateEndpointForm({ workspaceId }: { workspaceId: string }) {
     }
   }
 
-  function handleSubmit(e: React.FormEvent) {
+  function handleSubmit(e: React.SubmitEvent<HTMLFormElement>) {
     e.preventDefault();
     const validationErr = validateHttpsWebhookUrl(url);
     if (validationErr) {

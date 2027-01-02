@@ -85,7 +85,7 @@ function WorkspaceNameForm({
     },
   });
 
-  function handleSubmit(e: React.FormEvent) {
+  function handleSubmit(e: React.SubmitEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!name.trim()) return;
     updateWorkspace.mutate({ workspaceId, name: name.trim() });

@@ -287,7 +287,7 @@ export const CommentThread = memo(function CommentThread({
     createComment.reset();
   }
 
-  function handleReply(e: React.FormEvent) {
+  function handleReply(e: React.SubmitEvent<HTMLFormElement>) {
     e.preventDefault();
     submitReply();
   }
@@ -307,7 +307,7 @@ export const CommentThread = memo(function CommentThread({
     updateComment.reset();
   }
 
-  function handleEditSubmit(e: React.FormEvent) {
+  function handleEditSubmit(e: React.SubmitEvent<HTMLFormElement>) {
     e.preventDefault();
     submitEdit();
   }

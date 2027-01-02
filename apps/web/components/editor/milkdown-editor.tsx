@@ -450,7 +450,7 @@ export interface MilkdownEditorProps {
   editable?: boolean;
   className?: string;
   onEditorReady?: (getInstance: () => any) => void;
-  editorHandleRef?: React.MutableRefObject<MilkdownEditorHandle | null>;
+  editorHandleRef?: React.RefObject<MilkdownEditorHandle | null>;
   onFormattingStateChange?: (state: EditorFormattingState) => void;
   onOpenLinkPopover?: () => void;
   onCollabStatusChange?: (status: CollabConnectionStatus) => void;

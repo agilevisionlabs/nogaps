@@ -388,7 +388,7 @@ function InvitePeopleSection({
     });
   }
 
-  function handleInviteSubmit(e: React.FormEvent) {
+  function handleInviteSubmit(e: React.SubmitEvent<HTMLFormElement>) {
     e.preventDefault();
     const trimmed = inviteEmail.trim();
     if (!trimmed) return;

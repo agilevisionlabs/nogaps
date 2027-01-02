@@ -343,7 +343,7 @@ function CreateSpaceCard({
     },
   });
 
-  function handleSubmit(e: React.FormEvent) {
+  function handleSubmit(e: React.SubmitEvent<HTMLFormElement>) {
     e.preventDefault();
     const trimmed = name.trim();
     if (!trimmed) return;
@@ -534,7 +534,7 @@ function SpaceEditCard({
     trimmedDescription !== (space.description ?? '') ||
     visibility !== (space.visibility === 'private' ? 'private' : 'open');
 
-  function handleSubmit(e: React.FormEvent) {
+  function handleSubmit(e: React.SubmitEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!trimmedName) return;
     setSavedNotice(false);
