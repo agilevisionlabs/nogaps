@@ -7,6 +7,7 @@ import type { WorkspaceRole } from '@nogaps/shared';
 import { trpc } from '@/lib/trpc';
 import { formatTrpcError } from '@/lib/format-error';
 import { FormField } from '@/components/ui/form-field';
+import { QueryErrorState } from '@/components/ui/query-error-state';
 import {
   Share2,
   X,
@@ -284,15 +285,29 @@ function InvitePeopleSection({
 
   const utils = trpc.useUtils();
 
-  const { data: members, isLoading: membersLoading } =
-    trpc.workspace.members.useQuery({ workspaceId });
-  const { data: permissions, isLoading: permissionsLoading } =
-    trpc.sharing.listPagePermissions.useQuery({ workspaceId, pageId });
-  const { data: pendingInvitations } =
-    trpc.sharing.listPageInvitations.useQuery(
-      { workspaceId, pageId },
-      { enabled: isAdmin }
-    );
+  const {
+    data: members,
+    isLoading: membersLoading,
+    error: membersError,
+    refetch: refetchMembers,
+    isFetching: membersFetching,
+  } = trpc.workspace.members.useQuery({ workspaceId });
+  const {
+    data: permissions,
+    isLoading: permissionsLoading,
+    error: permissionsError,
+    refetch: refetchPermissions,
+    isFetching: permissionsFetching,
+  } = trpc.sharing.listPagePermissions.useQuery({ workspaceId, pageId });
+  const {
+    data: pendingInvitations,
+    error: invitationsError,
+    refetch: refetchInvitations,
+    isFetching: invitationsFetching,
+  } = trpc.sharing.listPageInvitations.useQuery(
+    { workspaceId, pageId },
+    { enabled: isAdmin }
+  );
 
   const addPermission = trpc.sharing.addPagePermission.useMutation({
     onSuccess: () => {
@@ -357,11 +372,25 @@ function InvitePeopleSection({
     [members, existingUserIds]
   );
 
-  const isSoloWorkspace = (members?.length ?? 0) <= 1;
+  const hasMembersError = Boolean(membersError && members === undefined);
+  const hasPermissionsError = Boolean(
+    permissionsError && permissions === undefined
+  );
+  const hasInvitationsError = Boolean(
+    isAdmin && invitationsError && pendingInvitations === undefined
+  );
+  const hasCollaboratorQueryError = hasMembersError || hasPermissionsError;
+
+  const isSoloWorkspace = !hasMembersError && (members?.length ?? 0) <= 1;
   const hasNoAvailableMembers =
-    !membersLoading && availableMembers.length === 0;
+    !membersLoading &&
+    !permissionsLoading &&
+    !hasCollaboratorQueryError &&
+    availableMembers.length === 0;
   const shouldShowEmailForm =
-    isAdmin && (hasNoAvailableMembers || showEmailForm);
+    isAdmin &&
+    !hasCollaboratorQueryError &&
+    (hasNoAvailableMembers || showEmailForm);
   const visiblePendingInvitations = isAdmin ? (pendingInvitations ?? []) : [];
   const hasCollaboratorRows =
     (permissions && permissions.length > 0) ||
@@ -422,6 +451,23 @@ function InvitePeopleSection({
         Invite people
       </h4>
 
+      {hasCollaboratorQueryError && (
+        <QueryErrorState
+          variant="inline"
+          error={hasMembersError ? membersError : permissionsError}
+          resource={hasMembersError ? 'members' : 'page_permissions'}
+          onRetry={() => {
+            if (hasMembersError) void refetchMembers();
+            if (hasPermissionsError) void refetchPermissions();
+            if (hasInvitationsError) void refetchInvitations();
+          }}
+          isRetrying={
+            membersFetching || permissionsFetching || invitationsFetching
+          }
+          className="mt-2.5"
+        />
+      )}
+
       {/* Empty-state explanation when no unadded workspace members remain */}
       {hasNoAvailableMembers && (
         <p
@@ -439,7 +485,7 @@ function InvitePeopleSection({
       )}
 
       {/* Existing workspace member picker */}
-      {availableMembers.length > 0 && (
+      {!hasCollaboratorQueryError && availableMembers.length > 0 && (
         <div className="mt-2.5 flex flex-wrap items-center gap-2">
           <div className="relative min-w-[140px] flex-1">
             <select
@@ -914,6 +960,17 @@ function InvitePeopleSection({
         </div>
       )}
 
+      {hasInvitationsError && !hasCollaboratorQueryError && (
+        <QueryErrorState
+          variant="inline"
+          error={invitationsError}
+          resource="invitations"
+          onRetry={() => refetchInvitations()}
+          isRetrying={invitationsFetching}
+          className="mt-2.5"
+        />
+      )}
+
       {revokeInvitation.error && (
         <p className="mt-1.5 text-xs text-[var(--text-danger)]" role="alert">
           {formatTrpcError(revokeInvitation.error)}
@@ -942,10 +999,17 @@ function CopyLinkSection({
 
   const utils = trpc.useUtils();
 
-  const { data: links } = trpc.sharing.listLinks.useQuery({
+  const {
+    data: links,
+    error: linksError,
+    refetch: refetchLinks,
+    isFetching: linksFetching,
+  } = trpc.sharing.listLinks.useQuery({
     workspaceId,
     pageId,
   });
+
+  const hasLinksError = Boolean(linksError && links === undefined);
 
   const shareLinksList = useMemo(
     () => (links ?? []).filter((l) => l.mode === 'link'),
@@ -1016,262 +1080,277 @@ function CopyLinkSection({
           <Link2 className="h-4 w-4" />
           Share link
         </h4>
-        <button
-          type="button"
-          onClick={() => void handlePrimaryCopyOrCreate()}
-          disabled={createLink.isPending || passwordTooShort}
-          className="flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-white transition-colors disabled:opacity-50"
-          style={{
-            backgroundColor:
-              copiedId === 'primary'
-                ? 'var(--teal-text, #0d9488)'
-                : 'var(--accent)',
-            borderRadius: 'var(--radius-md)',
-          }}
-        >
-          {createLink.isPending ? (
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-          ) : copiedId === 'primary' ? (
-            <>
-              <Check className="h-3.5 w-3.5" />
-              Copied
-            </>
-          ) : (
-            <>
-              <Copy className="h-3.5 w-3.5" />
-              Copy share link
-            </>
-          )}
-        </button>
-      </div>
-      <p className="mt-1 text-xs" style={{ color: 'var(--text-tertiary)' }}>
-        Anyone with a share link can view this page
-      </p>
-
-      {/* Optional password & expiration controls */}
-      <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
-        <FormField
-          layout="compact"
-          label={
-            <>
-              <Lock className="h-3 w-3" aria-hidden="true" />
-              Optional password
-            </>
-          }
-          labelClassName="flex items-center gap-1 font-normal"
-          error={
-            passwordTooShort
-              ? 'Password must be at least 10 characters'
-              : undefined
-          }
-        >
-          {(controlProps) => (
-            <input
-              {...controlProps}
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="Min 10 characters"
-              className="w-full rounded-md border px-2.5 py-1.5 text-xs focus:outline-none focus:ring-1"
-              style={{
-                borderColor: 'var(--border-mid)',
-                backgroundColor: 'var(--bg-primary)',
-                color: 'var(--text-primary)',
-              }}
-            />
-          )}
-        </FormField>
-
-        <FormField
-          layout="compact"
-          label={
-            <>
-              <Clock className="h-3 w-3" aria-hidden="true" />
-              Expiration
-            </>
-          }
-          labelClassName="flex items-center gap-1 font-normal"
-        >
-          {(controlProps) => (
-            <div className="relative">
-              <select
-                {...controlProps}
-                value={expirationPreset}
-                onChange={(e) =>
-                  setExpirationPreset(e.target.value as ExpirationPreset)
-                }
-                className="w-full appearance-none rounded-md border px-2.5 py-1.5 pr-7 text-xs focus:outline-none focus:ring-1"
-                style={{
-                  borderColor: 'var(--border-mid)',
-                  backgroundColor: 'var(--bg-primary)',
-                  color: 'var(--text-primary)',
-                }}
-              >
-                <option value="">No expiration</option>
-                <option value="24h">24 hours</option>
-                <option value="7d">7 days</option>
-                <option value="30d">30 days</option>
-              </select>
-              <ChevronDown
-                aria-hidden="true"
-                className="pointer-events-none absolute right-2 top-1/2 h-3 w-3 -translate-y-1/2"
-                style={{ color: 'var(--text-tertiary)' }}
-              />
-            </div>
-          )}
-        </FormField>
-      </div>
-
-      {(password.length >= 10 || expirationPreset !== '') && (
-        <div className="mt-2 flex justify-end">
+        {!hasLinksError && (
           <button
             type="button"
             onClick={() => void handlePrimaryCopyOrCreate()}
             disabled={createLink.isPending || passwordTooShort}
-            className="rounded-md border px-2.5 py-1 text-xs font-medium hover:bg-[var(--bg-secondary)] disabled:opacity-50"
+            className="flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-white transition-colors disabled:opacity-50"
             style={{
-              borderColor: 'var(--border-mid)',
-              color: 'var(--text-primary)',
+              backgroundColor:
+                copiedId === 'primary'
+                  ? 'var(--teal-text, #0d9488)'
+                  : 'var(--accent)',
+              borderRadius: 'var(--radius-md)',
             }}
           >
-            Create protected link
+            {createLink.isPending ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : copiedId === 'primary' ? (
+              <>
+                <Check className="h-3.5 w-3.5" />
+                Copied
+              </>
+            ) : (
+              <>
+                <Copy className="h-3.5 w-3.5" />
+                Copy share link
+              </>
+            )}
           </button>
-        </div>
-      )}
-
-      {createLink.error && (
-        <p className="mt-1.5 text-xs text-[var(--error-text)]">
-          {formatTrpcError(createLink.error)}
-        </p>
-      )}
-
-      {/* Active share links list */}
-      {shareLinksList.length > 0 && (
-        <div className="mt-3 space-y-1.5">
-          <p
-            className="text-xs font-medium"
-            style={{ color: 'var(--text-secondary)' }}
-          >
-            Active share links ({shareLinksList.length})
+        )}
+      </div>
+      {hasLinksError ? (
+        <QueryErrorState
+          variant="inline"
+          error={linksError}
+          resource="share_links"
+          onRetry={() => refetchLinks()}
+          isRetrying={linksFetching}
+          className="mt-2.5"
+        />
+      ) : (
+        <>
+          <p className="mt-1 text-xs" style={{ color: 'var(--text-tertiary)' }}>
+            Anyone with a share link can view this page
           </p>
-          {shareLinksList.map((link) => {
-            const url = `${getBaseUrl()}/pub/link/${link.token}`;
-            const isCopied = copiedId === link.id;
-            const isConfirming = confirmDeleteLinkId === link.id;
-            const expired =
-              link.expiresAt && new Date(link.expiresAt) < new Date();
-            return (
-              <div
-                key={link.id}
-                className="flex flex-wrap items-center justify-between gap-2 rounded-md border px-2.5 py-1.5 text-xs"
+
+          {/* Optional password & expiration controls */}
+          <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <FormField
+              layout="compact"
+              label={
+                <>
+                  <Lock className="h-3 w-3" aria-hidden="true" />
+                  Optional password
+                </>
+              }
+              labelClassName="flex items-center gap-1 font-normal"
+              error={
+                passwordTooShort
+                  ? 'Password must be at least 10 characters'
+                  : undefined
+              }
+            >
+              {(controlProps) => (
+                <input
+                  {...controlProps}
+                  type="password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Min 10 characters"
+                  className="w-full rounded-md border px-2.5 py-1.5 text-xs focus:outline-none focus:ring-1"
+                  style={{
+                    borderColor: 'var(--border-mid)',
+                    backgroundColor: 'var(--bg-primary)',
+                    color: 'var(--text-primary)',
+                  }}
+                />
+              )}
+            </FormField>
+
+            <FormField
+              layout="compact"
+              label={
+                <>
+                  <Clock className="h-3 w-3" aria-hidden="true" />
+                  Expiration
+                </>
+              }
+              labelClassName="flex items-center gap-1 font-normal"
+            >
+              {(controlProps) => (
+                <div className="relative">
+                  <select
+                    {...controlProps}
+                    value={expirationPreset}
+                    onChange={(e) =>
+                      setExpirationPreset(e.target.value as ExpirationPreset)
+                    }
+                    className="w-full appearance-none rounded-md border px-2.5 py-1.5 pr-7 text-xs focus:outline-none focus:ring-1"
+                    style={{
+                      borderColor: 'var(--border-mid)',
+                      backgroundColor: 'var(--bg-primary)',
+                      color: 'var(--text-primary)',
+                    }}
+                  >
+                    <option value="">No expiration</option>
+                    <option value="24h">24 hours</option>
+                    <option value="7d">7 days</option>
+                    <option value="30d">30 days</option>
+                  </select>
+                  <ChevronDown
+                    aria-hidden="true"
+                    className="pointer-events-none absolute right-2 top-1/2 h-3 w-3 -translate-y-1/2"
+                    style={{ color: 'var(--text-tertiary)' }}
+                  />
+                </div>
+              )}
+            </FormField>
+          </div>
+
+          {(password.length >= 10 || expirationPreset !== '') && (
+            <div className="mt-2 flex justify-end">
+              <button
+                type="button"
+                onClick={() => void handlePrimaryCopyOrCreate()}
+                disabled={createLink.isPending || passwordTooShort}
+                className="rounded-md border px-2.5 py-1 text-xs font-medium hover:bg-[var(--bg-secondary)] disabled:opacity-50"
                 style={{
-                  borderColor: 'var(--border-weak)',
-                  backgroundColor: 'var(--bg-secondary)',
+                  borderColor: 'var(--border-mid)',
+                  color: 'var(--text-primary)',
                 }}
               >
-                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
-                  <span
-                    className="truncate text-xs font-medium"
-                    style={{ color: 'var(--text-primary)' }}
-                  >
-                    {link.createdAt
-                      ? `Share link · Created ${formatShortDate(link.createdAt)}`
-                      : 'Share link'}
-                  </span>
-                  {link.hasPassword && (
-                    <span
-                      className="inline-flex shrink-0 items-center gap-0.5 rounded-full px-2 py-0.5 text-[11px] font-medium"
-                      style={{
-                        backgroundColor: 'var(--purple-bg)',
-                        color: 'var(--purple-text)',
-                      }}
-                    >
-                      <Lock className="h-2.5 w-2.5" aria-hidden="true" />
-                      Password
-                    </span>
-                  )}
-                  {link.expiresAt && (
-                    <span
-                      className="inline-flex shrink-0 items-center gap-0.5 rounded-full px-2 py-0.5 text-[11px]"
-                      style={{
-                        backgroundColor: 'var(--bg-primary)',
-                        color: expired
-                          ? 'var(--danger-text)'
-                          : 'var(--text-tertiary)',
-                      }}
-                    >
-                      <Clock className="h-2.5 w-2.5" aria-hidden="true" />
-                      {expired
-                        ? 'Expired'
-                        : `Expires ${formatShortDate(link.expiresAt)}`}
-                    </span>
-                  )}
-                </div>
+                Create protected link
+              </button>
+            </div>
+          )}
 
-                <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      if (await copyTextToClipboard(url)) {
-                        markCopied(link.id);
-                      }
+          {createLink.error && (
+            <p className="mt-1.5 text-xs text-[var(--error-text)]">
+              {formatTrpcError(createLink.error)}
+            </p>
+          )}
+
+          {/* Active share links list */}
+          {shareLinksList.length > 0 && (
+            <div className="mt-3 space-y-1.5">
+              <p
+                className="text-xs font-medium"
+                style={{ color: 'var(--text-secondary)' }}
+              >
+                Active share links ({shareLinksList.length})
+              </p>
+              {shareLinksList.map((link) => {
+                const url = `${getBaseUrl()}/pub/link/${link.token}`;
+                const isCopied = copiedId === link.id;
+                const isConfirming = confirmDeleteLinkId === link.id;
+                const expired =
+                  link.expiresAt && new Date(link.expiresAt) < new Date();
+                return (
+                  <div
+                    key={link.id}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-md border px-2.5 py-1.5 text-xs"
+                    style={{
+                      borderColor: 'var(--border-weak)',
+                      backgroundColor: 'var(--bg-secondary)',
                     }}
-                    aria-label="Copy share link"
-                    title="Copy share link"
-                    className="rounded p-1 hover:bg-[var(--bg-primary)]"
-                    style={{ color: 'var(--text-secondary)' }}
                   >
-                    {isCopied ? (
-                      <Check
-                        className="h-3.5 w-3.5"
-                        style={{ color: 'var(--teal-text)' }}
-                      />
-                    ) : (
-                      <Copy className="h-3.5 w-3.5" />
-                    )}
-                  </button>
+                    <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+                      <span
+                        className="truncate text-xs font-medium"
+                        style={{ color: 'var(--text-primary)' }}
+                      >
+                        {link.createdAt
+                          ? `Share link · Created ${formatShortDate(link.createdAt)}`
+                          : 'Share link'}
+                      </span>
+                      {link.hasPassword && (
+                        <span
+                          className="inline-flex shrink-0 items-center gap-0.5 rounded-full px-2 py-0.5 text-[11px] font-medium"
+                          style={{
+                            backgroundColor: 'var(--purple-bg)',
+                            color: 'var(--purple-text)',
+                          }}
+                        >
+                          <Lock className="h-2.5 w-2.5" aria-hidden="true" />
+                          Password
+                        </span>
+                      )}
+                      {link.expiresAt && (
+                        <span
+                          className="inline-flex shrink-0 items-center gap-0.5 rounded-full px-2 py-0.5 text-[11px]"
+                          style={{
+                            backgroundColor: 'var(--bg-primary)',
+                            color: expired
+                              ? 'var(--danger-text)'
+                              : 'var(--text-tertiary)',
+                          }}
+                        >
+                          <Clock className="h-2.5 w-2.5" aria-hidden="true" />
+                          {expired
+                            ? 'Expired'
+                            : `Expires ${formatShortDate(link.expiresAt)}`}
+                        </span>
+                      )}
+                    </div>
 
-                  {isConfirming ? (
                     <div className="flex items-center gap-1">
                       <button
                         type="button"
-                        onClick={() =>
-                          deleteLink.mutate({
-                            workspaceId,
-                            linkId: link.id,
-                          })
-                        }
-                        disabled={deleteLink.isPending}
-                        className="rounded px-1.5 py-0.5 text-[11px] font-medium text-[var(--danger-text)] hover:bg-[var(--danger-bg-subtle)] disabled:opacity-50"
+                        onClick={async () => {
+                          if (await copyTextToClipboard(url)) {
+                            markCopied(link.id);
+                          }
+                        }}
+                        aria-label="Copy share link"
+                        title="Copy share link"
+                        className="rounded p-1 hover:bg-[var(--bg-primary)]"
+                        style={{ color: 'var(--text-secondary)' }}
                       >
-                        {deleteLink.isPending ? 'Removing...' : 'Confirm'}
+                        {isCopied ? (
+                          <Check
+                            className="h-3.5 w-3.5"
+                            style={{ color: 'var(--teal-text)' }}
+                          />
+                        ) : (
+                          <Copy className="h-3.5 w-3.5" />
+                        )}
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => setConfirmDeleteLinkId(null)}
-                        className="px-1 py-0.5 text-[11px]"
-                        style={{ color: 'var(--text-tertiary)' }}
-                      >
-                        Cancel
-                      </button>
+
+                      {isConfirming ? (
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              deleteLink.mutate({
+                                workspaceId,
+                                linkId: link.id,
+                              })
+                            }
+                            disabled={deleteLink.isPending}
+                            className="rounded px-1.5 py-0.5 text-[11px] font-medium text-[var(--danger-text)] hover:bg-[var(--danger-bg-subtle)] disabled:opacity-50"
+                          >
+                            {deleteLink.isPending ? 'Removing...' : 'Confirm'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteLinkId(null)}
+                            className="px-1 py-0.5 text-[11px]"
+                            style={{ color: 'var(--text-tertiary)' }}
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteLinkId(link.id)}
+                          aria-label="Delete share link"
+                          title="Delete share link"
+                          className="rounded p-1 hover:bg-[var(--danger-bg-subtle)] hover:text-[var(--danger-text)]"
+                          style={{ color: 'var(--text-tertiary)' }}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      )}
                     </div>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => setConfirmDeleteLinkId(link.id)}
-                      aria-label="Delete share link"
-                      title="Delete share link"
-                      className="rounded p-1 hover:bg-[var(--danger-bg-subtle)] hover:text-[var(--danger-text)]"
-                      style={{ color: 'var(--text-tertiary)' }}
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  )}
-                </div>
-              </div>
-            );
-          })}
-        </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </>
       )}
     </div>
   );
@@ -1295,8 +1374,15 @@ function MakePublicSection({
   const utils = trpc.useUtils();
   const [confirmUnpublish, setConfirmUnpublish] = useState(false);
 
-  const { data: links, isLoading: linksLoading } =
-    trpc.sharing.listLinks.useQuery({ workspaceId, pageId });
+  const {
+    data: links,
+    isLoading: linksLoading,
+    error: linksError,
+    refetch: refetchLinks,
+    isFetching: linksFetching,
+  } = trpc.sharing.listLinks.useQuery({ workspaceId, pageId });
+
+  const hasLinksError = Boolean(linksError && links === undefined);
 
   const createLink = trpc.sharing.createLink.useMutation({
     onSuccess: () => {
@@ -1349,6 +1435,14 @@ function MakePublicSection({
             style={{ color: 'var(--text-tertiary)' }}
           />
         </div>
+      ) : hasLinksError ? (
+        <QueryErrorState
+          variant="inline"
+          error={linksError}
+          resource="share_links"
+          onRetry={() => refetchLinks()}
+          isRetrying={linksFetching}
+        />
       ) : isPublished ? (
         <div>
           <div

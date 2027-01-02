@@ -6,6 +6,7 @@ import { formatTrpcError } from '@/lib/format-error';
 import { toast } from '@/lib/toast-store';
 import { useDocumentTitle } from '@/lib/use-document-title';
 import { FormField } from '@/components/ui/form-field';
+import { QueryErrorState } from '@/components/ui/query-error-state';
 import {
   AdminOnlyNotice,
   useSettingsWorkspace,
@@ -331,7 +332,13 @@ function CreateEndpointForm({ workspaceId }: { workspaceId: string }) {
 }
 
 function EndpointsList({ workspaceId }: { workspaceId: string }) {
-  const { data: endpoints, isLoading } = trpc.webhooks.list.useQuery({
+  const {
+    data: endpoints,
+    isLoading,
+    error,
+    refetch,
+    isFetching,
+  } = trpc.webhooks.list.useQuery({
     workspaceId,
   });
   const utils = trpc.useUtils();
@@ -418,6 +425,18 @@ function EndpointsList({ workspaceId }: { workspaceId: string }) {
       <div className="mt-6 flex justify-center">
         <Loader2 className="h-5 w-5 animate-spin text-[var(--text-tertiary)]" />
       </div>
+    );
+  }
+
+  if (error && endpoints === undefined) {
+    return (
+      <QueryErrorState
+        error={error}
+        resource="webhooks"
+        onRetry={() => refetch()}
+        isRetrying={isFetching}
+        className="mt-6 min-h-[240px]"
+      />
     );
   }
 
@@ -702,6 +721,8 @@ function DeliveriesPanel({
     data: deliveries,
     isLoading,
     error,
+    refetch,
+    isFetching,
   } = trpc.webhooks.listDeliveries.useQuery({
     workspaceId,
     endpointId,
@@ -718,10 +739,15 @@ function DeliveriesPanel({
           <Loader2 className="h-3.5 w-3.5 animate-spin" />
           Loading deliveries…
         </div>
-      ) : error ? (
-        <p className="mt-2 text-xs text-red-600 dark:text-red-400">
-          {formatTrpcError(error)}
-        </p>
+      ) : error && deliveries === undefined ? (
+        <QueryErrorState
+          variant="inline"
+          error={error}
+          resource="webhooks"
+          onRetry={() => refetch()}
+          isRetrying={isFetching}
+          className="mt-2"
+        />
       ) : !deliveries || deliveries.length === 0 ? (
         <p className="mt-2 text-xs text-[var(--text-secondary)]">
           No deliveries recorded yet.

@@ -6,6 +6,7 @@ import { formatTrpcError } from '@/lib/format-error';
 import { useDocumentTitle } from '@/lib/use-document-title';
 import { getSiteUrl } from '@/lib/site-url';
 import { FormField } from '@/components/ui/form-field';
+import { QueryErrorState } from '@/components/ui/query-error-state';
 import {
   AdminOnlyNotice,
   useSettingsWorkspace,
@@ -417,7 +418,13 @@ function CreateKeyForm({ workspaceId }: { workspaceId: string }) {
 }
 
 function KeysList({ workspaceId }: { workspaceId: string }) {
-  const { data: keys, isLoading } = trpc.apiKeys.list.useQuery({ workspaceId });
+  const {
+    data: keys,
+    isLoading,
+    error,
+    refetch,
+    isFetching,
+  } = trpc.apiKeys.list.useQuery({ workspaceId });
   const utils = trpc.useUtils();
   const [hideRevoked, setHideRevoked] = useState(false);
   const [confirmAction, setConfirmAction] = useState<{
@@ -444,6 +451,18 @@ function KeysList({ workspaceId }: { workspaceId: string }) {
       <div className="mt-6 flex justify-center">
         <Loader2 className="h-5 w-5 animate-spin text-[var(--text-tertiary)]" />
       </div>
+    );
+  }
+
+  if (error && keys === undefined) {
+    return (
+      <QueryErrorState
+        error={error}
+        resource="api_keys"
+        onRetry={() => refetch()}
+        isRetrying={isFetching}
+        className="mt-6 min-h-[240px]"
+      />
     );
   }
 
