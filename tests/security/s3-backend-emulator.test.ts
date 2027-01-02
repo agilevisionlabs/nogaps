@@ -15,10 +15,11 @@ describe('S3Backend Live Integration against aws/aws-emulator', () => {
     destroySharedS3Clients();
   });
   const prefix = `sec-s3-${randomUUID().slice(0, 8)}`;
+  const endpoint = process.env.S3_ENDPOINT ?? 'https://127.0.0.1:9297';
   const backend = new S3Backend({
     prefix,
     bucket: process.env.S3_BUCKET ?? 'nogaps-e2e',
-    endpoint: process.env.S3_ENDPOINT ?? 'https://127.0.0.1:9297',
+    endpoint,
     accessKey: process.env.S3_ACCESS_KEY ?? 'EMULATORC2161C4EB9FC',
     secretKey:
       process.env.S3_SECRET_KEY ?? 'DC7E23139AE1E47641EFCD6C4041CB1622BEEE99',
@@ -74,9 +75,9 @@ describe('S3Backend Live Integration against aws/aws-emulator', () => {
     assert.ok(dirNames.includes('docs'));
     assert.equal(dirNames.includes('.nogaps'), false);
 
-    // Signed URL fetches real bytes from aws/aws-emulator
+    // Signed URL fetches real bytes from the configured S3 endpoint
     const signedUrl = await backend.getFileUrl(p1);
-    assert.ok(signedUrl.includes('127.0.0.1:9297'));
+    assert.equal(new URL(signedUrl).host, new URL(endpoint).host);
     const fetched = await fetch(signedUrl);
     assert.equal(fetched.status, 200);
     assert.equal(await fetched.text(), '# Hello\n\nv2\n');
