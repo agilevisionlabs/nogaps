@@ -1,6 +1,25 @@
 import type { EditorState } from '@milkdown/prose/state';
+import {
+  DEFAULT_MARKDOWN_IMAGE_PRESENTATION,
+  parseMarkdownImageTitle,
+  type MarkdownImageAlignment,
+  type MarkdownImageSize,
+} from '@nogaps/markdown/src/image-presentation';
 
 export type ActiveBlockType = 'body' | 'h1' | 'h2' | 'h3' | 'code_block';
+
+export interface SelectedImageFormatState {
+  pos: number;
+  size: MarkdownImageSize;
+  align: MarkdownImageAlignment;
+  alt: string;
+}
+
+export interface TableCellSelectionInfo {
+  rowIndex: number;
+  colIndex: number;
+  pos: number;
+}
 
 export interface EditorFormattingState {
   blockType: ActiveBlockType;
@@ -13,6 +32,8 @@ export interface EditorFormattingState {
   bullet_list: boolean;
   ordered_list: boolean;
   blockquote: boolean;
+  inTable: boolean;
+  selectedImage: SelectedImageFormatState | null;
 }
 
 export const DEFAULT_EDITOR_FORMATTING_STATE: EditorFormattingState = {
@@ -26,7 +47,23 @@ export const DEFAULT_EDITOR_FORMATTING_STATE: EditorFormattingState = {
   bullet_list: false,
   ordered_list: false,
   blockquote: false,
+  inTable: false,
+  selectedImage: null,
 };
+
+function areSelectedImagesEqual(
+  a: SelectedImageFormatState | null,
+  b: SelectedImageFormatState | null
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return (
+    a.pos === b.pos &&
+    a.size === b.size &&
+    a.align === b.align &&
+    a.alt === b.alt
+  );
+}
 
 export function areFormattingStatesEqual(
   a: EditorFormattingState,
@@ -42,8 +79,59 @@ export function areFormattingStatesEqual(
     a.linkHref === b.linkHref &&
     a.bullet_list === b.bullet_list &&
     a.ordered_list === b.ordered_list &&
-    a.blockquote === b.blockquote
+    a.blockquote === b.blockquote &&
+    a.inTable === b.inTable &&
+    areSelectedImagesEqual(a.selectedImage, b.selectedImage)
   );
+}
+
+export function findTableCellSelection(
+  state: EditorState
+): TableCellSelectionInfo | null {
+  const { $from } = state.selection;
+  for (let depth = $from.depth; depth > 0; depth -= 1) {
+    const { name } = $from.node(depth).type;
+    if (name === 'table_cell' || name === 'table_header') {
+      if (depth < 2) return null;
+      const colIndex = $from.index(depth - 1);
+      const rowIndex = $from.index(depth - 2);
+      return {
+        rowIndex,
+        colIndex,
+        pos: $from.pos,
+      };
+    }
+  }
+  return null;
+}
+
+function readSelectedImageState(
+  state: EditorState
+): SelectedImageFormatState | null {
+  const selection = state.selection as {
+    from: number;
+    node?: {
+      type?: { name?: string };
+      attrs?: { title?: string; alt?: string };
+    };
+  };
+
+  if (!selection.node || selection.node.type?.name !== 'image') {
+    return null;
+  }
+
+  const parsed = parseMarkdownImageTitle(selection.node.attrs?.title);
+  const presentation =
+    parsed.presentation ?? DEFAULT_MARKDOWN_IMAGE_PRESENTATION;
+  return {
+    pos: selection.from,
+    size: presentation.size,
+    align: presentation.align,
+    alt:
+      typeof selection.node.attrs?.alt === 'string'
+        ? selection.node.attrs.alt
+        : '',
+  };
 }
 
 function isMarkActive(state: EditorState, markName: string): boolean {
@@ -100,6 +188,7 @@ export function readEditorFormattingState(
   let bulletList = false;
   let orderedList = false;
   let blockquote = false;
+  let inTable = false;
 
   for (let depth = $from.depth; depth > 0; depth -= 1) {
     const node = $from.node(depth);
@@ -131,6 +220,10 @@ export function readEditorFormattingState(
     if (name === 'blockquote') {
       blockquote = true;
     }
+
+    if (name === 'table_cell' || name === 'table_header') {
+      inTable = true;
+    }
   }
 
   const linkActive = isMarkActive(state, 'link');
@@ -147,5 +240,7 @@ export function readEditorFormattingState(
     bullet_list: bulletList,
     ordered_list: orderedList,
     blockquote,
+    inTable,
+    selectedImage: readSelectedImageState(state),
   };
 }

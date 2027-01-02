@@ -133,15 +133,16 @@ describe('Starred pages schema, migration, optimistic cache helper, and router',
       '{!renaming && !isItemPending && onToggleStar && ('
     );
     const starButtonIndex = pageTreeSrc.indexOf('aria-pressed={isStarred}');
-    const editMenuIndex = pageTreeSrc.indexOf(
-      '{canEdit && !renaming && !isItemPending && (\n          <DropdownMenu.Root'
+    const editMenuIndex = pageTreeSrc.lastIndexOf(
+      '{canEdit && !renaming && !isItemPending && ('
     );
     assert.ok(
       starGuardIndex !== -1 &&
         starButtonIndex !== -1 &&
         editMenuIndex !== -1 &&
         starGuardIndex < starButtonIndex &&
-        starButtonIndex < editMenuIndex,
+        starButtonIndex < editMenuIndex &&
+        !pageTreeSrc.slice(starGuardIndex, starButtonIndex).includes('canEdit'),
       'PageTreeNode must render star toggle outside the canEdit guard so viewers and guests can star pages'
     );
 

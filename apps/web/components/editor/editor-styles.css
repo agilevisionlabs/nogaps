@@ -569,6 +569,12 @@
   outline: none;
 }
 
+.milkdown-table-menu-item:focus-visible {
+  background: var(--editor-muted);
+  outline: 2px solid var(--border-info, rgb(99, 102, 241));
+  outline-offset: -2px;
+}
+
 .milkdown-table-menu-item-danger {
   color: var(--danger-text);
 }
@@ -866,8 +872,10 @@
 
 .milkdown-image-toolbar-panel {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+  max-width: calc(100vw - 24px);
   padding: 8px;
   border-radius: calc(var(--radius-md) + 2px);
   border: 0.5px solid var(--border-mid);
@@ -906,6 +914,40 @@
 .milkdown-image-toolbar-button[data-active='true'] {
   background: var(--bg-secondary);
   color: var(--text-primary);
+}
+
+.milkdown-image-toolbar-button:focus-visible {
+  outline: 2px solid var(--border-info, rgb(99, 102, 241));
+  outline-offset: 2px;
+}
+
+.milkdown-image-toolbar-alt {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.milkdown-image-toolbar-alt-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.milkdown-image-toolbar-alt-input {
+  width: 168px;
+  padding: 5px 8px;
+  border: 1px solid var(--border-mid);
+  border-radius: var(--radius-sm);
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-family: inherit;
+}
+
+.milkdown-image-toolbar-alt-input:focus-visible {
+  outline: 2px solid var(--border-info, rgb(99, 102, 241));
+  outline-offset: 1px;
 }
 
 /* ── Read-only state ──────────────────────────────────────── */

@@ -35,6 +35,10 @@ import {
   type OverlayRect,
   type OverlaySize,
 } from './overlay-positioning';
+import {
+  getVisibleClipRect,
+  resolveTargetElement,
+} from './table-hover-controller';
 import { useOverlayDismiss } from './use-overlay-dismiss';
 
 interface Props {
@@ -68,55 +72,11 @@ function toOverlayRect(rect: DOMRect): OverlayRect {
   };
 }
 
-function getVisibleClipRect(tableEl: HTMLElement): OverlayRect {
-  let top = 0;
-  let left = 0;
-  let right = window.innerWidth;
-  let bottom = window.innerHeight;
-
-  let parent = tableEl.parentElement;
-  while (
-    parent &&
-    parent !== document.body &&
-    parent !== document.documentElement
-  ) {
-    const style = window.getComputedStyle(parent);
-    const clipsX =
-      style.overflowX === 'auto' ||
-      style.overflowX === 'scroll' ||
-      style.overflowX === 'hidden' ||
-      style.overflowX === 'clip';
-    const clipsY =
-      style.overflowY === 'auto' ||
-      style.overflowY === 'scroll' ||
-      style.overflowY === 'hidden' ||
-      style.overflowY === 'clip';
-    if (clipsX || clipsY) {
-      const rect = parent.getBoundingClientRect();
-      if (clipsX) {
-        left = Math.max(left, rect.left);
-        right = Math.min(right, rect.right);
-      }
-      if (clipsY) {
-        top = Math.max(top, rect.top);
-        bottom = Math.min(bottom, rect.bottom);
-      }
-    }
-    parent = parent.parentElement;
-  }
-
-  return { top, left, right, bottom };
-}
-
 function findCellFromNode(
   node: Node | null,
   editorEl: HTMLElement
 ): HTMLElement | null {
-  if (!node) return null;
-  const element =
-    node.nodeType === Node.ELEMENT_NODE
-      ? (node as HTMLElement)
-      : node.parentElement;
+  const element = resolveTargetElement(node);
   if (!element) return null;
   const cell = element.closest('td, th') as HTMLElement | null;
   if (!cell || !editorEl.contains(cell)) return null;
