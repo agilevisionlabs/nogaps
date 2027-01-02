@@ -35,8 +35,8 @@
 
 ### Prerequisites
 
-- **Node.js** `>= 20.16.0` (Node 22 LTS recommended)
-- **pnpm** `9.15.0` (`corepack enable pnpm`)
+- **Node.js** `>= 26.0.0` (Node 26 pinned in [`.nvmrc`](./.nvmrc), e.g. `nvm use`)
+- **pnpm** `9.15.0` (`npm install -g pnpm@9.15.0` — Node 26 does not ship Corepack)
 - **Docker** with Docker Compose v2
 
 ### Bootstrap in One Command
