@@ -11,6 +11,7 @@ import {
 import { toNextErrorResponse } from '@/server/http-error';
 import { pages, withWorkspace, workspaces } from '@nogaps/db';
 import { stripMarkdownForExcerpt } from '@nogaps/markdown';
+import { slugify } from '@nogaps/shared';
 
 const uuidSchema = z.string().uuid();
 
@@ -77,15 +78,6 @@ export async function POST(request: NextRequest) {
     }
 
     const { title, spaceId, parentPageId, content } = parsed.data;
-
-    const slugify = (text: string) =>
-      text
-        .toLowerCase()
-        .trim()
-        .replace(/[^\w\s-]/g, '')
-        .replace(/[\s_]+/g, '-')
-        .replace(/-+/g, '-')
-        .replace(/^-+|-+$/g, '');
 
     const prep = await withWorkspace(ctx.workspaceId, async (db) => {
       let space;

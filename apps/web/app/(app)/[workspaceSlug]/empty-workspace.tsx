@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { Loader2, Plus } from 'lucide-react';
 import { trpc } from '@/lib/trpc';
 import { FormField } from '@/components/ui/form-field';
+import { slugify } from '@nogaps/shared';
 
 export function EmptyWorkspace({
   workspaceId,
@@ -24,16 +25,6 @@ export function EmptyWorkspace({
       router.push(`/${workspaceSlug}/${space.slug}`);
     },
   });
-
-  function slugify(text: string): string {
-    return text
-      .toLowerCase()
-      .trim()
-      .replace(/[^\w\s-]/g, '')
-      .replace(/[\s_]+/g, '-')
-      .replace(/-+/g, '-')
-      .replace(/^-+|-+$/g, '');
-  }
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();

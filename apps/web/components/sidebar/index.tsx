@@ -14,6 +14,7 @@ import type {
   SidebarWorkspaceSummary,
 } from '@/server/sidebar-bootstrap';
 import { spaceColor } from '@/lib/space-color';
+import { slugify } from '@nogaps/shared';
 import { PageTree } from './page-tree';
 import {
   Plus,
@@ -1532,16 +1533,6 @@ function CreateSpaceButton({ workspaceId }: { workspaceId: string }) {
       setShowForm(false);
     },
   });
-
-  function slugify(text: string): string {
-    return text
-      .toLowerCase()
-      .trim()
-      .replace(/[^\w\s-]/g, '')
-      .replace(/[\s_]+/g, '-')
-      .replace(/-+/g, '-')
-      .replace(/^-+|-+$/g, '');
-  }
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();

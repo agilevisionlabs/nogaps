@@ -20,7 +20,7 @@ import {
   serializePage,
   stripMarkdownForExcerpt,
 } from '@nogaps/markdown';
-import { createPageSchema, updatePageSchema } from '@nogaps/shared';
+import { createPageSchema, slugify, updatePageSchema } from '@nogaps/shared';
 import type { SpaceRole, WorkspaceRole } from '@nogaps/shared';
 import {
   canManageSharing,
@@ -93,16 +93,6 @@ function flattenTreeFiles(nodes: TreeNode[]): string[] {
     }
   }
   return files;
-}
-
-function slugify(text: string): string {
-  return text
-    .toLowerCase()
-    .trim()
-    .replace(/[^\w\s-]/g, '')
-    .replace(/[\s_]+/g, '-')
-    .replace(/-+/g, '-')
-    .replace(/^-+|-+$/g, '');
 }
 
 function applyFallbackAuthor<T extends { authors?: string[] }>(

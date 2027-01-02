@@ -8,18 +8,9 @@ import { formatTrpcError } from '@/lib/format-error';
 import { Plus, Briefcase, ArrowRight, Loader2, Mail } from 'lucide-react';
 import { FormField } from '@/components/ui/form-field';
 import { QueryErrorState } from '@/components/ui/query-error-state';
+import { slugify } from '@nogaps/shared';
 
 const SLUG_PATTERN = /^[a-z0-9-]+$/;
-
-function slugify(text: string): string {
-  return text
-    .toLowerCase()
-    .trim()
-    .replace(/[^\w\s-]/g, '')
-    .replace(/[\s_]+/g, '-')
-    .replace(/-+/g, '-')
-    .replace(/^-+|-+$/g, '');
-}
 
 function CreateParamSync({ onOpenCreate }: { onOpenCreate: () => void }) {
   const searchParams = useSearchParams();
