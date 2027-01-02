@@ -1,3 +1,5 @@
+import { sanitizeCallbackUrl } from '@/lib/callback-url';
+
 export type PendingMethod = 'idle' | 'email' | 'google';
 
 export interface LocalAuthError {
@@ -25,10 +27,7 @@ export const AUTH_ERROR_MESSAGES: Record<string, string> = {
 const EMAIL_ERROR_CODES = new Set(['EmailSignin', 'Verification']);
 
 export function getSafeCallbackUrl(raw: string): string {
-  if (!raw || !raw.startsWith('/') || raw.startsWith('//')) {
-    return '/';
-  }
-  return raw;
+  return sanitizeCallbackUrl(raw);
 }
 
 export function getAuthErrorMessage(errorCode: string): string | undefined {
