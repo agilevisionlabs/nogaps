@@ -3,8 +3,18 @@ import 'server-only';
 import { eq, and, isNull, isNotNull, ne, or, gt, asc, sql } from 'drizzle-orm';
 
 import { adminDb, withWorkspace, type Database } from '@nogaps/db';
-import { shareLinks, pages, workspaces } from '@nogaps/db';
-import { parsePage, renderMarkdown } from '@nogaps/markdown';
+import {
+  shareLinks,
+  pages,
+  PAGE_METADATA_COLUMNS,
+  workspaces,
+} from '@nogaps/db';
+import {
+  parsePage,
+  renderMarkdownDocument,
+  type MarkdownHeading,
+  type RenderMarkdownResult,
+} from '@nogaps/markdown';
 
 import { signAttachmentShareToken } from './attachment-share-token';
 import { buildPublishedUrlRewriter } from '@/lib/attachment-urls';
@@ -19,14 +29,14 @@ import {
 const ATTACHMENT_URL_MATCH_RE =
   /\/api\/attachments\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(\?[^)\s"'<>]*)?/i;
 
-export async function renderMarkdownWithAttachmentShareToken(opts: {
+export async function renderMarkdownDocumentWithAttachmentShareToken(opts: {
   markdown: string;
   workspaceId: string;
   pageId: string;
   pageFilePath: string;
   shareLinkId: string;
-}): Promise<string> {
-  return renderMarkdown(opts.markdown, {
+}): Promise<RenderMarkdownResult> {
+  return renderMarkdownDocument(opts.markdown, {
     prepareUrlRewriter: async (urls) => {
       const allowedAttachmentIds = new Set<string>();
       const allowedPaths = new Set<string>();
@@ -64,19 +74,40 @@ export async function renderMarkdownWithAttachmentShareToken(opts: {
   });
 }
 
+export async function renderMarkdownWithAttachmentShareToken(opts: {
+  markdown: string;
+  workspaceId: string;
+  pageId: string;
+  pageFilePath: string;
+  shareLinkId: string;
+}): Promise<string> {
+  const { html } = await renderMarkdownDocumentWithAttachmentShareToken(opts);
+  return html;
+}
+
 export const MAX_PUBLISHED_NAV_LINKS = 50;
+
+export type PublishedBreadcrumb = {
+  id: string;
+  title: string;
+  slug: string;
+  href: string;
+};
 
 export type PublishedPageOk = {
   status: 'ok';
   title: string;
   description: string;
   html: string;
+  headings: MarkdownHeading[];
+  readingTimeMinutes: number;
   workspaceName: string;
   allowIndexing: boolean;
   publishedAt: string | null;
   updatedAt: string;
   authors: string[];
   passwordHashVersion: string | null;
+  breadcrumbs: PublishedBreadcrumb[];
   navLinks: PublishedNavLink[];
 };
 
@@ -89,7 +120,7 @@ export type PublishedPageResult =
   | { status: 'unsupported' };
 
 export type ShareLinkPageResult =
-  | Omit<PublishedPageOk, 'passwordHashVersion' | 'navLinks'>
+  | Omit<PublishedPageOk, 'passwordHashVersion' | 'navLinks' | 'breadcrumbs'>
   | { status: 'needs-password' }
   | { status: 'expired' }
   | { status: 'not-found' }
@@ -212,6 +243,80 @@ async function queryPublishedNavLinks(
   return navLinks;
 }
 
+/**
+ * Resolve published-only ancestor breadcrumbs (root-most first, immediate
+ * parent last) in a single recursive CTE. Unpublished, deleted, expired, or
+ * password-protected ancestors are never exposed.
+ */
+async function queryPublishedAncestors(
+  db: Database,
+  opts: {
+    workspaceId: string;
+    currentPageId: string;
+    parentPageId: string | null;
+    currentSlug: string | null;
+    now: Date;
+  }
+): Promise<PublishedBreadcrumb[]> {
+  if (!opts.parentPageId || opts.parentPageId === opts.currentPageId) {
+    return [];
+  }
+
+  const result = await db.execute(sql`
+    WITH RECURSIVE ancestors AS (
+      SELECT id, title, parent_page_id, ARRAY[${opts.currentPageId}::uuid, id] AS path, 1 AS depth
+      FROM pages
+      WHERE id = ${opts.parentPageId}
+        AND workspace_id = ${opts.workspaceId}
+        AND deleted_at IS NULL
+      UNION ALL
+      SELECT p.id, p.title, p.parent_page_id, a.path || p.id, a.depth + 1
+      FROM pages p
+      JOIN ancestors a ON a.parent_page_id = p.id
+      WHERE p.workspace_id = ${opts.workspaceId}
+        AND p.deleted_at IS NULL
+        AND NOT (p.id = ANY(a.path))
+        AND a.depth < 50
+    )
+    SELECT a.id, a.title, sl.published_slug, a.depth
+    FROM ancestors a
+    INNER JOIN share_links sl
+      ON sl.page_id = a.id
+     AND sl.workspace_id = ${opts.workspaceId}
+     AND sl.mode = 'published'
+     AND sl.scope = 'page'
+     AND sl.password_hash IS NULL
+     AND sl.published_slug IS NOT NULL
+     AND (sl.expires_at IS NULL OR sl.expires_at > ${opts.now})
+    ORDER BY a.depth DESC, sl.created_at ASC
+  `);
+
+  const rows = result.rows as Array<{
+    id: string;
+    title: string;
+    published_slug: string | null;
+    depth: number;
+  }>;
+
+  const seenIds = new Set<string>();
+  const breadcrumbs: PublishedBreadcrumb[] = [];
+  for (const row of rows) {
+    if (!row.published_slug || row.published_slug === opts.currentSlug) {
+      continue;
+    }
+    if (seenIds.has(row.id)) continue;
+    seenIds.add(row.id);
+    breadcrumbs.push({
+      id: row.id,
+      title: row.title,
+      slug: row.published_slug,
+      href: `/pub/${row.published_slug}`,
+    });
+  }
+
+  return breadcrumbs;
+}
+
 async function renderLinkPageOk(
   link: typeof shareLinks.$inferSelect,
   workspace: typeof workspaces.$inferSelect,
@@ -228,7 +333,7 @@ async function renderLinkPageOk(
 
   const loaded = await runWithWorkspace(workspace.id, async (db) => {
     const [found] = await db
-      .select()
+      .select(PAGE_METADATA_COLUMNS)
       .from(pages)
       .where(
         and(
@@ -251,17 +356,27 @@ async function renderLinkPageOk(
         })
       : [];
 
-    return { page: found, navLinks };
+    const breadcrumbs = opts?.includeNavLinks
+      ? await queryPublishedAncestors(db, {
+          workspaceId: workspace.id,
+          currentPageId: found.id,
+          parentPageId: found.parentPageId,
+          currentSlug: opts.currentSlug ?? link.publishedSlug,
+          now,
+        })
+      : [];
+
+    return { page: found, navLinks, breadcrumbs };
   });
 
   if (!loaded) return { status: 'not-found' };
 
-  const { page, navLinks } = loaded;
+  const { page, navLinks, breadcrumbs } = loaded;
   const backend = createStorage(workspace);
   const raw = await backend.readFile(page.filePath);
   const parsed = parsePage(raw.toString('utf-8'));
 
-  const html = await renderMarkdownWithAttachmentShareToken({
+  const rendered = await renderMarkdownDocumentWithAttachmentShareToken({
     markdown: parsed.content,
     workspaceId: workspace.id,
     pageId: page.id,
@@ -274,7 +389,9 @@ async function renderLinkPageOk(
     status: 'ok',
     title: page.title,
     description,
-    html,
+    html: rendered.html,
+    headings: rendered.headings,
+    readingTimeMinutes: rendered.readingTimeMinutes,
     workspaceName: workspace.name,
     allowIndexing: link.allowIndexing,
     publishedAt: link.createdAt ? link.createdAt.toISOString() : null,
@@ -283,6 +400,7 @@ async function renderLinkPageOk(
     passwordHashVersion: link.passwordHash
       ? getPasswordVersion(link.passwordHash)
       : null,
+    breadcrumbs,
     navLinks,
   };
 }
@@ -406,6 +524,7 @@ export async function loadShareLinkPageByToken(
   const {
     passwordHashVersion: _pwVer,
     navLinks: _navLinks,
+    breadcrumbs: _breadcrumbs,
     ...rest
   } = rendered;
   return rest;

@@ -12,6 +12,7 @@ import {
 } from '@/app/pub/[workspaceSlug]/[...pagePath]/published-page-view';
 
 import '@/components/editor/editor-styles.css';
+import '@/components/published/published-styles.css';
 
 // Internal rewrite target for /pub/[workspaceSlug]/[...pagePath] requests
 // carrying the `nogaps_pub_unlock` cookie. Always dynamic so password-protected

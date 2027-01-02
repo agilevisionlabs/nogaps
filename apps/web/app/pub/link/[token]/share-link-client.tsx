@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { trpc } from '@/lib/trpc';
+import type { MarkdownHeading } from '@nogaps/markdown';
 import { formatTrpcError } from '@/lib/format-error';
 import { PasswordUnlockCard } from '@/components/public/password-unlock-card';
 import { PublicPageShell } from '@/components/public/public-page-shell';
@@ -10,8 +11,12 @@ import { PublicStatusScreen } from '@/components/public/public-status-screen';
 export interface ShareLinkPageData {
   title: string;
   html: string;
+  headings: MarkdownHeading[];
+  readingTimeMinutes: number;
   workspaceName: string;
   allowIndexing: boolean;
+  updatedAt: string;
+  authors: string[];
 }
 
 export function ShareLinkClient({
@@ -79,7 +84,11 @@ export function ShareLinkClient({
     <PublicPageShell
       title={unlockedPage.title}
       html={unlockedPage.html}
+      headings={unlockedPage.headings}
+      readingTimeMinutes={unlockedPage.readingTimeMinutes}
       workspaceName={unlockedPage.workspaceName}
+      updatedAt={unlockedPage.updatedAt}
+      authors={unlockedPage.authors}
     />
   );
 }
