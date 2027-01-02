@@ -174,7 +174,7 @@ export function PublishedOutlineNav({
             } ${isActive ? 'font-medium' : 'hover:text-[var(--text-primary)]'}`}
             style={{
               borderLeft: isActive
-                ? '2px solid var(--accent)'
+                ? '2px solid var(--accent-text)'
                 : '1px solid var(--editor-border)',
               marginLeft: isActive ? '-0.5px' : '0',
               color: isActive ? 'var(--accent-text)' : 'var(--text-secondary)',

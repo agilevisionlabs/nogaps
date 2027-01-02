@@ -266,7 +266,7 @@ function CreateEndpointForm({ workspaceId }: { workspaceId: string }) {
                   if (urlError) setUrlError(null);
                 }}
                 placeholder="https://example.com/webhooks/nogaps"
-                className="block w-full rounded-md border border-[var(--border-mid)] bg-[var(--bg-primary)] px-3 py-1.5 text-sm text-[var(--text-primary)] shadow-sm focus:border-[var(--accent)]"
+                className="block w-full rounded-md border border-[var(--border-mid)] bg-[var(--bg-primary)] px-3 py-1.5 text-sm text-[var(--text-primary)] shadow-sm focus:border-[var(--accent-text)]"
               />
             )}
           </FormField>
@@ -280,7 +280,7 @@ function CreateEndpointForm({ workspaceId }: { workspaceId: string }) {
                 onChange={(e) => setDescription(e.target.value)}
                 placeholder="e.g. Production Slack notifications"
                 maxLength={200}
-                className="block w-full rounded-md border border-[var(--border-mid)] bg-[var(--bg-primary)] px-3 py-1.5 text-sm text-[var(--text-primary)] shadow-sm focus:border-[var(--accent)]"
+                className="block w-full rounded-md border border-[var(--border-mid)] bg-[var(--bg-primary)] px-3 py-1.5 text-sm text-[var(--text-primary)] shadow-sm focus:border-[var(--accent-text)]"
               />
             )}
           </FormField>
@@ -293,7 +293,7 @@ function CreateEndpointForm({ workspaceId }: { workspaceId: string }) {
               <button
                 type="button"
                 onClick={toggleAllEvents}
-                className="text-xs font-medium text-[var(--accent)] hover:underline"
+                className="text-xs font-medium text-[var(--accent-text)] hover:underline"
               >
                 {allSelected ? 'Deselect all' : 'Select all'}
               </button>
@@ -470,7 +470,7 @@ function EndpointsList({ workspaceId }: { workspaceId: string }) {
         deleteEndpoint.error ||
         rotateSecret.error ||
         test.error) && (
-        <p role="alert" className="text-xs text-red-600 dark:text-red-400">
+        <p role="alert" className="text-xs text-[var(--error-text)]">
           {formatTrpcError(
             toggle.error ??
               deleteEndpoint.error ??
@@ -683,7 +683,7 @@ function EndpointsList({ workspaceId }: { workspaceId: string }) {
                     setConfirmAction({ endpointId: ep.id, action: 'delete' })
                   }
                   disabled={deleteEndpoint.isPending}
-                  className="inline-flex items-center gap-1 rounded-md border border-red-300 px-2 py-1 text-xs font-medium text-red-600 hover:bg-red-50 disabled:opacity-50 dark:border-red-900/60 dark:text-red-400 dark:hover:bg-red-950/30"
+                  className="inline-flex items-center gap-1 rounded-md border border-[var(--danger-border)] px-2 py-1 text-xs font-medium text-[var(--danger-text)] hover:bg-[var(--danger-bg-subtle)] disabled:opacity-50"
                 >
                   <Trash2 className="h-3 w-3" />
                   Delete

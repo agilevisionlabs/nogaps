@@ -259,7 +259,7 @@ function SpacesSettingsContent({ workspaceId }: { workspaceId: string }) {
                       className={cn(
                         'inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors',
                         isAccessOpen
-                          ? 'border-[var(--accent)] bg-[var(--accent-light)] text-[var(--accent)]'
+                          ? 'border-[var(--accent-text)] bg-[var(--accent-light)] text-[var(--accent-text)]'
                           : 'border-[var(--border-mid)] bg-[var(--bg-primary)] text-[var(--text-primary)] hover:bg-[var(--bg-secondary)]'
                       )}
                     >
@@ -388,7 +388,7 @@ function CreateSpaceCard({
             value={name}
             onChange={(e) => setName(e.target.value)}
             placeholder="e.g. Engineering"
-            className="mt-1 block w-full rounded-lg border border-[var(--border-mid)] bg-[var(--bg-primary)] px-3 py-2 text-sm text-[var(--text-primary)] focus:border-[var(--accent)]"
+            className="mt-1 block w-full rounded-lg border border-[var(--border-mid)] bg-[var(--bg-primary)] px-3 py-2 text-sm text-[var(--text-primary)] focus:border-[var(--accent-text)]"
           />
         </div>
 
@@ -406,7 +406,7 @@ function CreateSpaceCard({
             onChange={(e) => setDescription(e.target.value)}
             maxLength={500}
             placeholder="Architecture docs and RFCs"
-            className="mt-1 block w-full rounded-lg border border-[var(--border-mid)] bg-[var(--bg-primary)] px-3 py-2 text-sm text-[var(--text-primary)] focus:border-[var(--accent)]"
+            className="mt-1 block w-full rounded-lg border border-[var(--border-mid)] bg-[var(--bg-primary)] px-3 py-2 text-sm text-[var(--text-primary)] focus:border-[var(--accent-text)]"
           />
         </div>
 
@@ -426,7 +426,7 @@ function CreateSpaceCard({
               className={cn(
                 'rounded-md px-3 py-1 text-xs font-medium transition-colors',
                 visibility === 'open'
-                  ? 'bg-[var(--accent-light)] text-[var(--accent)]'
+                  ? 'bg-[var(--accent-light)] text-[var(--accent-text)]'
                   : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
               )}
             >
@@ -439,7 +439,7 @@ function CreateSpaceCard({
               className={cn(
                 'rounded-md px-3 py-1 text-xs font-medium transition-colors',
                 visibility === 'private'
-                  ? 'bg-[var(--accent-light)] text-[var(--accent)]'
+                  ? 'bg-[var(--accent-light)] text-[var(--accent-text)]'
                   : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
               )}
             >
@@ -450,7 +450,7 @@ function CreateSpaceCard({
       </div>
 
       {createSpace.error && (
-        <p role="alert" className="mt-3 text-xs text-red-600 dark:text-red-400">
+        <p role="alert" className="mt-3 text-xs text-[var(--error-text)]">
           {formatTrpcError(createSpace.error)}
         </p>
       )}
@@ -598,7 +598,7 @@ function SpaceEditCard({
                 setSavedNotice(false);
               }}
               maxLength={100}
-              className="block w-full rounded-lg border border-[var(--border-mid)] bg-[var(--bg-primary)] px-3 py-2 text-sm text-[var(--text-primary)] focus:border-[var(--accent)]"
+              className="block w-full rounded-lg border border-[var(--border-mid)] bg-[var(--bg-primary)] px-3 py-2 text-sm text-[var(--text-primary)] focus:border-[var(--accent-text)]"
             />
           </div>
 
@@ -703,7 +703,7 @@ function SpaceEditCard({
             }}
             maxLength={500}
             placeholder="Architecture docs and RFCs"
-            className="block w-full rounded-lg border border-[var(--border-mid)] bg-[var(--bg-primary)] px-3 py-2 text-sm text-[var(--text-primary)] focus:border-[var(--accent)]"
+            className="block w-full rounded-lg border border-[var(--border-mid)] bg-[var(--bg-primary)] px-3 py-2 text-sm text-[var(--text-primary)] focus:border-[var(--accent-text)]"
           />
         </div>
 
@@ -764,7 +764,7 @@ function SpaceEditCard({
               className={cn(
                 'inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 text-sm font-medium transition-colors',
                 accessOpen
-                  ? 'border-[var(--accent)] bg-[var(--accent-light)] text-[var(--accent)]'
+                  ? 'border-[var(--accent-text)] bg-[var(--accent-light)] text-[var(--accent-text)]'
                   : 'border-[var(--border-mid)] bg-[var(--bg-primary)] text-[var(--text-primary)] hover:bg-[var(--bg-secondary)]'
               )}
             >
@@ -788,12 +788,12 @@ function SpaceEditCard({
           </p>
         )}
         {updateSpace.error && (
-          <p role="alert" className="text-xs text-red-600 dark:text-red-400">
+          <p role="alert" className="text-xs text-[var(--error-text)]">
             {formatTrpcError(updateSpace.error)}
           </p>
         )}
         {deleteSpace.error && (
-          <p role="alert" className="text-xs text-red-600 dark:text-red-400">
+          <p role="alert" className="text-xs text-[var(--error-text)]">
             {formatTrpcError(deleteSpace.error)}
           </p>
         )}
@@ -822,7 +822,7 @@ function SpaceEditCard({
 
           {confirmingDelete ? (
             <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs text-red-600 dark:text-red-400">
+              <span className="text-xs text-[var(--danger-text)]">
                 Permanently delete this space?
               </span>
               <button
@@ -852,7 +852,7 @@ function SpaceEditCard({
             <button
               type="button"
               onClick={() => setConfirmingDelete(true)}
-              className="rounded-lg border border-red-300 px-4 py-2 text-sm font-medium text-red-600 transition-colors hover:bg-red-50 dark:border-red-900/60 dark:text-red-400 dark:hover:bg-red-950/30"
+              className="rounded-lg border border-[var(--danger-border)] px-4 py-2 text-sm font-medium text-[var(--danger-text)] transition-colors hover:bg-[var(--danger-bg-subtle)]"
             >
               Delete space
             </button>
@@ -965,12 +965,12 @@ function SpaceMembersPanel({
       )}
 
       {addMember.error && (
-        <p className="mt-1.5 text-xs text-red-600 dark:text-red-400">
+        <p className="mt-1.5 text-xs text-[var(--error-text)]">
           {formatTrpcError(addMember.error)}
         </p>
       )}
       {removeMember.error && (
-        <p className="mt-1.5 text-xs text-red-600 dark:text-red-400">
+        <p className="mt-1.5 text-xs text-[var(--error-text)]">
           {formatTrpcError(removeMember.error)}
         </p>
       )}
@@ -1059,7 +1059,7 @@ function SpaceMembersPanel({
                     <button
                       type="button"
                       onClick={() => setConfirmRevokeId(member.userId)}
-                      className="rounded p-1 text-[var(--text-tertiary)] hover:bg-[var(--bg-tertiary)] hover:text-red-600"
+                      className="rounded p-1 text-[var(--text-tertiary)] hover:bg-[var(--bg-tertiary)] hover:text-[var(--text-danger)]"
                       title="Revoke space access"
                       aria-label={`Revoke space access for ${label}`}
                     >

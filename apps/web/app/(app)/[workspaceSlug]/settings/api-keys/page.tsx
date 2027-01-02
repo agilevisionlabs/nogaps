@@ -113,7 +113,7 @@ function McpDocsSection() {
           href="https://nogaps.ai/"
           target="_blank"
           rel="noopener noreferrer"
-          className="font-medium text-[var(--accent)] underline underline-offset-2 hover:opacity-80"
+          className="font-medium text-[var(--accent-text)] underline underline-offset-2 hover:opacity-80"
         >
           full REST API &amp; MCP documentation
         </a>
@@ -389,7 +389,7 @@ function CreateKeyForm({ workspaceId }: { workspaceId: string }) {
                 onChange={(e) => setName(e.target.value)}
                 placeholder="e.g. CI/CD pipeline"
                 maxLength={100}
-                className="block w-full rounded-md border border-[var(--border-mid)] bg-[var(--bg-primary)] px-3 py-1.5 text-sm text-[var(--text-primary)] shadow-sm focus:border-[var(--accent)]"
+                className="block w-full rounded-md border border-[var(--border-mid)] bg-[var(--bg-primary)] px-3 py-1.5 text-sm text-[var(--text-primary)] shadow-sm focus:border-[var(--accent-text)]"
               />
             )}
           </FormField>
@@ -424,7 +424,7 @@ function CreateKeyForm({ workspaceId }: { workspaceId: string }) {
           <p
             id={createErrorId}
             role="alert"
-            className="mt-2 text-xs text-red-600 dark:text-red-400"
+            className="mt-2 text-xs text-[var(--error-text)]"
           >
             {formatTrpcError(create.error)}
           </p>
@@ -534,7 +534,7 @@ function KeysList({ workspaceId }: { workspaceId: string }) {
       )}
 
       {(revoke.error || deleteKey.error) && (
-        <p className="text-xs text-red-600 dark:text-red-400">
+        <p className="text-xs text-[var(--error-text)]">
           {formatTrpcError(revoke.error ?? deleteKey.error)}
         </p>
       )}
@@ -631,7 +631,7 @@ function KeysList({ workspaceId }: { workspaceId: string }) {
                               })
                             }
                             disabled={revoke.isPending}
-                            className="inline-flex items-center gap-1 rounded-md border border-red-300 px-2 py-1 text-xs font-medium text-red-600 hover:bg-red-50 disabled:opacity-50 dark:border-red-900/60 dark:text-red-400 dark:hover:bg-red-950/30"
+                            className="inline-flex items-center gap-1 rounded-md border border-[var(--danger-border)] px-2 py-1 text-xs font-medium text-[var(--danger-text)] hover:bg-[var(--danger-bg-subtle)] disabled:opacity-50"
                           >
                             <Ban className="h-3 w-3" />
                             Revoke
@@ -667,7 +667,7 @@ function KeysList({ workspaceId }: { workspaceId: string }) {
                             })
                           }
                           disabled={deleteKey.isPending}
-                          className="inline-flex items-center gap-1 rounded-md border border-red-300 px-2 py-1 text-xs font-medium text-red-600 hover:bg-red-50 disabled:opacity-50 dark:border-red-900/60 dark:text-red-400 dark:hover:bg-red-950/30"
+                          className="inline-flex items-center gap-1 rounded-md border border-[var(--danger-border)] px-2 py-1 text-xs font-medium text-[var(--danger-text)] hover:bg-[var(--danger-bg-subtle)] disabled:opacity-50"
                         >
                           <Trash2 className="h-3 w-3" />
                           Delete
