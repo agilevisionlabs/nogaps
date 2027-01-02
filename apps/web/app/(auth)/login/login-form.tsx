@@ -234,7 +234,7 @@ export function LoginForm({
               style={{
                 background: 'var(--accent-light)',
                 border:
-                  '1px solid color-mix(in srgb, var(--accent) 22%, transparent)',
+                  '1px solid color-mix(in srgb, var(--accent-text) 22%, transparent)',
               }}
             >
               <div className="flex items-start gap-3">

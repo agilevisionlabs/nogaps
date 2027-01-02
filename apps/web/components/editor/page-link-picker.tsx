@@ -237,7 +237,7 @@ export function PageLinkPicker({
                   style={{
                     color:
                       highlight === idx
-                        ? 'var(--accent)'
+                        ? 'var(--accent-text)'
                         : 'var(--text-tertiary)',
                     flexShrink: 0,
                   }}

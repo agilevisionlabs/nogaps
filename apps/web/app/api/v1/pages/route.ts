@@ -10,7 +10,12 @@ import {
 } from '@/server/access';
 import { toNextErrorResponse } from '@/server/http-error';
 import { resolveUniquePageFilePath } from '@/server/page-slug';
-import { pages, withWorkspace, workspaces } from '@nogaps/db';
+import {
+  pages,
+  PAGE_METADATA_COLUMNS,
+  withWorkspace,
+  workspaces,
+} from '@nogaps/db';
 import { stripMarkdownForExcerpt } from '@nogaps/markdown';
 import { slugify } from '@nogaps/shared';
 
@@ -174,7 +179,7 @@ export async function POST(request: NextRequest) {
           contentTsv: sql`to_tsvector('english', ${title} || ' ' || ${content})`,
           contentPlain: stripMarkdownForExcerpt(content),
         })
-        .returning();
+        .returning(PAGE_METADATA_COLUMNS);
       return row;
     });
 

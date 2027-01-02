@@ -144,7 +144,17 @@ export function PublishedPageView({
     return <PasswordGate slug={slug} />;
   }
 
-  const { title, html, workspaceName, navLinks } = result;
+  const {
+    title,
+    html,
+    headings,
+    readingTimeMinutes,
+    workspaceName,
+    updatedAt,
+    authors,
+    breadcrumbs,
+    navLinks,
+  } = result;
   const ldJsonString =
     serializedLdJson ??
     serializePublishedPageLdJson(buildPublishedPageLdJson(result, slug));
@@ -153,7 +163,12 @@ export function PublishedPageView({
     <PublicPageShell
       title={title}
       html={html}
+      headings={headings}
+      readingTimeMinutes={readingTimeMinutes}
       workspaceName={workspaceName}
+      updatedAt={updatedAt}
+      authors={authors}
+      breadcrumbs={breadcrumbs}
       navLinks={navLinks}
       serializedLdJson={ldJsonString}
     />
