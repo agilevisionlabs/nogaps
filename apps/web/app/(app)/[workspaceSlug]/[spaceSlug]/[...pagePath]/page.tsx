@@ -989,6 +989,12 @@ const FormatToolbar = memo(function FormatToolbar({
   const imageAltInputId = useId();
   const activeBlockLabel = BLOCK_TYPE_LABELS[formattingState.blockType];
   const selectedImage = formattingState.selectedImage;
+  const [imageAltDraft, setImageAltDraft] = useState(selectedImage?.alt ?? '');
+  const skipNextAltBlurCommitRef = useRef(false);
+
+  useEffect(() => {
+    setImageAltDraft(selectedImage?.alt ?? '');
+  }, [selectedImage?.pos, selectedImage?.alt]);
 
   const runTableDelete = useCallback(
     (axis: 'row' | 'col') => {
@@ -1050,12 +1056,25 @@ const FormatToolbar = memo(function FormatToolbar({
             undefined,
             nextAttrs
           );
-          tr.setSelection(NodeSelection.create(tr.doc, targetPos));
+          if (
+            view.state.selection instanceof NodeSelection &&
+            view.state.selection.from === targetPos
+          ) {
+            tr.setSelection(NodeSelection.create(tr.doc, targetPos));
+          }
           view.dispatch(tr);
         });
       });
     },
     [onCommand, selectedImage]
+  );
+
+  const commitImageAlt = useCallback(
+    (nextAlt: string) => {
+      if (!selectedImage || nextAlt === selectedImage.alt) return;
+      updateSelectedImage({ alt: nextAlt });
+    },
+    [selectedImage, updateSelectedImage]
   );
 
   useEffect(() => {
@@ -1602,7 +1621,14 @@ const FormatToolbar = memo(function FormatToolbar({
                 ariaLabel={`Image size ${option.label}`}
                 active={selectedImage.size === option.value}
                 style={{ fontSize: 12, padding: '4px 8px' }}
-                onClick={() => updateSelectedImage({ size: option.value })}
+                onClick={() =>
+                  updateSelectedImage({
+                    size: option.value,
+                    ...(imageAltDraft !== selectedImage.alt
+                      ? { alt: imageAltDraft }
+                      : {}),
+                  })
+                }
               >
                 {option.label}
               </FmtBtn>
@@ -1622,7 +1648,14 @@ const FormatToolbar = memo(function FormatToolbar({
                 ariaLabel={`Image alignment ${option.label}`}
                 active={selectedImage.align === option.value}
                 style={{ fontSize: 12, padding: '4px 8px' }}
-                onClick={() => updateSelectedImage({ align: option.value })}
+                onClick={() =>
+                  updateSelectedImage({
+                    align: option.value,
+                    ...(imageAltDraft !== selectedImage.alt
+                      ? { alt: imageAltDraft }
+                      : {}),
+                  })
+                }
               >
                 {option.label}
               </FmtBtn>
@@ -1645,14 +1678,32 @@ const FormatToolbar = memo(function FormatToolbar({
             <input
               id={imageAltInputId}
               type="text"
-              value={selectedImage.alt}
+              value={imageAltDraft}
               placeholder="Describe image"
-              onChange={(event) =>
-                updateSelectedImage({ alt: event.target.value })
-              }
+              onChange={(event) => setImageAltDraft(event.target.value)}
+              onBlur={() => {
+                if (skipNextAltBlurCommitRef.current) {
+                  skipNextAltBlurCommitRef.current = false;
+                  return;
+                }
+                commitImageAlt(imageAltDraft);
+              }}
               onKeyDown={(event) => {
-                if (event.key === 'Enter' || event.key === 'Escape') {
+                if (event.key === 'Enter') {
                   event.preventDefault();
+                  skipNextAltBlurCommitRef.current = true;
+                  commitImageAlt(imageAltDraft);
+                  onCommand((editor) => {
+                    try {
+                      editor.action((ctx) => ctx.get(editorViewCtx).focus());
+                    } catch {
+                      // Ignore
+                    }
+                  });
+                } else if (event.key === 'Escape') {
+                  event.preventDefault();
+                  skipNextAltBlurCommitRef.current = true;
+                  setImageAltDraft(selectedImage.alt);
                   onCommand((editor) => {
                     try {
                       editor.action((ctx) => ctx.get(editorViewCtx).focus());

@@ -158,10 +158,10 @@ interface UploadedImage {
 }
 
 interface SelectedImageState {
-  align: MarkdownImageAlignment | null;
+  align: MarkdownImageAlignment;
   alt: string;
   pos: number;
-  size: MarkdownImageSize | null;
+  size: MarkdownImageSize;
   top: number;
   left: number;
 }
@@ -840,7 +840,9 @@ function MilkdownEditorInner({
 
         const pos = selection.from;
         const selectedImageElement = getSelectedImageElement(view, pos);
-        const parsed = parseMarkdownImageTitle(selection.node.attrs.title);
+        const resolved = getResolvedImagePresentation(
+          selection.node.attrs.title
+        );
         const position = getSelectedImagePosition(
           view,
           pos,
@@ -849,8 +851,8 @@ function MilkdownEditorInner({
 
         setSelectedImage({
           pos,
-          size: parsed.presentation?.size ?? null,
-          align: parsed.presentation?.align ?? null,
+          size: resolved.presentation.size,
+          align: resolved.presentation.align,
           alt:
             typeof selection.node.attrs.alt === 'string'
               ? selection.node.attrs.alt
@@ -951,12 +953,21 @@ function MilkdownEditorInner({
     return Boolean(activeEl.closest('[data-editor-toolbar="true"]'));
   }, [imageToolbarElement]);
 
+  const [floatingAltDraft, setFloatingAltDraft] = useState('');
+  const skipNextFloatingAltBlurCommitRef = useRef(false);
+
+  useEffect(() => {
+    setFloatingAltDraft(selectedImage?.alt ?? '');
+  }, [selectedImage?.pos, selectedImage?.alt]);
+
   const applySelectedImagePresentation = useCallback(
     (updates: Partial<MarkdownImagePresentation>) => {
       const editor = getLiveEditor();
       if (!editor || !selectedImage) return;
 
       const preserveToolbarFocus = isFocusInImageOrFormatToolbar();
+      const pendingAlt =
+        floatingAltDraft !== selectedImage.alt ? floatingAltDraft : undefined;
 
       editor.action((ctx: any) => {
         const view = ctx.get(editorViewCtx);
@@ -977,6 +988,7 @@ function MilkdownEditorInner({
         const tr = view.state.tr.setNodeMarkup(selectedImage.pos, undefined, {
           ...node.attrs,
           title: nextTitle,
+          ...(pendingAlt !== undefined ? { alt: pendingAlt } : {}),
         });
         tr.setSelection(NodeSelection.create(tr.doc, selectedImage.pos));
         view.dispatch(tr.scrollIntoView());
@@ -986,6 +998,7 @@ function MilkdownEditorInner({
       window.requestAnimationFrame(syncSelectedImageState);
     },
     [
+      floatingAltDraft,
       getLiveEditor,
       isFocusInImageOrFormatToolbar,
       selectedImage,
@@ -998,7 +1011,7 @@ function MilkdownEditorInner({
     (alt: string) => {
       const editor = getLiveEditor();
       const currentSelected = selectedImageRef.current;
-      if (!editor || !currentSelected) return;
+      if (!editor || !currentSelected || alt === currentSelected.alt) return;
 
       editor.action((ctx: any) => {
         const view = ctx.get(editorViewCtx);
@@ -1006,12 +1019,22 @@ function MilkdownEditorInner({
         if (!node || node.type.name !== 'image') {
           return;
         }
+        const existingAlt =
+          typeof node.attrs.alt === 'string' ? node.attrs.alt : '';
+        if (existingAlt === alt) {
+          return;
+        }
 
         const tr = view.state.tr.setNodeMarkup(currentSelected.pos, undefined, {
           ...node.attrs,
           alt,
         });
-        tr.setSelection(NodeSelection.create(tr.doc, currentSelected.pos));
+        if (
+          view.state.selection instanceof NodeSelection &&
+          view.state.selection.from === currentSelected.pos
+        ) {
+          tr.setSelection(NodeSelection.create(tr.doc, currentSelected.pos));
+        }
         view.dispatch(tr);
         syncSelectedImageStateFromCtx(ctx);
       });
@@ -2076,14 +2099,26 @@ function MilkdownEditorInner({
                   id={floatingAltInputId}
                   type="text"
                   className="milkdown-image-toolbar-alt-input"
-                  value={selectedImage.alt}
+                  value={floatingAltDraft}
                   placeholder="Describe image"
-                  onChange={(event) =>
-                    applySelectedImageAlt(event.target.value)
-                  }
+                  onChange={(event) => setFloatingAltDraft(event.target.value)}
+                  onBlur={() => {
+                    if (skipNextFloatingAltBlurCommitRef.current) {
+                      skipNextFloatingAltBlurCommitRef.current = false;
+                      return;
+                    }
+                    applySelectedImageAlt(floatingAltDraft);
+                  }}
                   onKeyDown={(event) => {
-                    if (event.key === 'Enter' || event.key === 'Escape') {
+                    if (event.key === 'Enter') {
                       event.preventDefault();
+                      skipNextFloatingAltBlurCommitRef.current = true;
+                      applySelectedImageAlt(floatingAltDraft);
+                      focusEditorView();
+                    } else if (event.key === 'Escape') {
+                      event.preventDefault();
+                      skipNextFloatingAltBlurCommitRef.current = true;
+                      setFloatingAltDraft(selectedImage.alt);
                       focusEditorView();
                     }
                   }}

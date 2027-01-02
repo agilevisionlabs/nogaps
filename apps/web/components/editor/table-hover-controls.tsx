@@ -588,12 +588,14 @@ export function TableHoverControls({ editable }: Props) {
         event.preventDefault();
         items[items.length - 1]?.focus();
       } else if (event.key === 'Tab') {
+        event.preventDefault();
         setRowMenu(false);
         setColMenu(false);
         setDeletePreview(null);
+        focusEditor();
       }
     },
-    []
+    [focusEditor]
   );
 
   if (!editable || !hover) return null;

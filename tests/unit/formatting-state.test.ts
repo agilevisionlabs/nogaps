@@ -324,8 +324,8 @@ describe('editor formatting-state helpers', () => {
     });
     assert.deepEqual(readEditorFormattingState(plainImageState).selectedImage, {
       pos: 15,
-      size: null,
-      align: null,
+      size: 'medium',
+      align: 'center',
       alt: '',
     });
   });

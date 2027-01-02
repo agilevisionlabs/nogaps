@@ -1,5 +1,6 @@
 import type { EditorState } from '@milkdown/prose/state';
 import {
+  DEFAULT_MARKDOWN_IMAGE_PRESENTATION,
   parseMarkdownImageTitle,
   type MarkdownImageAlignment,
   type MarkdownImageSize,
@@ -9,8 +10,8 @@ export type ActiveBlockType = 'body' | 'h2' | 'h3' | 'code_block';
 
 export interface SelectedImageFormatState {
   pos: number;
-  size: MarkdownImageSize | null;
-  align: MarkdownImageAlignment | null;
+  size: MarkdownImageSize;
+  align: MarkdownImageAlignment;
   alt: string;
 }
 
@@ -114,10 +115,12 @@ function readSelectedImageState(
   }
 
   const parsed = parseMarkdownImageTitle(selection.node.attrs?.title);
+  const presentation =
+    parsed.presentation ?? DEFAULT_MARKDOWN_IMAGE_PRESENTATION;
   return {
     pos: selection.from,
-    size: parsed.presentation?.size ?? null,
-    align: parsed.presentation?.align ?? null,
+    size: presentation.size,
+    align: presentation.align,
     alt:
       typeof selection.node.attrs?.alt === 'string'
         ? selection.node.attrs.alt
