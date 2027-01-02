@@ -11,8 +11,21 @@
 </p>
 
 <p align="center">
+  <a href="https://nogaps.ai/">Website &amp; Docs</a>
+  &nbsp;&middot;&nbsp;
+  <a href="#quick-start-local-development">Quick Start</a>
+  &nbsp;&middot;&nbsp;
+  <a href="#self-hosting-docker-compose--tailscale">Self-Hosting</a>
+</p>
+
+<p align="center">
   <a href="https://github.com/agilevisionlabs/nogaps/actions/workflows/quality.yml"><img src="https://github.com/agilevisionlabs/nogaps/actions/workflows/quality.yml/badge.svg" alt="Quality" /></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-blue.svg" alt="License: AGPL-3.0" /></a>
+  <a href="https://nogaps.ai/"><img src="https://img.shields.io/badge/docs-nogaps.ai-0f766e.svg" alt="Documentation: nogaps.ai" /></a>
+</p>
+
+<p align="center">
+  <img src="./docs/assets/screenshots/editor.png" alt="NoGaps Markdown-first workspace editor showing the seeded System Architecture page and space navigation sidebar" width="100%" />
 </p>
 
 ---
@@ -58,6 +71,38 @@ pnpm dev:local
 
 With `EMAIL_PROVIDER=console` (the default in dev), magic sign-in links are printed directly to your terminal.
 
+### Sign In & Seeded Demo Accounts
+
+Open [`http://localhost:4000/login`](http://localhost:4000/login) and sign in with any of the seven seeded accounts from `scripts/seed-local.ts` (magic links print directly to the terminal):
+
+| Account                   | Workspace & Role         | Access Summary                                                    |
+| ------------------------- | ------------------------ | ----------------------------------------------------------------- |
+| `owner@demo.local`        | `demo` — Owner           | Full workspace access including the private Executive space       |
+| `admin@demo.local`        | `demo` — Admin           | Full workspace access including the private Executive space       |
+| `member@demo.local`       | `demo` — Member          | Open spaces only (`Executive (Private)` is hidden)                |
+| `guest@demo.local`        | `demo` — Guest           | Zero grants — restricted empty state                              |
+| `guest-shared@demo.local` | `demo` — Guest           | Explicit grants: viewer on Product, editor on System Architecture |
+| `invitee@demo.local`      | `demo` — Pending invitee | Pending member invitation to `demo`                               |
+| `owner@acme.local`        | `acme` — Owner           | Isolated second tenant for PostgreSQL RLS checks                  |
+
+Ready-to-test seeded public and invitation links:
+
+- **Published page:** [`/pub/demo/company/team-handbook`](http://localhost:4000/pub/demo/company/team-handbook)
+- **Password-protected share link:** [`/pub/link/local-demo-secret-link`](http://localhost:4000/pub/link/local-demo-secret-link) (password: `nogaps-demo-pass`)
+- **Pending workspace invitation:** [`/invite/local-demo-invite-token`](http://localhost:4000/invite/local-demo-invite-token) (sign in as `invitee@demo.local`)
+
+### Regenerating Documentation Screenshots
+
+With the seeded local app running under `ALLOW_E2E_LOGIN=true`, regenerate all six PNG screenshots in `docs/assets/screenshots/`:
+
+```bash
+ALLOW_E2E_LOGIN=true pnpm dev
+# In another terminal:
+pnpm docs:screenshots
+```
+
+For full user guides and deployment documentation, visit [nogaps.ai](https://nogaps.ai/).
+
 ## Self-Hosting (Docker Compose + Tailscale)
 
 NoGaps ships with a zero-public-port production Compose stack (`docker/docker-compose.vps.yml`) that exposes the app privately inside your Tailscale tailnet with automatic HTTPS:
@@ -88,13 +133,15 @@ packages/
   shared/         Shared types, validation & AES-256-GCM secret encryption
   storage/        Unified StorageBackend interface (Git & S3)
 docker/           Local dev & Tailscale VPS Docker Compose stacks
-scripts/          Local bootstrap, seeding & VPS setup scripts
-tests/            Security regression tests & Playwright E2E suites
+docs/             User documentation assets and automated UI screenshots
+scripts/          Local bootstrap, seeding, screenshot capture & VPS setup scripts
+tests/            Test suites: a11y, e2e (Playwright), security & unit
 ```
 
 ## Environment Variables
 
-See [`.env.example`](./.env.example) for local development and [`docker/.env.vps.example`](./docker/.env.vps.example) for production VPS deployments.
+- **Local development:** `scripts/dev-local.sh` automatically generates and reads `apps/web/.env.local` on first run. `scripts/seed-local.ts` loads `apps/web/.env.local` before falling back to root `.env.local`. See [`.env.example`](./.env.example) for the full list of supported variables.
+- **Production VPS deployments:** See [`docker/.env.vps.example`](./docker/.env.vps.example) and the deployment guide at [nogaps.ai](https://nogaps.ai/).
 
 ## Contributing
 
