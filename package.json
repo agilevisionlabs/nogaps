@@ -43,7 +43,8 @@
     "e2e": "playwright test",
     "e2e:ui": "playwright test --ui",
     "docs:screenshots": "tsx scripts/capture-screenshots.ts",
-    "prepare": "husky"
+    "prepare": "husky",
+    "test:security:db": "tsx --tsconfig apps/web/tsconfig.json --test --test-force-exit tests/security/db-indexes.test.ts tests/security/open-space-page-access-performance.test.ts tests/security/page-get-by-path-performance.test.ts tests/security/rls-and-permissions.test.ts"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

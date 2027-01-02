@@ -798,6 +798,16 @@ export async function requirePageAccessById(
       return { ...row, effectiveLevel: 'admin' };
     }
 
+    const spaceVisibility = asVisibility(row.space.visibility);
+    const baselineLevel = resolveEffectiveLevel({
+      workspaceRole: input.userRole,
+      spaceVisibility,
+    });
+    if (baselineLevel === 'editor') {
+      authorize('editor', input.action, 'Page', input.userRole);
+      return { ...row, effectiveLevel: 'editor' };
+    }
+
     // Sequential awaits avoid uncoordinated concurrent queries on a shared pg.Client
     const spaceRole = await getSpaceRole(
       db,
@@ -814,7 +824,7 @@ export async function requirePageAccessById(
 
     const effectiveLevel = resolveEffectiveLevel({
       workspaceRole: input.userRole,
-      spaceVisibility: asVisibility(row.space.visibility),
+      spaceVisibility,
       spaceRole,
       pageRole,
     });
@@ -856,6 +866,16 @@ export async function requirePageAccessByPath(
       return { ...row, effectiveLevel: 'admin' };
     }
 
+    const spaceVisibility = asVisibility(row.space.visibility);
+    const baselineLevel = resolveEffectiveLevel({
+      workspaceRole: input.userRole,
+      spaceVisibility,
+    });
+    if (baselineLevel === 'editor') {
+      authorize('editor', input.action, 'Page', input.userRole);
+      return { ...row, effectiveLevel: 'editor' };
+    }
+
     // Sequential awaits avoid uncoordinated concurrent queries on a shared pg.Client
     const spaceRole = await getSpaceRole(
       db,
@@ -872,7 +892,7 @@ export async function requirePageAccessByPath(
 
     const effectiveLevel = resolveEffectiveLevel({
       workspaceRole: input.userRole,
-      spaceVisibility: asVisibility(row.space.visibility),
+      spaceVisibility,
       spaceRole,
       pageRole,
     });
@@ -929,40 +949,64 @@ export async function requirePageAccessByIds(input: {
       }));
     }
 
-    // Preload space roles and page ancestor permissions sequentially on the shared pg.Client
-    const spaceIds = [...new Set(rows.map((r) => r.space.id))];
-    const spaceMemberRows = await db
-      .select({ spaceId: spaceMembers.spaceId, role: spaceMembers.role })
-      .from(spaceMembers)
-      .where(
-        and(
-          eq(spaceMembers.workspaceId, input.workspaceId),
-          eq(spaceMembers.userId, input.userId),
-          inArray(spaceMembers.spaceId, spaceIds)
-        )
+    const baselineLevelsById = new Map<string, EffectiveLevel | null>();
+    const pageIdsNeedingLookup: string[] = [];
+    const spaceIdsNeedingLookup = new Set<string>();
+
+    for (const pageId of uniquePageIds) {
+      const row = rowsById.get(pageId)!;
+      const baselineLevel = resolveEffectiveLevel({
+        workspaceRole: input.userRole,
+        spaceVisibility: asVisibility(row.space.visibility),
+      });
+      baselineLevelsById.set(pageId, baselineLevel);
+      if (baselineLevel !== 'editor') {
+        pageIdsNeedingLookup.push(pageId);
+        spaceIdsNeedingLookup.add(row.space.id);
+      }
+    }
+
+    const spaceRolesById = new Map<string, SpaceRole>();
+    let pageRolesById = new Map<string, PermissionLevel>();
+
+    if (pageIdsNeedingLookup.length > 0) {
+      // Preload space roles and page ancestor permissions sequentially on the shared pg.Client
+      const spaceIds = [...spaceIdsNeedingLookup];
+      const spaceMemberRows = await db
+        .select({ spaceId: spaceMembers.spaceId, role: spaceMembers.role })
+        .from(spaceMembers)
+        .where(
+          and(
+            eq(spaceMembers.workspaceId, input.workspaceId),
+            eq(spaceMembers.userId, input.userId),
+            inArray(spaceMembers.spaceId, spaceIds)
+          )
+        );
+      for (const r of spaceMemberRows) {
+        spaceRolesById.set(r.spaceId, r.role as SpaceRole);
+      }
+      pageRolesById = await getPageAncestorPermissionsBatch(
+        db,
+        input.workspaceId,
+        pageIdsNeedingLookup,
+        input.userId
       );
-    const pageRolesById = await getPageAncestorPermissionsBatch(
-      db,
-      input.workspaceId,
-      uniquePageIds,
-      input.userId
-    );
-    const spaceRolesById = new Map<string, SpaceRole>(
-      spaceMemberRows.map((r) => [r.spaceId, r.role as SpaceRole])
-    );
+    }
 
     const results: AuthorizedPage[] = [];
     for (const pageId of uniquePageIds) {
       const row = rowsById.get(pageId)!;
-      const spaceRole = spaceRolesById.get(row.space.id) ?? null;
-      const pageRole = pageRolesById.get(pageId) ?? null;
+      const baselineLevel = baselineLevelsById.get(pageId) ?? null;
 
-      const effectiveLevel = resolveEffectiveLevel({
-        workspaceRole: input.userRole,
-        spaceVisibility: asVisibility(row.space.visibility),
-        spaceRole,
-        pageRole,
-      });
+      const effectiveLevel =
+        baselineLevel === 'editor'
+          ? 'editor'
+          : resolveEffectiveLevel({
+              workspaceRole: input.userRole,
+              spaceVisibility: asVisibility(row.space.visibility),
+              spaceRole: spaceRolesById.get(row.space.id) ?? null,
+              pageRole: pageRolesById.get(pageId) ?? null,
+            });
 
       authorize(effectiveLevel, input.action, 'Page', input.userRole);
       results.push({ ...row, effectiveLevel });
