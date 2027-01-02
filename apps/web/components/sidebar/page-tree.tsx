@@ -21,6 +21,7 @@ import { formatTrpcError } from '@/lib/format-error';
 import { toast } from '@/lib/toast-store';
 import { flushPendingPageSaves } from '@/lib/pending-save-coordinator';
 import { openCommandPalette } from '@/components/search-dialog';
+import { MenuItem } from '@/components/ui/dropdown-menu';
 
 export interface Page {
   id: string;
@@ -967,30 +968,21 @@ const PageTreeNode = memo(function PageTreeNode({
                 }}
               >
                 {onToggleStar && (
-                  <DropdownMenu.Item
+                  <MenuItem
                     onSelect={() => {
                       onToggleStar(page.id);
                     }}
                     style={{
                       fontSize: 13,
                       padding: '6px 12px',
-                      color: 'var(--text-secondary)',
                       borderRadius: 'var(--radius-sm)',
-                      cursor: 'pointer',
-                      outline: 'none',
-                    }}
-                    onMouseEnter={(e) => {
-                      e.currentTarget.style.background = 'var(--bg-secondary)';
-                    }}
-                    onMouseLeave={(e) => {
-                      e.currentTarget.style.background = 'transparent';
                     }}
                   >
                     {isStarred ? 'Unstar' : 'Star'}
-                  </DropdownMenu.Item>
+                  </MenuItem>
                 )}
 
-                <DropdownMenu.Item
+                <MenuItem
                   disabled={isItemPending}
                   onSelect={() => {
                     if (isItemPending) return;
@@ -999,42 +991,33 @@ const PageTreeNode = memo(function PageTreeNode({
                     setRenameValue(page.title);
                     setRenaming(true);
                   }}
-                  className="data-[highlighted]:bg-[var(--bg-secondary)] data-[highlighted]:outline-2 data-[highlighted]:outline-[var(--accent-text)]"
                   style={{
                     fontSize: 13,
                     padding: '6px 12px',
-                    color: 'var(--text-secondary)',
                     borderRadius: 'var(--radius-sm)',
-                    cursor: isItemPending ? 'not-allowed' : 'pointer',
-                    opacity: isItemPending ? 0.5 : 1,
-                    outline: 'none',
                   }}
                 >
                   Rename
-                </DropdownMenu.Item>
+                </MenuItem>
 
-                <DropdownMenu.Item
+                <MenuItem
                   disabled={isCreatingChild}
                   onSelect={() => {
                     if (isCreatingChild) return;
                     void handleCreateChildPage();
                   }}
-                  className="data-[highlighted]:bg-[var(--bg-secondary)] data-[highlighted]:outline-2 data-[highlighted]:outline-[var(--accent-text)]"
                   style={{
                     fontSize: 13,
                     padding: '6px 12px',
-                    color: 'var(--text-secondary)',
                     borderRadius: 'var(--radius-sm)',
-                    cursor: isCreatingChild ? 'not-allowed' : 'pointer',
-                    opacity: isCreatingChild ? 0.5 : 1,
                   }}
                 >
                   {isCreatingChild
                     ? 'Creating child page...'
                     : '+ New child page'}
-                </DropdownMenu.Item>
+                </MenuItem>
 
-                <DropdownMenu.Item
+                <MenuItem
                   onSelect={() => {
                     openCommandPalette({
                       mode: 'move',
@@ -1047,20 +1030,17 @@ const PageTreeNode = memo(function PageTreeNode({
                       },
                     });
                   }}
-                  className="data-[highlighted]:bg-[var(--bg-secondary)] data-[highlighted]:outline-2 data-[highlighted]:outline-[var(--accent-text)]"
                   style={{
                     fontSize: 13,
                     padding: '6px 12px',
-                    color: 'var(--text-secondary)',
                     borderRadius: 'var(--radius-sm)',
-                    cursor: 'pointer',
                   }}
                 >
                   Move&hellip;
-                </DropdownMenu.Item>
+                </MenuItem>
 
                 {page.parentPageId && (
-                  <DropdownMenu.Item
+                  <MenuItem
                     disabled={isMoving}
                     onSelect={() => {
                       if (isMoving) return;
@@ -1070,18 +1050,14 @@ const PageTreeNode = memo(function PageTreeNode({
                         parentPageId: null,
                       });
                     }}
-                    className="data-[highlighted]:bg-[var(--bg-secondary)] data-[highlighted]:outline-2 data-[highlighted]:outline-[var(--accent-text)]"
                     style={{
                       fontSize: 13,
                       padding: '6px 12px',
-                      color: 'var(--text-secondary)',
                       borderRadius: 'var(--radius-sm)',
-                      cursor: isMoving ? 'not-allowed' : 'pointer',
-                      opacity: isMoving ? 0.5 : 1,
                     }}
                   >
                     {isMoving ? 'Moving to root...' : 'Move to root'}
-                  </DropdownMenu.Item>
+                  </MenuItem>
                 )}
 
                 <DropdownMenu.Separator
@@ -1092,25 +1068,22 @@ const PageTreeNode = memo(function PageTreeNode({
                   }}
                 />
 
-                <DropdownMenu.Item
+                <MenuItem
+                  variant="danger"
                   disabled={isDeleting}
                   onSelect={() => {
                     if (isDeleting) return;
                     deletePage.reset();
                     setDeleteDialogOpen(true);
                   }}
-                  className="data-[highlighted]:bg-[var(--danger-bg-subtle)] data-[highlighted]:outline-2 data-[highlighted]:outline-[var(--accent-text)]"
                   style={{
                     fontSize: 13,
                     padding: '6px 12px',
-                    color: 'var(--danger-text)',
                     borderRadius: 'var(--radius-sm)',
-                    cursor: isDeleting ? 'not-allowed' : 'pointer',
-                    opacity: isDeleting ? 0.5 : 1,
                   }}
                 >
                   Delete
-                </DropdownMenu.Item>
+                </MenuItem>
               </DropdownMenu.Content>
             </DropdownMenu.Portal>
           </DropdownMenu.Root>

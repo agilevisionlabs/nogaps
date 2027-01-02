@@ -8,6 +8,7 @@ import {
   useCurrentUser,
   type CurrentUser,
 } from '@/components/current-user-context';
+import { MenuItem } from '@/components/ui/dropdown-menu';
 
 export function getUserInitials(
   name?: string | null,
@@ -182,12 +183,12 @@ export function AccountMenu({
               />
             </>
           )}
-          <DropdownMenu.Item
+          <MenuItem
             onSelect={() => signOut({ callbackUrl: '/login' })}
             className={
               isSidebar
-                ? 'flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 text-xs font-medium outline-none transition-colors data-[highlighted]:bg-[var(--bg-secondary)]'
-                : 'mx-1 flex cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-2 text-sm font-medium outline-none transition-colors data-[highlighted]:bg-[var(--bg-secondary)]'
+                ? 'flex items-center gap-2 rounded-md px-2.5 py-1.5 text-xs font-medium'
+                : 'mx-1 flex items-center gap-2.5 rounded-md px-2.5 py-2 text-sm font-medium'
             }
             style={{ color: 'var(--text-primary)' }}
           >
@@ -198,7 +199,7 @@ export function AccountMenu({
               style={{ color: 'var(--text-secondary)' }}
             />
             <span>Sign out</span>
-          </DropdownMenu.Item>
+          </MenuItem>
         </DropdownMenu.Content>
       </DropdownMenu.Portal>
     </DropdownMenu.Root>

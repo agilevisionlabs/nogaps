@@ -11,6 +11,7 @@ import { flushPendingPageSaves } from '@/lib/pending-save-coordinator';
 import { formatTrpcError } from '@/lib/format-error';
 import { AccountMenu } from '@/components/account-menu';
 import { QueryErrorState } from '@/components/ui/query-error-state';
+import { MenuItem } from '@/components/ui/dropdown-menu';
 import { toast } from '@/lib/toast-store';
 import type {
   SidebarPageItem,
@@ -618,11 +619,11 @@ export function Sidebar({
                 {userWorkspaces?.map((ws) => {
                   const isCurrent = ws.slug === workspaceSlug;
                   return (
-                    <DropdownMenu.Item key={ws.id} asChild>
+                    <MenuItem key={ws.id} asChild>
                       <Link
                         href={`/${ws.slug}`}
                         onClick={() => setSwitcherOpen(false)}
-                        className="flex items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-[13px] outline-none transition-colors hover:bg-[var(--bg-secondary)] focus:bg-[var(--bg-secondary)]"
+                        className="flex items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-[13px] transition-colors hover:bg-[var(--bg-secondary)] focus:bg-[var(--bg-secondary)]"
                         style={{
                           color: isCurrent
                             ? 'var(--text-primary)'
@@ -639,7 +640,7 @@ export function Sidebar({
                           />
                         )}
                       </Link>
-                    </DropdownMenu.Item>
+                    </MenuItem>
                   );
                 })}
 
@@ -651,11 +652,11 @@ export function Sidebar({
                   }}
                 />
 
-                <DropdownMenu.Item asChild>
+                <MenuItem asChild>
                   <Link
                     href="/dashboard"
                     onClick={() => setSwitcherOpen(false)}
-                    className="flex items-center gap-2 rounded-md px-2.5 py-1.5 text-[13px] outline-none transition-colors hover:bg-[var(--bg-secondary)] focus:bg-[var(--bg-secondary)]"
+                    className="flex items-center gap-2 rounded-md px-2.5 py-1.5 text-[13px] transition-colors hover:bg-[var(--bg-secondary)] focus:bg-[var(--bg-secondary)]"
                     style={{
                       color: 'var(--text-secondary)',
                       textDecoration: 'none',
@@ -667,13 +668,13 @@ export function Sidebar({
                     />
                     <span>All workspaces</span>
                   </Link>
-                </DropdownMenu.Item>
+                </MenuItem>
 
-                <DropdownMenu.Item asChild>
+                <MenuItem asChild>
                   <Link
                     href="/dashboard?create=1"
                     onClick={() => setSwitcherOpen(false)}
-                    className="flex items-center gap-2 rounded-md px-2.5 py-1.5 text-[13px] outline-none transition-colors hover:bg-[var(--bg-secondary)] focus:bg-[var(--bg-secondary)]"
+                    className="flex items-center gap-2 rounded-md px-2.5 py-1.5 text-[13px] transition-colors hover:bg-[var(--bg-secondary)] focus:bg-[var(--bg-secondary)]"
                     style={{
                       color: 'var(--text-secondary)',
                       textDecoration: 'none',
@@ -685,7 +686,7 @@ export function Sidebar({
                     />
                     <span>Create workspace</span>
                   </Link>
-                </DropdownMenu.Item>
+                </MenuItem>
               </DropdownMenu.Content>
             </DropdownMenu.Portal>
           </DropdownMenu.Root>
@@ -1570,62 +1571,50 @@ function SpaceWithPages({
               >
                 {isAdmin && (
                   <>
-                    <DropdownMenu.Item
+                    <MenuItem
                       onSelect={() => {
                         setActionError(null);
                         setRenameValue(space.name);
                         setRenaming(true);
                       }}
-                      className="flex items-center gap-2 rounded-md px-2.5 py-1.5 text-[13px] outline-none transition-colors hover:bg-[var(--bg-secondary)] focus:bg-[var(--bg-secondary)]"
-                      style={{
-                        color: 'var(--text-secondary)',
-                        cursor: 'pointer',
-                      }}
+                      className="flex items-center gap-2 rounded-md px-2.5 py-1.5 text-[13px]"
                     >
                       <Pencil
                         className="h-3.5 w-3.5 shrink-0"
                         style={{ color: 'var(--text-tertiary)' }}
                       />
                       <span>Rename space</span>
-                    </DropdownMenu.Item>
+                    </MenuItem>
 
-                    <DropdownMenu.Item
+                    <MenuItem
                       onSelect={() => {
                         router.push(
                           `/${workspaceSlug}/settings/spaces?space=${space.id}`
                         );
                       }}
-                      className="flex items-center gap-2 rounded-md px-2.5 py-1.5 text-[13px] outline-none transition-colors hover:bg-[var(--bg-secondary)] focus:bg-[var(--bg-secondary)]"
-                      style={{
-                        color: 'var(--text-secondary)',
-                        cursor: 'pointer',
-                      }}
+                      className="flex items-center gap-2 rounded-md px-2.5 py-1.5 text-[13px]"
                     >
                       <SlidersHorizontal
                         className="h-3.5 w-3.5 shrink-0"
                         style={{ color: 'var(--text-tertiary)' }}
                       />
                       <span>Space settings</span>
-                    </DropdownMenu.Item>
+                    </MenuItem>
                   </>
                 )}
 
-                <DropdownMenu.Item
+                <MenuItem
                   onSelect={() => {
                     window.open(`/api/export/space/${space.id}`, '_blank');
                   }}
-                  className="flex items-center gap-2 rounded-md px-2.5 py-1.5 text-[13px] outline-none transition-colors hover:bg-[var(--bg-secondary)] focus:bg-[var(--bg-secondary)]"
-                  style={{
-                    color: 'var(--text-secondary)',
-                    cursor: 'pointer',
-                  }}
+                  className="flex items-center gap-2 rounded-md px-2.5 py-1.5 text-[13px]"
                 >
                   <Download
                     className="h-3.5 w-3.5 shrink-0"
                     style={{ color: 'var(--text-tertiary)' }}
                   />
                   <span>Export as ZIP</span>
-                </DropdownMenu.Item>
+                </MenuItem>
 
                 {isAdmin && (
                   <>
@@ -1637,10 +1626,10 @@ function SpaceWithPages({
                       }}
                     />
 
-                    <DropdownMenu.Item
+                    <MenuItem
+                      variant="danger"
                       onSelect={handleDeleteSelect}
-                      className="flex items-center gap-2 rounded-md px-2.5 py-1.5 text-[13px] text-[var(--danger-text)] outline-none transition-colors hover:bg-[var(--danger-bg-subtle)] focus:bg-[var(--danger-bg-subtle)]"
-                      style={{ cursor: 'pointer' }}
+                      className="flex items-center gap-2 rounded-md px-2.5 py-1.5 text-[13px]"
                     >
                       {deleteSpace.isPending ? (
                         <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
@@ -1650,7 +1639,7 @@ function SpaceWithPages({
                       <span>
                         {confirmingDelete ? 'Confirm delete?' : 'Delete space'}
                       </span>
-                    </DropdownMenu.Item>
+                    </MenuItem>
                   </>
                 )}
               </DropdownMenu.Content>

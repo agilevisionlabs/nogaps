@@ -502,7 +502,7 @@ function InvitePeopleSection({
               value={selectedUserId}
               onChange={(e) => setSelectedUserId(e.target.value)}
               aria-label="Select person to share with"
-              className="w-full appearance-none px-3 py-1.5 pr-8 text-sm focus:outline-none focus:ring-1"
+              className="focus-ring-control w-full appearance-none px-3 py-1.5 pr-8 text-sm"
               style={{
                 border: '1px solid var(--border-mid)',
                 borderRadius: 'var(--radius-md)',
@@ -532,7 +532,7 @@ function InvitePeopleSection({
                 setSelectedRole(e.target.value as 'editor' | 'viewer')
               }
               aria-label="Permission level"
-              className="appearance-none px-3 py-1.5 pr-7 text-sm focus:outline-none focus:ring-1"
+              className="focus-ring-control appearance-none px-3 py-1.5 pr-7 text-sm"
               style={{
                 border: '1px solid var(--border-mid)',
                 borderRadius: 'var(--radius-md)',
@@ -601,7 +601,7 @@ function InvitePeopleSection({
               }}
               placeholder="name@company.com"
               aria-label="Collaborator email"
-              className="min-w-[140px] flex-1 px-3 py-1.5 text-sm focus:outline-none focus:ring-1 sm:min-w-0"
+              className="focus-ring-control min-w-[140px] flex-1 px-3 py-1.5 text-sm sm:min-w-0"
               style={{
                 border: '1px solid var(--border-mid)',
                 borderRadius: 'var(--radius-md)',
@@ -617,7 +617,7 @@ function InvitePeopleSection({
                   setInviteLevel(e.target.value as 'editor' | 'viewer')
                 }
                 aria-label="Invited collaborator role"
-                className="max-w-[165px] appearance-none truncate px-2.5 py-1.5 pr-7 text-sm focus:outline-none focus:ring-1"
+                className="focus-ring-control max-w-[165px] appearance-none truncate px-2.5 py-1.5 pr-7 text-sm"
                 style={{
                   border: '1px solid var(--border-mid)',
                   borderRadius: 'var(--radius-md)',
@@ -801,7 +801,7 @@ function InvitePeopleSection({
                     }
                     disabled={addPermission.isPending}
                     aria-label={`Role for ${label}`}
-                    className="appearance-none rounded-md border px-2 py-1 pr-6 text-xs focus:outline-none focus:ring-1"
+                    className="focus-ring-control appearance-none rounded-md border px-2 py-1 pr-6 text-xs"
                     style={{
                       borderColor: 'var(--border-mid)',
                       backgroundColor: 'var(--bg-primary)',
@@ -1169,7 +1169,7 @@ function CopyLinkSection({
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="Min 10 characters"
-                  className="w-full rounded-md border px-2.5 py-1.5 text-xs focus:outline-none focus:ring-1"
+                  className="focus-ring-control w-full rounded-md border px-2.5 py-1.5 text-xs"
                   style={{
                     borderColor: 'var(--border-mid)',
                     backgroundColor: 'var(--bg-primary)',
@@ -1197,7 +1197,7 @@ function CopyLinkSection({
                     onChange={(e) =>
                       setExpirationPreset(e.target.value as ExpirationPreset)
                     }
-                    className="w-full appearance-none rounded-md border px-2.5 py-1.5 pr-7 text-xs focus:outline-none focus:ring-1"
+                    className="focus-ring-control w-full appearance-none rounded-md border px-2.5 py-1.5 pr-7 text-xs"
                     style={{
                       borderColor: 'var(--border-mid)',
                       backgroundColor: 'var(--bg-primary)',

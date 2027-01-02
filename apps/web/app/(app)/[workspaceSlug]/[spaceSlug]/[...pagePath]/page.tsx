@@ -61,6 +61,7 @@ import type {
 import { sanitizeLinkHref } from '@/components/editor/markdown-input-rules';
 import { resolveFromPage, stripPageLinkQuery } from '@/lib/portable-paths';
 import { FormField } from '@/components/ui/form-field';
+import { MenuItem } from '@/components/ui/dropdown-menu';
 import { ErrorBoundary } from '@/components/ui/error-boundary';
 import { QueryErrorState } from '@/components/ui/query-error-state';
 import {
@@ -1363,7 +1364,7 @@ const FormatToolbar = memo(function FormatToolbar({
             {BLOCK_TYPE_ITEMS.map((item) => {
               const isSelected = formattingState.blockType === item.value;
               return (
-                <DropdownMenu.Item
+                <MenuItem
                   key={item.value}
                   onSelect={() => {
                     restoreEditorFocusRef.current = true;
@@ -1384,12 +1385,11 @@ const FormatToolbar = memo(function FormatToolbar({
                       ? 'var(--accent-light)'
                       : 'transparent',
                     borderRadius: 'var(--radius-sm)',
-                    cursor: 'pointer',
                   }}
                   className={
                     isSelected
-                      ? 'data-[highlighted]:outline-2 data-[highlighted]:outline-[var(--accent-text)]'
-                      : 'data-[highlighted]:bg-[var(--bg-secondary)] data-[highlighted]:text-[var(--text-primary)] data-[highlighted]:outline-2 data-[highlighted]:outline-[var(--accent-text)]'
+                      ? undefined
+                      : 'data-[highlighted]:text-[var(--text-primary)]'
                   }
                 >
                   <span>{item.label}</span>
@@ -1415,7 +1415,7 @@ const FormatToolbar = memo(function FormatToolbar({
                       />
                     )}
                   </span>
-                </DropdownMenu.Item>
+                </MenuItem>
               );
             })}
           </DropdownMenu.Content>
@@ -1609,7 +1609,7 @@ const FormatToolbar = memo(function FormatToolbar({
                       if (linkError) setLinkError(null);
                     }}
                     placeholder="https://example.com or ./page.md"
-                    className="w-full rounded-md border px-2.5 py-1.5 text-xs focus:outline-none focus:ring-1"
+                    className="focus-ring-control w-full rounded-md border px-2.5 py-1.5 text-xs"
                     style={{
                       borderColor: 'var(--border-mid)',
                       backgroundColor: 'var(--bg-primary)',
@@ -1729,7 +1729,7 @@ const FormatToolbar = memo(function FormatToolbar({
               zIndex: 50,
             }}
           >
-            <DropdownMenu.Item
+            <MenuItem
               onSelect={() => {
                 onCommand((editor) => {
                   callCmd(editor, insertTableCommand, { row: 3, col: 3 });
@@ -1746,20 +1746,17 @@ const FormatToolbar = memo(function FormatToolbar({
                 gap: 8,
                 fontSize: 13,
                 padding: '6px 10px',
-                color: 'var(--text-secondary)',
                 borderRadius: 'var(--radius-sm)',
-                cursor: 'pointer',
-                outline: 'none',
               }}
-              className="data-[highlighted]:bg-[var(--bg-secondary)] data-[highlighted]:text-[var(--text-primary)]"
+              className="data-[highlighted]:text-[var(--text-primary)]"
             >
               <Table2
                 aria-hidden="true"
                 style={{ width: 14, height: 14, flexShrink: 0 }}
               />
               <span>Table</span>
-            </DropdownMenu.Item>
-            <DropdownMenu.Item
+            </MenuItem>
+            <MenuItem
               onSelect={() => {
                 onInsertImage();
               }}
@@ -1769,20 +1766,17 @@ const FormatToolbar = memo(function FormatToolbar({
                 gap: 8,
                 fontSize: 13,
                 padding: '6px 10px',
-                color: 'var(--text-secondary)',
                 borderRadius: 'var(--radius-sm)',
-                cursor: 'pointer',
-                outline: 'none',
               }}
-              className="data-[highlighted]:bg-[var(--bg-secondary)] data-[highlighted]:text-[var(--text-primary)]"
+              className="data-[highlighted]:text-[var(--text-primary)]"
             >
               <ImageIcon
                 aria-hidden="true"
                 style={{ width: 14, height: 14, flexShrink: 0 }}
               />
               <span>Image</span>
-            </DropdownMenu.Item>
-            <DropdownMenu.Item
+            </MenuItem>
+            <MenuItem
               onSelect={() => {
                 onInsertPageLink();
               }}
@@ -1792,19 +1786,16 @@ const FormatToolbar = memo(function FormatToolbar({
                 gap: 8,
                 fontSize: 13,
                 padding: '6px 10px',
-                color: 'var(--text-secondary)',
                 borderRadius: 'var(--radius-sm)',
-                cursor: 'pointer',
-                outline: 'none',
               }}
-              className="data-[highlighted]:bg-[var(--bg-secondary)] data-[highlighted]:text-[var(--text-primary)]"
+              className="data-[highlighted]:text-[var(--text-primary)]"
             >
               <FileText
                 aria-hidden="true"
                 style={{ width: 14, height: 14, flexShrink: 0 }}
               />
               <span>Page link</span>
-            </DropdownMenu.Item>
+            </MenuItem>
           </DropdownMenu.Content>
         </DropdownMenu.Portal>
       </DropdownMenu.Root>
@@ -1878,7 +1869,7 @@ const FormatToolbar = memo(function FormatToolbar({
                   zIndex: 50,
                 }}
               >
-                <DropdownMenu.Item
+                <MenuItem
                   onSelect={() => {
                     restoreTableFocusRef.current = true;
                     onCommand((editor) => callCmd(editor, addRowBeforeCommand));
@@ -1888,16 +1879,13 @@ const FormatToolbar = memo(function FormatToolbar({
                     alignItems: 'center',
                     fontSize: 13,
                     padding: '6px 10px',
-                    color: 'var(--text-secondary)',
                     borderRadius: 'var(--radius-sm)',
-                    cursor: 'pointer',
-                    outline: 'none',
                   }}
-                  className="data-[highlighted]:bg-[var(--bg-secondary)] data-[highlighted]:text-[var(--text-primary)]"
+                  className="data-[highlighted]:text-[var(--text-primary)]"
                 >
                   Insert row above
-                </DropdownMenu.Item>
-                <DropdownMenu.Item
+                </MenuItem>
+                <MenuItem
                   onSelect={() => {
                     restoreTableFocusRef.current = true;
                     onCommand((editor) => callCmd(editor, addRowAfterCommand));
@@ -1907,16 +1895,13 @@ const FormatToolbar = memo(function FormatToolbar({
                     alignItems: 'center',
                     fontSize: 13,
                     padding: '6px 10px',
-                    color: 'var(--text-secondary)',
                     borderRadius: 'var(--radius-sm)',
-                    cursor: 'pointer',
-                    outline: 'none',
                   }}
-                  className="data-[highlighted]:bg-[var(--bg-secondary)] data-[highlighted]:text-[var(--text-primary)]"
+                  className="data-[highlighted]:text-[var(--text-primary)]"
                 >
                   Insert row below
-                </DropdownMenu.Item>
-                <DropdownMenu.Item
+                </MenuItem>
+                <MenuItem
                   onSelect={() => {
                     restoreTableFocusRef.current = true;
                     onCommand((editor) => callCmd(editor, addColBeforeCommand));
@@ -1926,16 +1911,13 @@ const FormatToolbar = memo(function FormatToolbar({
                     alignItems: 'center',
                     fontSize: 13,
                     padding: '6px 10px',
-                    color: 'var(--text-secondary)',
                     borderRadius: 'var(--radius-sm)',
-                    cursor: 'pointer',
-                    outline: 'none',
                   }}
-                  className="data-[highlighted]:bg-[var(--bg-secondary)] data-[highlighted]:text-[var(--text-primary)]"
+                  className="data-[highlighted]:text-[var(--text-primary)]"
                 >
                   Insert column left
-                </DropdownMenu.Item>
-                <DropdownMenu.Item
+                </MenuItem>
+                <MenuItem
                   onSelect={() => {
                     restoreTableFocusRef.current = true;
                     onCommand((editor) => callCmd(editor, addColAfterCommand));
@@ -1945,15 +1927,12 @@ const FormatToolbar = memo(function FormatToolbar({
                     alignItems: 'center',
                     fontSize: 13,
                     padding: '6px 10px',
-                    color: 'var(--text-secondary)',
                     borderRadius: 'var(--radius-sm)',
-                    cursor: 'pointer',
-                    outline: 'none',
                   }}
-                  className="data-[highlighted]:bg-[var(--bg-secondary)] data-[highlighted]:text-[var(--text-primary)]"
+                  className="data-[highlighted]:text-[var(--text-primary)]"
                 >
                   Insert column right
-                </DropdownMenu.Item>
+                </MenuItem>
                 <DropdownMenu.Separator
                   style={{
                     height: 1,
@@ -1961,7 +1940,8 @@ const FormatToolbar = memo(function FormatToolbar({
                     margin: '4px 0',
                   }}
                 />
-                <DropdownMenu.Item
+                <MenuItem
+                  variant="danger"
                   onSelect={() => {
                     restoreTableFocusRef.current = true;
                     runTableDelete('row');
@@ -1971,16 +1951,13 @@ const FormatToolbar = memo(function FormatToolbar({
                     alignItems: 'center',
                     fontSize: 13,
                     padding: '6px 10px',
-                    color: 'var(--danger-text)',
                     borderRadius: 'var(--radius-sm)',
-                    cursor: 'pointer',
-                    outline: 'none',
                   }}
-                  className="data-[highlighted]:bg-[var(--danger-bg-subtle)]"
                 >
                   Delete row
-                </DropdownMenu.Item>
-                <DropdownMenu.Item
+                </MenuItem>
+                <MenuItem
+                  variant="danger"
                   onSelect={() => {
                     restoreTableFocusRef.current = true;
                     runTableDelete('col');
@@ -1990,15 +1967,11 @@ const FormatToolbar = memo(function FormatToolbar({
                     alignItems: 'center',
                     fontSize: 13,
                     padding: '6px 10px',
-                    color: 'var(--danger-text)',
                     borderRadius: 'var(--radius-sm)',
-                    cursor: 'pointer',
-                    outline: 'none',
                   }}
-                  className="data-[highlighted]:bg-[var(--danger-bg-subtle)]"
                 >
                   Delete column
-                </DropdownMenu.Item>
+                </MenuItem>
               </DropdownMenu.Content>
             </DropdownMenu.Portal>
           </DropdownMenu.Root>
@@ -4163,7 +4136,7 @@ function PageHistory({
                         baseId: e.target.value,
                       })
                     }
-                    className="block w-full rounded-md border px-2.5 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-[var(--accent-light)]"
+                    className="focus-ring-control block w-full rounded-md border px-2.5 py-1.5 text-xs"
                     style={{
                       borderColor: 'var(--border-mid)',
                       backgroundColor: 'var(--bg-primary)',
