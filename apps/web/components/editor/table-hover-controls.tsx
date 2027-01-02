@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { commandsCtx, editorViewCtx } from '@milkdown/core';
 import { useInstance } from '@milkdown/react';
@@ -16,6 +16,8 @@ import {
 import { TextSelection } from '@milkdown/prose/state';
 import {
   attachTableHoverListeners,
+  getVisibleClipRect,
+  type EdgeZone,
   type HoverState,
 } from './table-hover-controller';
 
@@ -23,42 +25,109 @@ interface Props {
   editable: boolean;
 }
 
+const HANDLE_SIZE_PX = 24;
+const HANDLE_HALF_PX = HANDLE_SIZE_PX / 2;
+// Offset outside the table border so 24x24px row/column handles sit 28px
+// center-to-center from first-column / first-row edge add handles (>= 24px).
+const HANDLE_OFFSET_PX = 40;
 export function TableHoverControls({ editable }: Props) {
   const [hover, setHover] = useState<HoverState | null>(null);
   const hoverRef = useRef<HoverState | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const rowMenuRef = useRef<HTMLDivElement | null>(null);
+  const colMenuRef = useRef<HTMLDivElement | null>(null);
+  const dismissedCellRef = useRef<HTMLElement | null>(null);
   const [rowMenu, setRowMenu] = useState(false);
   const [colMenu, setColMenu] = useState(false);
   const [deletePreview, setDeletePreview] = useState<'row' | 'col' | null>(
     null
   );
+  const rowMenuId = useId();
+  const colMenuId = useId();
   const [, getInstance] = useInstance();
 
   useEffect(() => {
     hoverRef.current = hover;
   }, [hover]);
 
+  const buildHoverStateForCell = useCallback(
+    (cell: HTMLTableCellElement, edgeZone: EdgeZone): HoverState | null => {
+      const rowEl = cell.closest('tr') as HTMLTableRowElement | null;
+      const tableEl = cell.closest('table');
+      if (!rowEl || !tableEl) return null;
+
+      const allRows = Array.from(
+        tableEl.querySelectorAll('tr')
+      ) as HTMLTableRowElement[];
+      const rowIndex = allRows.indexOf(rowEl);
+      const colIndex = Array.from(rowEl.children).indexOf(cell);
+      if (rowIndex < 0 || colIndex < 0) return null;
+
+      return {
+        cell,
+        cellRect: cell.getBoundingClientRect(),
+        tableRect: tableEl.getBoundingClientRect(),
+        clipRect: getVisibleClipRect(tableEl),
+        rowIndex,
+        colIndex,
+        edgeZone,
+      };
+    },
+    []
+  );
+
+  const focusEditor = useCallback(() => {
+    const editor = getInstance();
+    if (!editor) return;
+    try {
+      editor.action((ctx: any) => {
+        ctx.get(editorViewCtx).focus();
+      });
+    } catch {
+      // editor not ready
+    }
+  }, [getInstance]);
+
+  useEffect(() => {
+    if (!rowMenu) return;
+    const firstItem =
+      rowMenuRef.current?.querySelector<HTMLButtonElement>('[role="menuitem"]');
+    firstItem?.focus();
+  }, [rowMenu]);
+
+  useEffect(() => {
+    if (!colMenu) return;
+    const firstItem =
+      colMenuRef.current?.querySelector<HTMLButtonElement>('[role="menuitem"]');
+    firstItem?.focus();
+  }, [colMenu]);
+
   useEffect(() => {
     if (!editable) return;
 
-    return attachTableHoverListeners({
-      getEditorEl: () => {
-        const editor = getInstance();
-        if (!editor) return null;
-        let dom: HTMLElement | null = null;
-        try {
-          editor.action((ctx: any) => {
-            const view = ctx.get(editorViewCtx);
-            dom = view.dom as HTMLElement;
-          });
-        } catch {
-          // editor not ready yet
-        }
-        return dom;
-      },
+    const getEditorEl = (): HTMLElement | null => {
+      const editor = getInstance();
+      if (!editor) return null;
+      let dom: HTMLElement | null = null;
+      try {
+        editor.action((ctx: any) => {
+          const view = ctx.get(editorViewCtx);
+          dom = view.dom as HTMLElement;
+        });
+      } catch {
+        // editor not ready yet
+      }
+      return dom;
+    };
+
+    const detachHover = attachTableHoverListeners({
+      getEditorEl,
       getContainerEl: () => containerRef.current,
       getHover: () => hoverRef.current,
       setHover: (next) => {
+        if (next) {
+          dismissedCellRef.current = null;
+        }
         hoverRef.current = next;
         setHover(next);
       },
@@ -68,7 +137,120 @@ export function TableHoverControls({ editable }: Props) {
         setDeletePreview(null);
       },
     });
-  }, [editable, getInstance]);
+
+    const syncFromEditorSelection = () => {
+      const editorEl = getEditorEl();
+      if (!editorEl) return;
+
+      const activeEl = document.activeElement;
+      if (
+        activeEl &&
+        containerRef.current &&
+        containerRef.current.contains(activeEl)
+      ) {
+        return;
+      }
+
+      const editor = getInstance();
+      if (!editor) return;
+
+      let cell: HTMLTableCellElement | null = null;
+      try {
+        editor.action((ctx: any) => {
+          const view = ctx.get(editorViewCtx);
+          if (!view.hasFocus() && document.activeElement !== view.dom) {
+            return;
+          }
+          const { $from } = view.state.selection;
+          let inTable = false;
+          for (let d = $from.depth; d > 0; d -= 1) {
+            const name = $from.node(d).type.name;
+            if (name === 'table_cell' || name === 'table_header') {
+              inTable = true;
+              break;
+            }
+          }
+          if (!inTable) return;
+          const domAtPos = view.domAtPos($from.pos);
+          const node = domAtPos.node;
+          const el = node instanceof HTMLElement ? node : node.parentElement;
+          const candidate = el?.closest(
+            'td, th'
+          ) as HTMLTableCellElement | null;
+          if (candidate && editorEl.contains(candidate)) {
+            cell = candidate;
+          }
+        });
+      } catch {
+        // editor not ready yet
+      }
+
+      if (!cell) {
+        dismissedCellRef.current = null;
+        return;
+      }
+
+      if (dismissedCellRef.current === cell) {
+        return;
+      }
+      dismissedCellRef.current = null;
+
+      const next = buildHoverStateForCell(cell, null);
+      if (!next) return;
+
+      const prev = hoverRef.current;
+      const sameCell = prev && prev.cell === next.cell;
+      if (
+        sameCell &&
+        prev.cellRect.left === next.cellRect.left &&
+        prev.cellRect.top === next.cellRect.top &&
+        prev.cellRect.width === next.cellRect.width &&
+        prev.cellRect.height === next.cellRect.height &&
+        prev.tableRect.left === next.tableRect.left &&
+        prev.tableRect.top === next.tableRect.top
+      ) {
+        return;
+      }
+
+      hoverRef.current = next;
+      setHover(next);
+      if (!sameCell) {
+        setRowMenu(false);
+        setColMenu(false);
+        setDeletePreview(null);
+      }
+    };
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        const hadControlsFocus =
+          Boolean(document.activeElement) &&
+          Boolean(containerRef.current?.contains(document.activeElement));
+        if (hoverRef.current) {
+          dismissedCellRef.current = hoverRef.current.cell;
+        }
+        hoverRef.current = null;
+        setHover(null);
+        setRowMenu(false);
+        setColMenu(false);
+        setDeletePreview(null);
+        if (hadControlsFocus) {
+          event.preventDefault();
+          focusEditor();
+        }
+      }
+    };
+
+    document.addEventListener('keydown', handleKeyDown);
+    document.addEventListener('selectionchange', syncFromEditorSelection);
+    document.addEventListener('focusin', syncFromEditorSelection);
+    return () => {
+      detachHover();
+      document.removeEventListener('keydown', handleKeyDown);
+      document.removeEventListener('selectionchange', syncFromEditorSelection);
+      document.removeEventListener('focusin', syncFromEditorSelection);
+    };
+  }, [buildHoverStateForCell, editable, focusEditor, getInstance]);
 
   const placeSelectionInCell = (
     view: any,
@@ -98,6 +280,7 @@ export function TableHoverControls({ editable }: Props) {
         const commands = ctx.get(commandsCtx);
         if (!placeSelectionInCell(view, state.cell)) return;
         commands.call(commandKey);
+        view.focus();
       });
     },
     [getInstance]
@@ -127,6 +310,7 @@ export function TableHoverControls({ editable }: Props) {
           });
         }
         commands.call(deleteSelectedCellsCommand.key);
+        view.focus();
       });
 
       setHover(null);
@@ -135,6 +319,46 @@ export function TableHoverControls({ editable }: Props) {
       setDeletePreview(null);
     },
     [getInstance]
+  );
+
+  const handleMenuKeyDown = useCallback(
+    (event: React.KeyboardEvent<HTMLDivElement>, axis: 'row' | 'col') => {
+      const menuEl = axis === 'row' ? rowMenuRef.current : colMenuRef.current;
+      if (!menuEl) return;
+      const items = Array.from(
+        menuEl.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')
+      );
+      if (items.length === 0) return;
+
+      const currentIndex = items.indexOf(
+        document.activeElement as HTMLButtonElement
+      );
+
+      if (event.key === 'ArrowDown') {
+        event.preventDefault();
+        const nextIndex =
+          currentIndex < 0 ? 0 : (currentIndex + 1) % items.length;
+        items[nextIndex]?.focus();
+      } else if (event.key === 'ArrowUp') {
+        event.preventDefault();
+        const prevIndex =
+          currentIndex <= 0 ? items.length - 1 : currentIndex - 1;
+        items[prevIndex]?.focus();
+      } else if (event.key === 'Home') {
+        event.preventDefault();
+        items[0]?.focus();
+      } else if (event.key === 'End') {
+        event.preventDefault();
+        items[items.length - 1]?.focus();
+      } else if (event.key === 'Tab') {
+        event.preventDefault();
+        setRowMenu(false);
+        setColMenu(false);
+        setDeletePreview(null);
+        focusEditor();
+      }
+    },
+    [focusEditor]
   );
 
   if (!editable || !hover) return null;
@@ -221,9 +445,19 @@ export function TableHoverControls({ editable }: Props) {
           type="button"
           title="Row options"
           aria-label="Row options"
+          aria-haspopup="menu"
+          aria-expanded={rowMenu}
+          aria-controls={rowMenu ? rowMenuId : undefined}
           className="milkdown-table-row-handle"
           data-active={rowMenu ? 'true' : 'false'}
           onMouseDown={stop}
+          onKeyDown={(event) => {
+            if (event.key === 'ArrowDown') {
+              event.preventDefault();
+              setRowMenu(true);
+              setColMenu(false);
+            }
+          }}
           onClick={(event) => {
             stop(event);
             setRowMenu((value) => !value);
@@ -231,8 +465,8 @@ export function TableHoverControls({ editable }: Props) {
           }}
           style={{
             position: 'absolute',
-            top: cellCenterY - 10,
-            left: tableLeft - 22,
+            top: cellCenterY - HANDLE_HALF_PX,
+            left: tableLeft - HANDLE_OFFSET_PX,
             pointerEvents: 'auto',
           }}
         >
@@ -241,16 +475,26 @@ export function TableHoverControls({ editable }: Props) {
       ) : null}
 
       {/* Column handle — outside the top edge of the hovered column */}
-      {tableRect.top - 22 >= clipRect.top &&
+      {tableRect.top - HANDLE_OFFSET_PX >= clipRect.top &&
       cellCenterX >= clipRect.left &&
       cellCenterX <= clipRect.right ? (
         <button
           type="button"
           title="Column options"
           aria-label="Column options"
+          aria-haspopup="menu"
+          aria-expanded={colMenu}
+          aria-controls={colMenu ? colMenuId : undefined}
           className="milkdown-table-col-handle"
           data-active={colMenu ? 'true' : 'false'}
           onMouseDown={stop}
+          onKeyDown={(event) => {
+            if (event.key === 'ArrowDown') {
+              event.preventDefault();
+              setColMenu(true);
+              setRowMenu(false);
+            }
+          }}
           onClick={(event) => {
             stop(event);
             setColMenu((value) => !value);
@@ -258,8 +502,8 @@ export function TableHoverControls({ editable }: Props) {
           }}
           style={{
             position: 'absolute',
-            top: tableRect.top - 22,
-            left: cellCenterX - 10,
+            top: tableRect.top - HANDLE_OFFSET_PX,
+            left: cellCenterX - HANDLE_HALF_PX,
             pointerEvents: 'auto',
           }}
         >
@@ -302,8 +546,8 @@ export function TableHoverControls({ editable }: Props) {
                   }}
                   style={{
                     position: 'absolute',
-                    top: cellCenterY - 10,
-                    left: borderX - 10,
+                    top: cellCenterY - HANDLE_HALF_PX,
+                    left: borderX - HANDLE_HALF_PX,
                     pointerEvents: 'auto',
                   }}
                 >
@@ -349,8 +593,8 @@ export function TableHoverControls({ editable }: Props) {
                   }}
                   style={{
                     position: 'absolute',
-                    top: borderY - 10,
-                    left: cellCenterX - 10,
+                    top: borderY - HANDLE_HALF_PX,
+                    left: cellCenterX - HANDLE_HALF_PX,
                     pointerEvents: 'auto',
                   }}
                 >
@@ -364,17 +608,25 @@ export function TableHoverControls({ editable }: Props) {
       {/* Row menu — anchored next to the row handle */}
       {rowMenu ? (
         <div
+          ref={rowMenuRef}
+          id={rowMenuId}
+          role="menu"
+          tabIndex={-1}
+          aria-label="Row options"
           className="milkdown-table-menu-popup"
           onMouseDown={stop}
+          onKeyDown={(event) => handleMenuKeyDown(event, 'row')}
           style={{
             position: 'absolute',
-            top: cellCenterY + 14,
-            left: tableLeft - 22,
+            top: cellCenterY + HANDLE_HALF_PX + 4,
+            left: tableLeft - HANDLE_OFFSET_PX,
             pointerEvents: 'auto',
           }}
         >
           <button
             type="button"
+            role="menuitem"
+            tabIndex={-1}
             className="milkdown-table-menu-item"
             onClick={(event) => {
               stop(event);
@@ -386,6 +638,8 @@ export function TableHoverControls({ editable }: Props) {
           </button>
           <button
             type="button"
+            role="menuitem"
+            tabIndex={-1}
             className="milkdown-table-menu-item"
             onClick={(event) => {
               stop(event);
@@ -397,9 +651,13 @@ export function TableHoverControls({ editable }: Props) {
           </button>
           <button
             type="button"
+            role="menuitem"
+            tabIndex={-1}
             className="milkdown-table-menu-item milkdown-table-menu-item-danger"
             onMouseEnter={() => setDeletePreview('row')}
             onMouseLeave={() => setDeletePreview(null)}
+            onFocus={() => setDeletePreview('row')}
+            onBlur={() => setDeletePreview(null)}
             onClick={(event) => {
               stop(event);
               runDelete('row');
@@ -413,17 +671,25 @@ export function TableHoverControls({ editable }: Props) {
       {/* Column menu — anchored below the column handle */}
       {colMenu ? (
         <div
+          ref={colMenuRef}
+          id={colMenuId}
+          role="menu"
+          tabIndex={-1}
+          aria-label="Column options"
           className="milkdown-table-menu-popup"
           onMouseDown={stop}
+          onKeyDown={(event) => handleMenuKeyDown(event, 'col')}
           style={{
             position: 'absolute',
-            top: tableTop - 2,
-            left: cellCenterX + 14,
+            top: tableTop - HANDLE_HALF_PX,
+            left: cellCenterX + HANDLE_HALF_PX + 4,
             pointerEvents: 'auto',
           }}
         >
           <button
             type="button"
+            role="menuitem"
+            tabIndex={-1}
             className="milkdown-table-menu-item"
             onClick={(event) => {
               stop(event);
@@ -435,6 +701,8 @@ export function TableHoverControls({ editable }: Props) {
           </button>
           <button
             type="button"
+            role="menuitem"
+            tabIndex={-1}
             className="milkdown-table-menu-item"
             onClick={(event) => {
               stop(event);
@@ -446,9 +714,13 @@ export function TableHoverControls({ editable }: Props) {
           </button>
           <button
             type="button"
+            role="menuitem"
+            tabIndex={-1}
             className="milkdown-table-menu-item milkdown-table-menu-item-danger"
             onMouseEnter={() => setDeletePreview('col')}
             onMouseLeave={() => setDeletePreview(null)}
+            onFocus={() => setDeletePreview('col')}
+            onBlur={() => setDeletePreview(null)}
             onClick={(event) => {
               stop(event);
               runDelete('col');
