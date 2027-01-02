@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { SLUG_PATTERN, slugify } from '@nogaps/shared';
 import { trpc } from '@/lib/trpc';
 import { formatTrpcError } from '@/lib/format-error';
+import { buildInviteDestination } from '@/lib/invite-redirect';
 import { Plus, Briefcase, ArrowRight, Loader2, Mail } from 'lucide-react';
 import { AccountMenu } from '@/components/account-menu';
 import { FormField } from '@/components/ui/form-field';
@@ -57,7 +58,9 @@ export default function DashboardPage() {
     onSuccess: (data) => {
       utils.workspace.list.invalidate();
       utils.workspace.myInvitations.invalidate();
-      router.push(`/${data.workspaceSlug}`);
+      router.push(
+        buildInviteDestination(data.workspaceSlug, data.targetPagePath)
+      );
     },
     onError: () => {
       setAcceptingInviteId(null);
