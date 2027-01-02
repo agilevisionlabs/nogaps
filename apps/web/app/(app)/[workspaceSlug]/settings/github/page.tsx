@@ -6,6 +6,7 @@ import { classifyQueryError, formatTrpcError } from '@/lib/format-error';
 import { getPollingBackoffInterval } from '@/lib/query-cache-error';
 import { useDocumentTitle } from '@/lib/use-document-title';
 import { FormField } from '@/components/ui/form-field';
+import { ConfirmAction } from '@/components/ui/confirm-action';
 import { QueryErrorState } from '@/components/ui/query-error-state';
 import {
   AdminOnlyNotice,
@@ -307,7 +308,6 @@ function StatusCard({
 }) {
   const utils = trpc.useUtils();
   const [showRotate, setShowRotate] = useState(false);
-  const [confirmDisconnect, setConfirmDisconnect] = useState(false);
 
   const update = trpc.githubIntegrations.update.useMutation({
     onSuccess: () => utils.githubIntegrations.get.invalidate(),
@@ -453,42 +453,35 @@ function StatusCard({
             Rotate token
           </button>
 
-          {confirmDisconnect ? (
-            <div className="flex flex-wrap items-center gap-2">
+          <ConfirmAction
+            trigger={
+              <>
+                <Trash2 className="h-3.5 w-3.5" />
+                Disconnect
+              </>
+            }
+            triggerClassName="inline-flex items-center gap-1.5 rounded-md border border-[var(--danger-border)] px-3 py-1.5 text-xs font-medium text-[var(--danger-text)] hover:bg-[var(--danger-bg-subtle)]"
+            containerClassName="flex flex-wrap items-center gap-2"
+            prompt={
               <span className="text-xs text-[var(--danger-text)]">
                 Disconnect?
               </span>
-              <button
-                type="button"
-                onClick={() => disconnect.mutate({ workspaceId })}
-                disabled={disconnect.isPending}
-                className="inline-flex items-center gap-1.5 rounded-md bg-[var(--danger)] px-3 py-1.5 text-xs font-medium text-white hover:bg-[var(--danger-hover)] disabled:opacity-50"
-              >
+            }
+            confirmLabel={
+              <>
                 {disconnect.isPending ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
                 ) : (
                   <Trash2 className="h-3.5 w-3.5" />
                 )}
                 Yes, disconnect
-              </button>
-              <button
-                type="button"
-                onClick={() => setConfirmDisconnect(false)}
-                className="rounded-md px-2 py-1 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-              >
-                Cancel
-              </button>
-            </div>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setConfirmDisconnect(true)}
-              className="inline-flex items-center gap-1.5 rounded-md border border-[var(--danger-border)] px-3 py-1.5 text-xs font-medium text-[var(--danger-text)] hover:bg-[var(--danger-bg-subtle)]"
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-              Disconnect
-            </button>
-          )}
+              </>
+            }
+            confirmClassName="inline-flex items-center gap-1.5 bg-[var(--danger)] px-3 py-1.5 hover:bg-[var(--danger-hover)]"
+            groupAriaLabel="Confirm disconnecting GitHub integration"
+            isPending={disconnect.isPending}
+            onConfirm={() => disconnect.mutateAsync({ workspaceId })}
+          />
         </div>
 
         {(update.error || syncNow.error || disconnect.error) && (

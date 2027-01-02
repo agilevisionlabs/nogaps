@@ -5,17 +5,22 @@ import {
   createElement,
   useContext,
   useEffect,
+  useRef,
   useState,
 } from 'react';
 import { usePathname } from 'next/navigation';
 import Link from 'next/link';
+import * as Dialog from '@radix-ui/react-dialog';
 import { Menu, X } from 'lucide-react';
 import { Sidebar } from '@/components/sidebar';
 import {
+  MOBILE_NAV_DRAWER_ID,
   openMobileNav,
   closeMobileNav,
+  consumeMobileNavTrigger,
   subscribeMobileNav,
   subscribeCustomMobileHeader,
+  bindMobileNavDesktopClose,
 } from '@/lib/mobile-nav';
 import type { SidebarWorkspaceSummary } from '@/server/sidebar-bootstrap';
 
@@ -51,32 +56,39 @@ export function WorkspaceShell({
   const pathname = usePathname();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [hasCustomMobileHeader, setHasCustomMobileHeader] = useState(false);
+  const mobileOpenRef = useRef(false);
+  const prevPathnameRef = useRef(pathname);
+  const suppressCloseFocusRestoreRef = useRef(false);
 
   useEffect(() => {
-    const unsubNav = subscribeMobileNav(setMobileOpen);
+    const unsubNav = subscribeMobileNav((open) => {
+      mobileOpenRef.current = open;
+      if (open) {
+        suppressCloseFocusRestoreRef.current = false;
+      }
+      setMobileOpen(open);
+    });
     const unsubHeader = subscribeCustomMobileHeader(setHasCustomMobileHeader);
+    const unsubDesktopClose = bindMobileNavDesktopClose(() => {
+      suppressCloseFocusRestoreRef.current = true;
+    });
     return () => {
       unsubNav();
       unsubHeader();
+      unsubDesktopClose();
     };
   }, []);
 
-  // Auto-close mobile drawer on route change
+  // Auto-close mobile drawer on route change without restoring focus to the old trigger
   useEffect(() => {
-    closeMobileNav();
-  }, [pathname]);
-
-  // Close mobile drawer on Escape
-  useEffect(() => {
-    if (!mobileOpen) return;
-    function handleKeyDown(e: KeyboardEvent) {
-      if (e.key === 'Escape') {
+    if (prevPathnameRef.current !== pathname) {
+      prevPathnameRef.current = pathname;
+      if (mobileOpenRef.current) {
+        suppressCloseFocusRestoreRef.current = true;
         closeMobileNav();
       }
     }
-    document.addEventListener('keydown', handleKeyDown);
-    return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [mobileOpen]);
+  }, [pathname]);
 
   return (
     <WorkspaceProvider value={workspace}>
@@ -87,40 +99,62 @@ export function WorkspaceShell({
         </div>
 
         {/* Mobile slide-over drawer (<768px) */}
-        {mobileOpen && (
-          <>
-            <div
-              className="fixed inset-0 z-30 bg-black/40 md:hidden"
-              aria-hidden="true"
-              onClick={closeMobileNav}
-            />
-            <div
-              role="dialog"
-              aria-modal="true"
-              aria-label="Workspace navigation"
+        <Dialog.Root
+          open={mobileOpen}
+          onOpenChange={(open) => {
+            if (open) {
+              openMobileNav();
+            } else {
+              closeMobileNav();
+            }
+          }}
+        >
+          <Dialog.Portal>
+            <Dialog.Overlay className="fixed inset-0 z-30 bg-black/40 md:hidden" />
+            <Dialog.Content
+              id={MOBILE_NAV_DRAWER_ID}
               className="fixed inset-y-0 left-0 z-40 flex w-[260px] max-w-[85vw] md:hidden"
               style={{ background: 'var(--bg-secondary)' }}
+              onCloseAutoFocus={(event) => {
+                const trigger = consumeMobileNavTrigger();
+                if (suppressCloseFocusRestoreRef.current) {
+                  suppressCloseFocusRestoreRef.current = false;
+                  event.preventDefault();
+                  return;
+                }
+                if (trigger && trigger.isConnected) {
+                  event.preventDefault();
+                  trigger.focus();
+                }
+              }}
             >
+              <Dialog.Title className="sr-only">
+                Workspace navigation
+              </Dialog.Title>
+              <Dialog.Description className="sr-only">
+                Browse workspace spaces and pages
+              </Dialog.Description>
               <Sidebar
                 initialWorkspace={workspace}
                 forceExpanded
                 renderSearchDialog={false}
               />
-              <button
-                type="button"
-                onClick={closeMobileNav}
-                aria-label="Close navigation"
-                className="absolute right-2 top-3 flex h-7 w-7 items-center justify-center rounded-md"
-                style={{
-                  color: 'var(--text-tertiary)',
-                  background: 'transparent',
-                }}
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-          </>
-        )}
+              <Dialog.Close asChild>
+                <button
+                  type="button"
+                  aria-label="Close navigation"
+                  className="absolute right-2 top-3 flex h-7 w-7 items-center justify-center rounded-md"
+                  style={{
+                    color: 'var(--text-tertiary)',
+                    background: 'transparent',
+                  }}
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </Dialog.Close>
+            </Dialog.Content>
+          </Dialog.Portal>
+        </Dialog.Root>
 
         {/* Main content column */}
         <div className="flex flex-1 min-w-0 flex-col overflow-hidden bg-[var(--bg-primary)]">
@@ -135,7 +169,9 @@ export function WorkspaceShell({
               <button
                 type="button"
                 aria-label="Open navigation"
-                onClick={openMobileNav}
+                aria-expanded={mobileOpen}
+                aria-controls={MOBILE_NAV_DRAWER_ID}
+                onClick={(e) => openMobileNav(e.currentTarget)}
                 className="flex h-8 w-8 items-center justify-center rounded-md"
                 style={{
                   color: 'var(--text-secondary)',

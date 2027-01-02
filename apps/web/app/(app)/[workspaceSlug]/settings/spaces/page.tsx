@@ -17,6 +17,7 @@ import { cn } from '@/lib/cn';
 import { formatTrpcError } from '@/lib/format-error';
 import { spaceColor } from '@/lib/space-color';
 import { useDocumentTitle } from '@/lib/use-document-title';
+import { ConfirmAction } from '@/components/ui/confirm-action';
 import { QueryErrorState } from '@/components/ui/query-error-state';
 import {
   AdminOnlyNotice,
@@ -501,7 +502,6 @@ function SpaceEditCard({
   const [visibility, setVisibility] = useState<'open' | 'private'>(
     space.visibility === 'private' ? 'private' : 'open'
   );
-  const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
   const utils = trpc.useUtils();
 
@@ -820,43 +820,33 @@ function SpaceEditCard({
             </button>
           </div>
 
-          {confirmingDelete ? (
-            <div className="flex flex-wrap items-center gap-2">
+          <ConfirmAction
+            trigger="Delete space"
+            triggerClassName="rounded-lg border border-[var(--danger-border)] px-4 py-2 text-sm font-medium text-[var(--danger-text)] transition-colors hover:bg-[var(--danger-bg-subtle)]"
+            containerClassName="flex flex-wrap items-center gap-2"
+            prompt={
               <span className="text-xs text-[var(--danger-text)]">
                 Permanently delete this space?
               </span>
-              <button
-                type="button"
-                onClick={() =>
-                  deleteSpace.mutate({ workspaceId, spaceId: space.id })
-                }
-                disabled={deleteSpace.isPending}
-                className="inline-flex items-center gap-1 rounded-lg bg-red-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-red-700 disabled:opacity-50"
-              >
+            }
+            confirmLabel={
+              <>
                 {deleteSpace.isPending ? (
                   <Loader2 className="h-3 w-3 animate-spin" />
                 ) : (
                   <Trash2 className="h-3 w-3" />
                 )}
                 Confirm delete
-              </button>
-              <button
-                type="button"
-                onClick={() => setConfirmingDelete(false)}
-                className="rounded-lg px-2.5 py-1.5 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-              >
-                Cancel
-              </button>
-            </div>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setConfirmingDelete(true)}
-              className="rounded-lg border border-[var(--danger-border)] px-4 py-2 text-sm font-medium text-[var(--danger-text)] transition-colors hover:bg-[var(--danger-bg-subtle)]"
-            >
-              Delete space
-            </button>
-          )}
+              </>
+            }
+            confirmClassName="inline-flex items-center gap-1 rounded-lg px-3 py-1.5"
+            cancelClassName="rounded-lg px-2.5 py-1.5"
+            groupAriaLabel={`Confirm deleting space ${space.name}`}
+            isPending={deleteSpace.isPending}
+            onConfirm={() =>
+              deleteSpace.mutateAsync({ workspaceId, spaceId: space.id })
+            }
+          />
         </div>
       </form>
     </div>
@@ -876,7 +866,6 @@ function SpaceMembersPanel({
   const [selectedRole, setSelectedRole] = useState<'viewer' | 'editor'>(
     'viewer'
   );
-  const [confirmRevokeId, setConfirmRevokeId] = useState<string | null>(null);
   const utils = trpc.useUtils();
 
   const {
@@ -902,7 +891,6 @@ function SpaceMembersPanel({
 
   const removeMember = trpc.space.removeMember.useMutation({
     onSuccess: () => {
-      setConfirmRevokeId(null);
       utils.space.listMembers.invalidate({ workspaceId, spaceId });
     },
   });
@@ -997,7 +985,6 @@ function SpaceMembersPanel({
         <ul className="mt-2 divide-y divide-[var(--border-weak)]">
           {spaceMembers.map((member) => {
             const label = member.name ?? member.email;
-            const isConfirming = confirmRevokeId === member.userId;
             return (
               <li
                 key={member.userId}
@@ -1031,41 +1018,24 @@ function SpaceMembersPanel({
                     <option value="viewer">Viewer (read &amp; comment)</option>
                     <option value="editor">Editor</option>
                   </select>
-                  {isConfirming ? (
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          removeMember.mutate({
-                            workspaceId,
-                            spaceId,
-                            userId: member.userId,
-                          })
-                        }
-                        disabled={removeMember.isPending}
-                        className="rounded bg-red-600 px-2 py-1 text-xs font-medium text-white hover:bg-red-700 disabled:opacity-50"
-                      >
-                        Confirm revoke?
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setConfirmRevokeId(null)}
-                        className="rounded px-2 py-1 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => setConfirmRevokeId(member.userId)}
-                      className="rounded p-1 text-[var(--text-tertiary)] hover:bg-[var(--bg-tertiary)] hover:text-[var(--text-danger)]"
-                      title="Revoke space access"
-                      aria-label={`Revoke space access for ${label}`}
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  )}
+                  <ConfirmAction
+                    trigger={<Trash2 className="h-3.5 w-3.5" />}
+                    triggerClassName="rounded p-1 text-[var(--text-tertiary)] hover:bg-[var(--bg-tertiary)] hover:text-[var(--text-danger)]"
+                    triggerTitle="Revoke space access"
+                    triggerAriaLabel={`Revoke space access for ${label}`}
+                    confirmLabel="Confirm revoke?"
+                    confirmClassName="rounded"
+                    cancelClassName="rounded"
+                    groupAriaLabel={`Confirm revoking space access for ${label}`}
+                    isPending={removeMember.isPending}
+                    onConfirm={() =>
+                      removeMember.mutateAsync({
+                        workspaceId,
+                        spaceId,
+                        userId: member.userId,
+                      })
+                    }
+                  />
                 </div>
               </li>
             );
