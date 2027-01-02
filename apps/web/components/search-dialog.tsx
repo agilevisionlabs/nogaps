@@ -147,6 +147,92 @@ export function filterEligibleMovePages({
   });
 }
 
+export interface KeyedActiveIndexState {
+  key: string;
+  index: number;
+}
+
+export function deriveSearchDebouncedQuery(
+  trimmedInput: string,
+  debouncedQueryState: string
+): string {
+  return trimmedInput ? debouncedQueryState : '';
+}
+
+export function buildSearchActiveIndexKey(
+  itemCount: number,
+  trimmedInput: string,
+  debouncedQuery: string
+): string {
+  return `${itemCount}\u0000${trimmedInput}\u0000${debouncedQuery}`;
+}
+
+export function deriveSearchActiveIndex(
+  state: KeyedActiveIndexState,
+  key: string
+): number {
+  return state.key === key ? state.index : 0;
+}
+
+export function stepSearchActiveIndex(
+  state: KeyedActiveIndexState,
+  key: string,
+  itemCount: number,
+  direction: 'next' | 'prev'
+): KeyedActiveIndexState {
+  if (itemCount <= 0) {
+    return { key, index: 0 };
+  }
+  const current = deriveSearchActiveIndex(state, key);
+  return {
+    key,
+    index:
+      direction === 'next'
+        ? current < itemCount - 1
+          ? current + 1
+          : 0
+        : current > 0
+          ? current - 1
+          : itemCount - 1,
+  };
+}
+
+export interface SearchDialogTransition {
+  open: boolean;
+  inputValue?: string;
+  debouncedQuery?: string;
+  activeIndexState?: KeyedActiveIndexState;
+  moveError: null;
+  mode?: PaletteMode;
+  context?: Record<string, unknown> | null;
+}
+
+export function getSearchDialogTransition(
+  nextOpen: boolean,
+  options?: {
+    mode?: PaletteMode;
+    context?: Record<string, unknown> | null;
+  }
+): SearchDialogTransition {
+  if (nextOpen) {
+    return {
+      open: true,
+      inputValue: '',
+      debouncedQuery: '',
+      activeIndexState: { key: '', index: 0 },
+      moveError: null,
+      ...(options?.mode !== undefined ? { mode: options.mode } : {}),
+      ...(options?.context !== undefined ? { context: options.context } : {}),
+    };
+  }
+  return {
+    open: false,
+    mode: 'search',
+    context: null,
+    moveError: null,
+  };
+}
+
 // ─── Component ──────────────────────────────────────────────────────────────
 
 export function SearchDialog({
@@ -157,8 +243,11 @@ export function SearchDialog({
   const [mode, setMode] = useState<PaletteMode>('search');
   const [context, setContext] = useState<Record<string, unknown> | null>(null);
   const [inputValue, setInputValue] = useState('');
-  const [debouncedQuery, setDebouncedQuery] = useState('');
-  const [activeIndex, setActiveIndex] = useState(0);
+  const [debouncedQueryState, setDebouncedQueryState] = useState('');
+  const [activeIndexState, setActiveIndexState] = useState<{
+    key: string;
+    index: number;
+  }>({ key: '', index: 0 });
   const [moveError, setMoveError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -175,37 +264,56 @@ export function SearchDialog({
   // ── Debounce search input ───────────────────────────────────────────────
 
   const trimmedInput = inputValue.trim();
+  const debouncedQuery = trimmedInput ? debouncedQueryState : '';
+
+  const handleInputChange = useCallback((nextValue: string) => {
+    setInputValue(nextValue);
+    if (!nextValue.trim()) {
+      setDebouncedQueryState('');
+    }
+  }, []);
 
   useEffect(() => {
     if (!trimmedInput) {
-      setDebouncedQuery('');
       return;
     }
     const timer = setTimeout(() => {
-      setDebouncedQuery(trimmedInput);
+      setDebouncedQueryState(trimmedInput);
     }, 300);
     return () => clearTimeout(timer);
   }, [trimmedInput]);
 
   // ── Reset state when dialog opens / closes ──────────────────────────────
 
-  useEffect(() => {
-    if (open) {
-      setInputValue('');
-      setDebouncedQuery('');
-      setActiveIndex(0);
-      setMoveError(null);
-    }
-  }, [open]);
-
-  // Reset mode when dialog closes
-  useEffect(() => {
-    if (!open) {
-      setMode('search');
-      setContext(null);
-      setMoveError(null);
-    }
-  }, [open]);
+  const handleOpenChange = useCallback(
+    (
+      nextOpen: boolean,
+      options?: {
+        mode?: PaletteMode;
+        context?: Record<string, unknown> | null;
+      }
+    ) => {
+      const next = getSearchDialogTransition(nextOpen, options);
+      setOpen(next.open);
+      if (next.inputValue !== undefined) {
+        setInputValue(next.inputValue);
+      }
+      if (next.debouncedQuery !== undefined) {
+        setDebouncedQueryState(next.debouncedQuery);
+      }
+      if (next.activeIndexState !== undefined) {
+        setActiveIndexState(next.activeIndexState);
+      }
+      setMoveError(next.moveError);
+      if (next.mode !== undefined) {
+        setMode(next.mode);
+      }
+      if (next.context !== undefined) {
+        setContext(next.context);
+      }
+    },
+    []
+  );
 
   // ── Global Cmd+K / Ctrl+K ──────────────────────────────────────────────
 
@@ -214,25 +322,26 @@ export function SearchDialog({
       if (e.defaultPrevented) return;
       if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
         e.preventDefault();
-        setOpen((prev) => !prev);
+        handleOpenChange(!open);
       }
     }
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
-  }, []);
+  }, [open, handleOpenChange]);
 
   // ── Custom event listener for programmatic open ─────────────────────────
 
   useEffect(() => {
     function handleOpen(e: Event) {
       const detail = (e as CustomEvent<CommandPaletteEventDetail>).detail;
-      setOpen(true);
-      if (detail?.mode) setMode(detail.mode);
-      if (detail?.context) setContext(detail.context);
+      handleOpenChange(true, {
+        mode: detail?.mode ?? 'search',
+        context: detail?.context ?? null,
+      });
     }
     window.addEventListener('open-command-palette', handleOpen);
     return () => window.removeEventListener('open-command-palette', handleOpen);
-  }, []);
+  }, [handleOpenChange]);
 
   // ── Validation & queries ────────────────────────────────────────────────
 
@@ -304,7 +413,7 @@ export function SearchDialog({
           const withoutExt = updated.filePath.replace(/\.md$/, '');
           router.replace(`/${workspaceSlug}/${withoutExt}`);
         }
-        setOpen(false);
+        handleOpenChange(false);
       },
       onError: (err) => {
         setMoveError(formatTrpcError(err, 'Failed to move page'));
@@ -421,9 +530,9 @@ export function SearchDialog({
 
   // ── Reset active index when results change ──────────────────────────────
 
-  useEffect(() => {
-    setActiveIndex(0);
-  }, [flatItems.length, trimmedInput, debouncedQuery]);
+  const activeIndexKey = `${flatItems.length}\u0000${trimmedInput}\u0000${debouncedQuery}`;
+  const activeIndex =
+    activeIndexState.key === activeIndexKey ? activeIndexState.index : 0;
 
   // ── Navigation / move helpers ───────────────────────────────────────────
 
@@ -433,7 +542,7 @@ export function SearchDialog({
         const pageId =
           typeof context?.pageId === 'string' ? context.pageId : null;
         if (!pageId) {
-          setOpen(false);
+          handleOpenChange(false);
           return;
         }
         setMoveError(null);
@@ -466,9 +575,17 @@ export function SearchDialog({
         const withoutExt = item.filePath.replace(/\.md$/, '');
         router.push(`/${workspaceSlug}/${withoutExt}`);
       }
-      setOpen(false);
+      handleOpenChange(false);
     },
-    [mode, context, movePage, workspaceId, router, workspaceSlug]
+    [
+      mode,
+      context,
+      movePage,
+      workspaceId,
+      router,
+      workspaceSlug,
+      handleOpenChange,
+    ]
   );
 
   // ── Keyboard navigation ─────────────────────────────────────────────────
@@ -479,10 +596,14 @@ export function SearchDialog({
 
       if (e.key === 'ArrowDown') {
         e.preventDefault();
-        setActiveIndex((prev) => (prev < flatItems.length - 1 ? prev + 1 : 0));
+        setActiveIndexState((prev) =>
+          stepSearchActiveIndex(prev, activeIndexKey, flatItems.length, 'next')
+        );
       } else if (e.key === 'ArrowUp') {
         e.preventDefault();
-        setActiveIndex((prev) => (prev > 0 ? prev - 1 : flatItems.length - 1));
+        setActiveIndexState((prev) =>
+          stepSearchActiveIndex(prev, activeIndexKey, flatItems.length, 'prev')
+        );
       } else if (e.key === 'Enter') {
         e.preventDefault();
         const selected = flatItems[activeIndex] ?? flatItems[0];
@@ -491,7 +612,7 @@ export function SearchDialog({
         }
       }
     },
-    [flatItems, activeIndex, selectItem]
+    [flatItems, activeIndex, activeIndexKey, selectItem]
   );
 
   // ── Scroll active item into view ────────────────────────────────────────
@@ -536,7 +657,7 @@ export function SearchDialog({
   // ── Render ──────────────────────────────────────────────────────────────
 
   return (
-    <Dialog.Root open={open} onOpenChange={setOpen}>
+    <Dialog.Root open={open} onOpenChange={handleOpenChange}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-50 bg-black/50" />
         <Dialog.Content
@@ -596,7 +717,7 @@ export function SearchDialog({
               type="text"
               maxLength={MAX_SEARCH_QUERY_LENGTH}
               value={inputValue}
-              onChange={(e) => setInputValue(e.target.value)}
+              onChange={(e) => handleInputChange(e.target.value)}
               onKeyDown={handleInputKeyDown}
               placeholder={
                 mode === 'move'
@@ -683,7 +804,12 @@ export function SearchDialog({
                           icon: space.icon,
                         })
                       }
-                      onHover={() => setActiveIndex(flatIdx)}
+                      onHover={() =>
+                        setActiveIndexState({
+                          key: activeIndexKey,
+                          index: flatIdx,
+                        })
+                      }
                     />
                   );
                 })}
@@ -742,7 +868,12 @@ export function SearchDialog({
                               icon: space.icon,
                             })
                           }
-                          onHover={() => setActiveIndex(flatIdx)}
+                          onHover={() =>
+                            setActiveIndexState({
+                              key: activeIndexKey,
+                              index: flatIdx,
+                            })
+                          }
                         />
                       );
                     })}
@@ -762,7 +893,12 @@ export function SearchDialog({
                           <button
                             type="button"
                             onClick={() => selectItem(pageItem)}
-                            onMouseEnter={() => setActiveIndex(flatIdx)}
+                            onMouseEnter={() =>
+                              setActiveIndexState({
+                                key: activeIndexKey,
+                                index: flatIdx,
+                              })
+                            }
                             className="flex w-full items-center gap-3 px-4 py-2.5 text-left transition-colors"
                             style={
                               activeIndex === flatIdx
@@ -871,7 +1007,12 @@ export function SearchDialog({
                 onClick={() =>
                   selectItem({ kind: 'view-all', query: trimmedInput })
                 }
-                onMouseEnter={() => setActiveIndex(viewAllIndex)}
+                onMouseEnter={() =>
+                  setActiveIndexState({
+                    key: activeIndexKey,
+                    index: viewAllIndex,
+                  })
+                }
                 className="flex w-full items-center gap-3 px-4 py-2.5 text-left text-sm transition-colors"
                 style={
                   activeIndex === viewAllIndex

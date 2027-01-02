@@ -168,3 +168,25 @@ export function clampPointOverlayPosition(
     top: clamp(point.top, margin, maxTop),
   };
 }
+
+export function clampSlashIndex(
+  selectedIndex: number,
+  commandCount: number
+): number {
+  if (commandCount <= 0 || selectedIndex < 0 || selectedIndex >= commandCount) {
+    return 0;
+  }
+  return selectedIndex;
+}
+
+export function stepSlashIndex(
+  currentIndex: number,
+  commandCount: number,
+  direction: 'next' | 'prev'
+): number {
+  if (commandCount <= 0) return 0;
+  const clamped = clampSlashIndex(currentIndex, commandCount);
+  return direction === 'next'
+    ? (clamped + 1) % commandCount
+    : (clamped - 1 + commandCount) % commandCount;
+}
