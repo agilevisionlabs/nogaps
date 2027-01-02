@@ -665,10 +665,10 @@ function InvitePeopleSection({
                 Replacing it will generate a new invite link and attach this
                 page&apos;s access level, or manage invitations in{' '}
                 <Link
-                  href={`/${workspaceSlug}/settings`}
+                  href={`/${workspaceSlug}/settings/members`}
                   className="underline hover:opacity-80"
                 >
-                  workspace settings
+                  members settings
                 </Link>
                 .
               </p>
