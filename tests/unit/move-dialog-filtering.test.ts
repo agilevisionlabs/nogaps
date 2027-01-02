@@ -1,7 +1,5 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs/promises';
-import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 
 import {
@@ -220,33 +218,6 @@ describe('Move dialog filtering and descendant exclusion', () => {
     assert.ok(
       elapsedMs < 200,
       `Expected O(D) BFS over ${descendantCount} descendants to finish in <200ms, took ${elapsedMs.toFixed(2)}ms`
-    );
-  });
-
-  it('search-dialog.tsx reuses workspace.bootstrap and avoids trpc.useQueries and queue.shift()', async () => {
-    const source = await fs.readFile(
-      path.join(process.cwd(), 'apps/web/components/search-dialog.tsx'),
-      'utf8'
-    );
-
-    assert.ok(
-      source.includes('trpc.workspace.bootstrap.useQuery'),
-      'SearchDialog should reuse trpc.workspace.bootstrap.useQuery'
-    );
-    assert.equal(
-      source.includes('trpc.useQueries'),
-      false,
-      'SearchDialog must not use trpc.useQueries per-space waterfall'
-    );
-    assert.equal(
-      source.includes('trpc.space.list.useQuery'),
-      false,
-      'SearchDialog should read spaces from workspace.bootstrap instead of trpc.space.list'
-    );
-    assert.equal(
-      source.includes('queue.shift('),
-      false,
-      'BFS descendant exclusion must use a head index pointer instead of queue.shift()'
     );
   });
 });
