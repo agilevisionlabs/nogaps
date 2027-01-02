@@ -2,7 +2,7 @@ import { randomBytes, randomUUID, createHmac } from 'node:crypto';
 import { and, desc, eq, sql } from 'drizzle-orm';
 import { fetch as undiciFetch } from 'undici';
 import type { Database } from '@nogaps/db';
-import { adminDb } from '@nogaps/db';
+import { adminDb, withWorkspace } from '@nogaps/db';
 import { webhookEndpoints, webhookDeliveries } from '@nogaps/db';
 import { encryptSecret, decryptSecret } from '../lib/secret-box';
 import {
@@ -38,15 +38,12 @@ export function decryptWebhookSigningSecret(
   }
 }
 
-export async function createWebhookEndpoint(
-  db: Database,
-  params: {
-    workspaceId: string;
-    url: string;
-    events: WebhookEventType[];
-    description?: string;
-  }
-): Promise<{ id: string; signingSecret: string }> {
+export async function createWebhookEndpoint(params: {
+  workspaceId: string;
+  url: string;
+  events: WebhookEventType[];
+  description?: string;
+}): Promise<{ id: string; signingSecret: string }> {
   await validateWebhookTargetUrl(params.url);
 
   const invalidEvents = params.events.filter(
@@ -56,37 +53,39 @@ export async function createWebhookEndpoint(
     throw new Error(`Invalid event types: ${invalidEvents.join(', ')}`);
   }
 
-  const existing = await db
-    .select({ count: sql<number>`count(*)` })
-    .from(webhookEndpoints)
-    .where(eq(webhookEndpoints.workspaceId, params.workspaceId));
+  return withWorkspace(params.workspaceId, async (db) => {
+    const existing = await db
+      .select({ count: sql<number>`count(*)` })
+      .from(webhookEndpoints)
+      .where(eq(webhookEndpoints.workspaceId, params.workspaceId));
 
-  if (existing[0].count >= MAX_ENDPOINTS_PER_WORKSPACE) {
-    throw new Error(
-      `Maximum of ${MAX_ENDPOINTS_PER_WORKSPACE} webhook endpoints reached`
+    if (existing[0].count >= MAX_ENDPOINTS_PER_WORKSPACE) {
+      throw new Error(
+        `Maximum of ${MAX_ENDPOINTS_PER_WORKSPACE} webhook endpoints reached`
+      );
+    }
+
+    const endpointId = randomUUID();
+    const signingSecret = generateSigningSecret();
+    const encryptedSecret = encryptSecret(
+      signingSecret,
+      `${params.workspaceId}:${endpointId}`
     );
-  }
 
-  const endpointId = randomUUID();
-  const signingSecret = generateSigningSecret();
-  const encryptedSecret = encryptSecret(
-    signingSecret,
-    `${params.workspaceId}:${endpointId}`
-  );
+    const [inserted] = await db
+      .insert(webhookEndpoints)
+      .values({
+        id: endpointId,
+        workspaceId: params.workspaceId,
+        url: params.url,
+        signingSecret: encryptedSecret,
+        events: params.events,
+        description: params.description ?? '',
+      })
+      .returning({ id: webhookEndpoints.id });
 
-  const [inserted] = await db
-    .insert(webhookEndpoints)
-    .values({
-      id: endpointId,
-      workspaceId: params.workspaceId,
-      url: params.url,
-      signingSecret: encryptedSecret,
-      events: params.events,
-      description: params.description ?? '',
-    })
-    .returning({ id: webhookEndpoints.id });
-
-  return { id: inserted.id, signingSecret };
+    return { id: inserted.id, signingSecret };
+  });
 }
 
 export async function listWebhookEndpoints(db: Database, workspaceId: string) {
@@ -106,7 +105,6 @@ export async function listWebhookEndpoints(db: Database, workspaceId: string) {
 }
 
 export async function updateWebhookEndpoint(
-  db: Database,
   workspaceId: string,
   id: string,
   updates: {
@@ -137,18 +135,20 @@ export async function updateWebhookEndpoint(
     setValues.description = updates.description;
   if (updates.enabled !== undefined) setValues.enabled = updates.enabled;
 
-  const updated = await db
-    .update(webhookEndpoints)
-    .set(setValues)
-    .where(
-      and(
-        eq(webhookEndpoints.id, id),
-        eq(webhookEndpoints.workspaceId, workspaceId)
+  return withWorkspace(workspaceId, async (db) => {
+    const updated = await db
+      .update(webhookEndpoints)
+      .set(setValues)
+      .where(
+        and(
+          eq(webhookEndpoints.id, id),
+          eq(webhookEndpoints.workspaceId, workspaceId)
+        )
       )
-    )
-    .returning({ id: webhookEndpoints.id });
+      .returning({ id: webhookEndpoints.id });
 
-  return updated.length > 0;
+    return updated.length > 0;
+  });
 }
 
 export async function deleteWebhookEndpoint(

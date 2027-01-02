@@ -3,7 +3,12 @@ import 'server-only';
 import { eq, and, isNull, isNotNull, ne, or, gt, asc, sql } from 'drizzle-orm';
 
 import { adminDb, withWorkspace, type Database } from '@nogaps/db';
-import { shareLinks, pages, workspaces } from '@nogaps/db';
+import {
+  shareLinks,
+  pages,
+  PAGE_METADATA_COLUMNS,
+  workspaces,
+} from '@nogaps/db';
 import { parsePage, renderMarkdown } from '@nogaps/markdown';
 
 import { signAttachmentShareToken } from './attachment-share-token';
@@ -228,7 +233,7 @@ async function renderLinkPageOk(
 
   const loaded = await runWithWorkspace(workspace.id, async (db) => {
     const [found] = await db
-      .select()
+      .select(PAGE_METADATA_COLUMNS)
       .from(pages)
       .where(
         and(

@@ -9,7 +9,9 @@ import {
   useRef,
   useCallback,
   useMemo,
+  type RefObject,
 } from 'react';
+import { createPortal } from 'react-dom';
 import { useParams, useSearchParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { trpc } from '@/lib/trpc';
@@ -25,6 +27,10 @@ import {
 } from '@/components/editor/milkdown-editor';
 import { charCount, wordCount } from '@/components/editor/text-metrics';
 import {
+  subscribeLiveContentUpdates,
+  type LiveContentSource,
+} from '@/components/editor/live-content-source';
+import {
   DEFAULT_EDITOR_FORMATTING_STATE,
   areFormattingStatesEqual,
   type ActiveBlockType,
@@ -35,6 +41,7 @@ import type {
   CollabPeer,
 } from '@/components/editor/collab-provider';
 import { sanitizeLinkHref } from '@/components/editor/markdown-input-rules';
+import { resolveFromPage, stripPageLinkQuery } from '@/lib/portable-paths';
 import { FormField } from '@/components/ui/form-field';
 import { ErrorBoundary } from '@/components/ui/error-boundary';
 import { QueryErrorState } from '@/components/ui/query-error-state';
@@ -44,6 +51,13 @@ import {
   List,
   ListOrdered,
   Link2,
+  Unlink,
+  ExternalLink,
+  Code,
+  Braces,
+  Table2,
+  Image as ImageIcon,
+  FileText,
   Quote,
   ChevronDown,
   Check,
@@ -66,16 +80,22 @@ import {
 import {
   toggleStrongCommand,
   toggleEmphasisCommand,
+  toggleInlineCodeCommand,
   wrapInHeadingCommand,
   wrapInBulletListCommand,
   wrapInOrderedListCommand,
+  liftListItemCommand,
   createCodeBlockCommand,
   wrapInBlockquoteCommand,
   insertHrCommand,
   toggleLinkCommand,
+  updateLinkCommand,
   turnIntoTextCommand,
 } from '@milkdown/preset-commonmark';
-import { toggleStrikethroughCommand } from '@milkdown/preset-gfm';
+import {
+  insertTableCommand,
+  toggleStrikethroughCommand,
+} from '@milkdown/preset-gfm';
 import { lift } from '@milkdown/prose/commands';
 
 async function copyTextToClipboard(text: string): Promise<boolean> {
@@ -159,11 +179,13 @@ const fmtBarStyle: React.CSSProperties = {
   background: 'var(--bg-primary)',
   zIndex: 9,
   display: 'flex',
-  flexWrap: 'wrap',
+  flexWrap: 'nowrap',
   alignItems: 'center',
   gap: 2,
   padding: '5px 16px',
   minHeight: 38,
+  overflowX: 'auto',
+  scrollbarWidth: 'none',
 };
 
 const tabBarStyle: React.CSSProperties = {
@@ -278,13 +300,7 @@ function PageViewContent() {
   const [historyResetNonce, setHistoryResetNonce] = useState(0);
   const [restoredDismissed, setRestoredDismissed] = useState(false);
   const [localRestoredNotice, setLocalRestoredNotice] = useState(false);
-  const [liveContentState, setLiveContentState] = useState<{
-    key: string;
-    content: string;
-  } | null>(null);
-  const contentSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
-    null
-  );
+  const liveContentSourceRef = useRef<LiveContentSource | null>(null);
 
   const liveTitle =
     liveTitleState?.forPath === filePath ? liveTitleState.title : null;
@@ -293,31 +309,6 @@ function PageViewContent() {
   const showRestoredNotice =
     (isRestoredParam && !restoredDismissed) || localRestoredNotice;
   const editorKey = `${page?.id ?? ''}:${restoreNonce}`;
-  const liveContent =
-    liveContentState?.key === editorKey
-      ? liveContentState.content
-      : (page?.content ?? '');
-
-  useEffect(() => {
-    return () => {
-      if (contentSyncTimerRef.current) {
-        clearTimeout(contentSyncTimerRef.current);
-      }
-    };
-  }, []);
-
-  const handleContentChange = useCallback(
-    (nextContent: string) => {
-      if (contentSyncTimerRef.current) {
-        clearTimeout(contentSyncTimerRef.current);
-      }
-      contentSyncTimerRef.current = setTimeout(() => {
-        contentSyncTimerRef.current = null;
-        setLiveContentState({ key: editorKey, content: nextContent });
-      }, 250);
-    },
-    [editorKey]
-  );
 
   const setLiveTitle = useCallback(
     (nextTitle: string) => {
@@ -588,7 +579,7 @@ function PageViewContent() {
             onDocReset={handleDocReset}
             onTitleChange={setLiveTitle}
             onFilePathChange={setLiveFilePath}
-            onContentChange={handleContentChange}
+            liveContentSourceRef={liveContentSourceRef}
           />
         </div>
 
@@ -638,7 +629,9 @@ function PageViewContent() {
                     requestedFilePath={filePath}
                     basePath={basePath}
                     canEdit={page.canEdit}
-                    liveContent={liveContent}
+                    initialContent={page.content}
+                    editorKey={editorKey}
+                    liveContentSourceRef={liveContentSourceRef}
                     onRestored={handleRestored}
                     onClose={handleClosePanel}
                   />
@@ -907,57 +900,257 @@ function FmtBtn({
 
 const BLOCK_TYPE_LABELS: Record<ActiveBlockType, string> = {
   body: 'Body',
+  h1: 'Heading 1',
   h2: 'Heading 2',
   h3: 'Heading 3',
   code_block: 'Code block',
 };
 
 const BLOCK_TYPE_ITEMS: Array<{
-  value: 'body' | 'h2' | 'h3';
+  value: 'body' | 'h1' | 'h2' | 'h3';
   label: string;
+  macShortcut: string;
+  winShortcut: string;
   run: (editor: Editor) => void;
 }> = [
   {
     value: 'body',
     label: 'Body',
+    macShortcut: '⌘⌥0',
+    winShortcut: 'Ctrl+Alt+0',
     run: (editor) => callCmd(editor, turnIntoTextCommand),
+  },
+  {
+    value: 'h1',
+    label: 'Heading 1',
+    macShortcut: '⌘⌥1',
+    winShortcut: 'Ctrl+Alt+1',
+    run: (editor) => callCmd(editor, wrapInHeadingCommand, 1),
   },
   {
     value: 'h2',
     label: 'Heading 2',
+    macShortcut: '⌘⌥2',
+    winShortcut: 'Ctrl+Alt+2',
     run: (editor) => callCmd(editor, wrapInHeadingCommand, 2),
   },
   {
     value: 'h3',
     label: 'Heading 3',
+    macShortcut: '⌘⌥3',
+    winShortcut: 'Ctrl+Alt+3',
     run: (editor) => callCmd(editor, wrapInHeadingCommand, 3),
   },
 ];
 
+function toggleListType(
+  editor: Editor,
+  listTypeName: 'bullet_list' | 'ordered_list'
+) {
+  editor.action((ctx) => {
+    const view = ctx.get(editorViewCtx);
+    const { $from } = view.state.selection;
+    let activeListName: 'bullet_list' | 'ordered_list' | null = null;
+    let activeListDepth = -1;
+
+    for (let d = $from.depth; d > 0; d -= 1) {
+      const name = $from.node(d).type.name;
+      if (name === 'bullet_list' || name === 'ordered_list') {
+        activeListName = name;
+        activeListDepth = d;
+        break;
+      }
+    }
+
+    if (activeListName === listTypeName) {
+      const lifted = ctx.get(commandsCtx).call(liftListItemCommand.key);
+      if (!lifted) {
+        lift(view.state, view.dispatch);
+      }
+    } else if (activeListName !== null && activeListDepth > 0) {
+      const targetType = view.state.schema.nodes[listTypeName];
+      if (targetType) {
+        const listPos = $from.before(activeListDepth);
+        view.dispatch(view.state.tr.setNodeMarkup(listPos, targetType));
+      }
+    } else {
+      ctx
+        .get(commandsCtx)
+        .call(
+          listTypeName === 'bullet_list'
+            ? wrapInBulletListCommand.key
+            : wrapInOrderedListCommand.key
+        );
+    }
+    view.focus();
+  });
+}
+
+function removeActiveLink(editor: Editor) {
+  editor.action((ctx) => {
+    const view = ctx.get(editorViewCtx);
+    const { state } = view;
+    const linkType = state.schema.marks.link;
+    if (!linkType) {
+      view.focus();
+      return;
+    }
+
+    const { selection } = state;
+    let tr = state.tr;
+
+    if (selection.empty) {
+      const { $from } = selection;
+      const parent = $from.parent;
+      const parentStart = $from.start();
+      const offset = $from.parentOffset;
+
+      let targetHref: string | null = null;
+      let childIndex = -1;
+      let runningOffset = 0;
+
+      for (let i = 0; i < parent.childCount; i += 1) {
+        const child = parent.child(i);
+        const childEnd = runningOffset + child.nodeSize;
+        const containsOffset =
+          (offset >= runningOffset && offset < childEnd) ||
+          (offset === childEnd && offset > 0);
+        if (containsOffset) {
+          const mark = linkType.isInSet(child.marks);
+          if (mark) {
+            targetHref =
+              typeof mark.attrs?.href === 'string' ? mark.attrs.href : '';
+            childIndex = i;
+            if (offset < childEnd) break;
+          }
+        }
+        runningOffset = childEnd;
+      }
+
+      if (childIndex >= 0 && targetHref !== null) {
+        let startIndex = childIndex;
+        while (startIndex > 0) {
+          const prevMark = linkType.isInSet(parent.child(startIndex - 1).marks);
+          if (!prevMark || (prevMark.attrs?.href ?? '') !== targetHref) break;
+          startIndex -= 1;
+        }
+        let endIndex = childIndex;
+        while (endIndex + 1 < parent.childCount) {
+          const nextMark = linkType.isInSet(parent.child(endIndex + 1).marks);
+          if (!nextMark || (nextMark.attrs?.href ?? '') !== targetHref) break;
+          endIndex += 1;
+        }
+
+        let rangeStart = parentStart;
+        for (let i = 0; i < startIndex; i += 1) {
+          rangeStart += parent.child(i).nodeSize;
+        }
+        let rangeEnd = rangeStart;
+        for (let i = startIndex; i <= endIndex; i += 1) {
+          rangeEnd += parent.child(i).nodeSize;
+        }
+        tr = tr.removeMark(rangeStart, rangeEnd, linkType);
+      }
+      tr = tr.removeStoredMark(linkType);
+    } else {
+      tr = tr
+        .removeMark(selection.from, selection.to, linkType)
+        .removeStoredMark(linkType);
+    }
+
+    view.dispatch(tr);
+    view.focus();
+  });
+}
+
 const FormatToolbar = memo(function FormatToolbar({
   formattingState,
   onCommand,
+  onOpenLink,
+  onInsertImage,
+  onInsertPageLink,
+  openLinkPopoverNonce,
 }: {
   formattingState: EditorFormattingState;
   onCommand: (fn: (editor: Editor) => void) => void;
+  onOpenLink: (href: string) => void;
+  onInsertImage: () => void;
+  onInsertPageLink: () => void;
+  openLinkPopoverNonce: number;
 }) {
+  const [isMac, setIsMac] = useState(false);
   const [blockMenuOpen, setBlockMenuOpen] = useState(false);
+  const [insertMenuOpen, setInsertMenuOpen] = useState(false);
   const [linkPopoverOpen, setLinkPopoverOpen] = useState(false);
+  const [linkPopoverPos, setLinkPopoverPos] = useState<{
+    top: number;
+    left: number;
+  } | null>(null);
   const [linkUrl, setLinkUrl] = useState('');
   const [linkError, setLinkError] = useState<string | null>(null);
   const restoreEditorFocusRef = useRef(false);
-  const linkPopoverRef = useRef<HTMLDivElement | null>(null);
+  const linkTriggerWrapRef = useRef<HTMLDivElement | null>(null);
+  const linkPopoverContentRef = useRef<HTMLFormElement | null>(null);
   const linkInputRef = useRef<HTMLInputElement | null>(null);
+  const lastLinkPopoverNonceRef = useRef(openLinkPopoverNonce);
   const activeBlockLabel = BLOCK_TYPE_LABELS[formattingState.blockType];
+  const isEditingLink = formattingState.link;
+
+  useEffect(() => {
+    setIsMac(
+      /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent)
+    );
+  }, []);
+
+  const tip = useCallback(
+    (label: string, macShortcut?: string, winShortcut?: string) => {
+      if (!macShortcut || !winShortcut) return label;
+      return `${label} (${isMac ? macShortcut : winShortcut})`;
+    },
+    [isMac]
+  );
+
+  const computeLinkPopoverPos = useCallback(() => {
+    const triggerEl = linkTriggerWrapRef.current;
+    if (!triggerEl) return null;
+    const rect = triggerEl.getBoundingClientRect();
+    const popoverWidth = Math.min(320, window.innerWidth - 32);
+    const left = Math.max(
+      16,
+      Math.min(rect.left, window.innerWidth - popoverWidth - 16)
+    );
+    return {
+      top: rect.bottom + 6,
+      left,
+    };
+  }, []);
+
+  const openLinkPopover = useCallback(() => {
+    setLinkError(null);
+    setLinkUrl(formattingState.link ? (formattingState.linkHref ?? '') : '');
+    setLinkPopoverPos(computeLinkPopoverPos());
+    setLinkPopoverOpen(true);
+  }, [computeLinkPopoverPos, formattingState.link, formattingState.linkHref]);
+
+  useEffect(() => {
+    if (openLinkPopoverNonce === lastLinkPopoverNonceRef.current) return;
+    lastLinkPopoverNonceRef.current = openLinkPopoverNonce;
+    openLinkPopover();
+  }, [openLinkPopoverNonce, openLinkPopover]);
 
   useEffect(() => {
     if (!linkPopoverOpen) return;
-    linkInputRef.current?.focus();
+    setLinkPopoverPos(computeLinkPopoverPos());
+    const rafId = window.requestAnimationFrame(() => {
+      linkInputRef.current?.focus();
+      linkInputRef.current?.select();
+    });
 
     const handleOutside = (event: MouseEvent) => {
+      const target = event.target as Node;
       if (
-        linkPopoverRef.current &&
-        !linkPopoverRef.current.contains(event.target as Node)
+        !linkTriggerWrapRef.current?.contains(target) &&
+        !linkPopoverContentRef.current?.contains(target)
       ) {
         setLinkPopoverOpen(false);
         setLinkError(null);
@@ -967,15 +1160,30 @@ const FormatToolbar = memo(function FormatToolbar({
       if (event.key === 'Escape') {
         setLinkPopoverOpen(false);
         setLinkError(null);
+        onCommand((editor) => {
+          try {
+            editor.action((ctx) => ctx.get(editorViewCtx).focus());
+          } catch {
+            // Ignore
+          }
+        });
       }
+    };
+    const handleReposition = () => {
+      setLinkPopoverPos(computeLinkPopoverPos());
     };
     document.addEventListener('mousedown', handleOutside);
     document.addEventListener('keydown', handleEsc);
+    window.addEventListener('resize', handleReposition);
+    window.addEventListener('scroll', handleReposition, true);
     return () => {
+      window.cancelAnimationFrame(rafId);
       document.removeEventListener('mousedown', handleOutside);
       document.removeEventListener('keydown', handleEsc);
+      window.removeEventListener('resize', handleReposition);
+      window.removeEventListener('scroll', handleReposition, true);
     };
-  }, [linkPopoverOpen]);
+  }, [computeLinkPopoverPos, linkPopoverOpen, onCommand]);
 
   const handleLinkSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -985,16 +1193,43 @@ const FormatToolbar = memo(function FormatToolbar({
       return;
     }
     onCommand((editor) => {
-      callCmd(editor, toggleLinkCommand, { href: safeHref });
-      try {
-        editor.action((ctx) => ctx.get(editorViewCtx).focus());
-      } catch {
-        // Ignore
-      }
+      editor.action((ctx) => {
+        const commands = ctx.get(commandsCtx);
+        const updated = isEditingLink
+          ? commands.call(updateLinkCommand.key, { href: safeHref })
+          : false;
+        if (!updated) {
+          commands.call(toggleLinkCommand.key, { href: safeHref });
+        }
+        try {
+          ctx.get(editorViewCtx).focus();
+        } catch {
+          // Ignore
+        }
+      });
     });
     setLinkUrl('');
     setLinkError(null);
     setLinkPopoverOpen(false);
+  };
+
+  const handleLinkRemove = () => {
+    onCommand((editor) => removeActiveLink(editor));
+    setLinkUrl('');
+    setLinkError(null);
+    setLinkPopoverOpen(false);
+  };
+
+  const handleLinkOpen = () => {
+    const candidate = linkUrl.trim() || formattingState.linkHref || '';
+    const safeHref = sanitizeLinkHref(candidate);
+    if (!safeHref) {
+      setLinkError('Enter a valid http(s), mailto, or relative URL');
+      return;
+    }
+    setLinkError(null);
+    setLinkPopoverOpen(false);
+    onOpenLink(safeHref);
   };
 
   return (
@@ -1010,6 +1245,7 @@ const FormatToolbar = memo(function FormatToolbar({
           <button
             type="button"
             aria-label="Block type"
+            title="Block type"
             style={{
               display: 'inline-flex',
               alignItems: 'center',
@@ -1023,6 +1259,7 @@ const FormatToolbar = memo(function FormatToolbar({
               borderRadius: 5,
               cursor: 'pointer',
               whiteSpace: 'nowrap',
+              flexShrink: 0,
               transition: 'background 120ms',
             }}
             className="hover:bg-[var(--bg-tertiary)]"
@@ -1058,7 +1295,7 @@ const FormatToolbar = memo(function FormatToolbar({
               }
             }}
             style={{
-              minWidth: 152,
+              minWidth: 180,
               background: 'var(--bg-primary)',
               border: '0.5px solid var(--border-mid)',
               borderRadius: 'var(--radius-lg)',
@@ -1081,7 +1318,7 @@ const FormatToolbar = memo(function FormatToolbar({
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'space-between',
-                    gap: 8,
+                    gap: 12,
                     fontSize: 13,
                     fontWeight: isSelected ? 500 : 400,
                     padding: '6px 10px',
@@ -1102,12 +1339,28 @@ const FormatToolbar = memo(function FormatToolbar({
                   }
                 >
                   <span>{item.label}</span>
-                  {isSelected && (
-                    <Check
-                      aria-hidden="true"
-                      style={{ width: 13, height: 13, flexShrink: 0 }}
-                    />
-                  )}
+                  <span
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 6,
+                    }}
+                  >
+                    <span
+                      style={{
+                        fontSize: 11,
+                        color: 'var(--text-tertiary)',
+                      }}
+                    >
+                      {isMac ? item.macShortcut : item.winShortcut}
+                    </span>
+                    {isSelected && (
+                      <Check
+                        aria-hidden="true"
+                        style={{ width: 13, height: 13, flexShrink: 0 }}
+                      />
+                    )}
+                  </span>
                 </DropdownMenu.Item>
               );
             })}
@@ -1118,9 +1371,10 @@ const FormatToolbar = memo(function FormatToolbar({
       <FmtSep />
 
       <FmtBtn
-        title="Bold"
+        title={tip('Bold', '⌘B', 'Ctrl+B')}
+        ariaLabel="Bold"
         active={formattingState.strong}
-        style={{ fontWeight: 'bold' }}
+        style={{ fontWeight: 'bold', flexShrink: 0 }}
         onClick={() =>
           onCommand((editor) => callCmd(editor, toggleStrongCommand))
         }
@@ -1128,9 +1382,10 @@ const FormatToolbar = memo(function FormatToolbar({
         B
       </FmtBtn>
       <FmtBtn
-        title="Italic"
+        title={tip('Italic', '⌘I', 'Ctrl+I')}
+        ariaLabel="Italic"
         active={formattingState.emphasis}
-        style={{ fontStyle: 'italic' }}
+        style={{ fontStyle: 'italic', flexShrink: 0 }}
         onClick={() =>
           onCommand((editor) => callCmd(editor, toggleEmphasisCommand))
         }
@@ -1138,32 +1393,48 @@ const FormatToolbar = memo(function FormatToolbar({
         I
       </FmtBtn>
       <FmtBtn
-        title="Strikethrough"
+        title={tip('Strikethrough', '⌘⌥X', 'Ctrl+Alt+X')}
+        ariaLabel="Strikethrough"
         active={formattingState.strike_through}
-        style={{ textDecoration: 'line-through' }}
+        style={{ textDecoration: 'line-through', flexShrink: 0 }}
         onClick={() =>
           onCommand((editor) => callCmd(editor, toggleStrikethroughCommand))
         }
       >
         S
       </FmtBtn>
+      <FmtBtn
+        title={tip('Inline code', '⌘E', 'Ctrl+E')}
+        ariaLabel="Inline code"
+        active={formattingState.inline_code}
+        style={{ flexShrink: 0 }}
+        onClick={() =>
+          onCommand((editor) => callCmd(editor, toggleInlineCodeCommand))
+        }
+      >
+        <Code style={{ width: 15, height: 15 }} />
+      </FmtBtn>
 
       <FmtSep />
 
       <FmtBtn
-        title="Bullet list"
+        title={tip('Bullet list', '⌘⌥8', 'Ctrl+Alt+8')}
+        ariaLabel="Bullet list"
         active={formattingState.bullet_list}
+        style={{ flexShrink: 0 }}
         onClick={() =>
-          onCommand((editor) => callCmd(editor, wrapInBulletListCommand))
+          onCommand((editor) => toggleListType(editor, 'bullet_list'))
         }
       >
         <List style={{ width: 15, height: 15 }} />
       </FmtBtn>
       <FmtBtn
-        title="Numbered list"
+        title={tip('Numbered list', '⌘⌥7', 'Ctrl+Alt+7')}
+        ariaLabel="Numbered list"
         active={formattingState.ordered_list}
+        style={{ flexShrink: 0 }}
         onClick={() =>
-          onCommand((editor) => callCmd(editor, wrapInOrderedListCommand))
+          onCommand((editor) => toggleListType(editor, 'ordered_list'))
         }
       >
         <ListOrdered style={{ width: 15, height: 15 }} />
@@ -1172,8 +1443,10 @@ const FormatToolbar = memo(function FormatToolbar({
       <FmtSep />
 
       <FmtBtn
-        title="Blockquote"
+        title={tip('Blockquote', '⌘⇧B', 'Ctrl+Shift+B')}
+        ariaLabel="Blockquote"
         active={formattingState.blockquote}
+        style={{ flexShrink: 0 }}
         onClick={() =>
           onCommand((editor) => {
             editor.action((ctx) => {
@@ -1199,17 +1472,20 @@ const FormatToolbar = memo(function FormatToolbar({
         <Quote style={{ width: 15, height: 15 }} />
       </FmtBtn>
       <FmtBtn
-        title="Code block"
+        title={tip('Code block', '⌘⌥C', 'Ctrl+Alt+C')}
+        ariaLabel="Code block"
         active={formattingState.blockType === 'code_block'}
-        style={{ fontFamily: 'var(--font-mono)', fontSize: 12 }}
+        style={{ flexShrink: 0 }}
         onClick={() =>
           onCommand((editor) => callCmd(editor, createCodeBlockCommand, ''))
         }
       >
-        {'</>'}
+        <Braces style={{ width: 15, height: 15 }} />
       </FmtBtn>
       <FmtBtn
         title="Divider"
+        ariaLabel="Divider"
+        style={{ flexShrink: 0 }}
         onClick={() => onCommand((editor) => callCmd(editor, insertHrCommand))}
       >
         &mdash;
@@ -1217,70 +1493,249 @@ const FormatToolbar = memo(function FormatToolbar({
 
       <FmtSep />
 
-      <div ref={linkPopoverRef} className="relative">
+      <div ref={linkTriggerWrapRef} className="relative shrink-0">
         <FmtBtn
-          title="Insert link"
+          title={tip(isEditingLink ? 'Edit link' : 'Link', '⌘K', 'Ctrl+K')}
+          ariaLabel="Link"
           active={formattingState.link}
           onClick={() => {
-            setLinkError(null);
-            setLinkPopoverOpen((open) => !open);
+            if (linkPopoverOpen) {
+              setLinkPopoverOpen(false);
+              setLinkError(null);
+            } else {
+              openLinkPopover();
+            }
           }}
         >
           <Link2 style={{ width: 15, height: 15 }} />
         </FmtBtn>
-        {linkPopoverOpen && (
-          <form
-            onSubmit={handleLinkSubmit}
-            className="absolute left-0 top-full z-30 mt-1.5 w-72 max-w-[calc(100vw-2rem)] rounded-lg border p-2.5 shadow-lg"
+        {linkPopoverOpen &&
+          linkPopoverPos &&
+          typeof document !== 'undefined' &&
+          createPortal(
+            <form
+              ref={linkPopoverContentRef}
+              onSubmit={handleLinkSubmit}
+              role="dialog"
+              aria-label={isEditingLink ? 'Edit link' : 'Insert link'}
+              className="fixed z-50 w-80 max-w-[calc(100vw-2rem)] rounded-xl border p-3.5 shadow-lg"
+              style={{
+                top: linkPopoverPos.top,
+                left: linkPopoverPos.left,
+                backgroundColor: 'var(--bg-primary)',
+                borderColor: 'var(--border-mid)',
+              }}
+            >
+              <FormField label="Link URL" layout="compact" error={linkError}>
+                {(controlProps) => (
+                  <input
+                    {...controlProps}
+                    ref={linkInputRef}
+                    type="text"
+                    value={linkUrl}
+                    onChange={(e) => {
+                      setLinkUrl(e.target.value);
+                      if (linkError) setLinkError(null);
+                    }}
+                    placeholder="https://example.com or ./page.md"
+                    className="w-full rounded-md border px-2.5 py-1.5 text-xs focus:outline-none focus:ring-1"
+                    style={{
+                      borderColor: 'var(--border-mid)',
+                      backgroundColor: 'var(--bg-primary)',
+                      color: 'var(--text-primary)',
+                    }}
+                  />
+                )}
+              </FormField>
+              <div className="mt-3 flex items-center justify-between gap-2">
+                {isEditingLink ? (
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={handleLinkRemove}
+                      className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition-colors hover:bg-[var(--danger-bg-subtle)]"
+                      style={{ color: 'var(--text-danger)' }}
+                    >
+                      <Unlink
+                        aria-hidden="true"
+                        style={{ width: 13, height: 13 }}
+                      />
+                      <span>Remove</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleLinkOpen}
+                      className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition-colors hover:bg-[var(--bg-secondary)] hover:text-[var(--text-primary)]"
+                      style={{ color: 'var(--text-secondary)' }}
+                    >
+                      <ExternalLink
+                        aria-hidden="true"
+                        style={{ width: 13, height: 13 }}
+                      />
+                      <span>Open</span>
+                    </button>
+                  </div>
+                ) : (
+                  <div />
+                )}
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLinkPopoverOpen(false);
+                      setLinkError(null);
+                    }}
+                    className="rounded-md px-2.5 py-1 text-xs transition-colors hover:bg-[var(--bg-secondary)]"
+                    style={{ color: 'var(--text-secondary)' }}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    className="rounded-md px-2.5 py-1 text-xs font-medium text-white transition-opacity hover:opacity-90"
+                    style={{ backgroundColor: 'var(--accent)' }}
+                  >
+                    Apply
+                  </button>
+                </div>
+              </div>
+            </form>,
+            document.body
+          )}
+      </div>
+
+      {/* Insert dropdown (Table, Image, Page link) */}
+      <DropdownMenu.Root open={insertMenuOpen} onOpenChange={setInsertMenuOpen}>
+        <DropdownMenu.Trigger asChild>
+          <button
+            type="button"
+            aria-label="Insert"
+            title="Insert table, image, or page link"
             style={{
-              backgroundColor: 'var(--bg-primary)',
-              borderColor: 'var(--border-mid)',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 4,
+              background: 'transparent',
+              border: 'none',
+              fontSize: 13,
+              fontWeight: 500,
+              color: 'var(--text-secondary)',
+              padding: '4px 8px',
+              borderRadius: 5,
+              cursor: 'pointer',
+              whiteSpace: 'nowrap',
+              flexShrink: 0,
+              transition: 'background 120ms, color 120ms',
+            }}
+            className="hover:bg-[var(--bg-secondary)] hover:!text-[var(--text-primary)]"
+          >
+            <span>Insert</span>
+            <ChevronDown
+              aria-hidden="true"
+              style={{
+                width: 14,
+                height: 14,
+                color: 'var(--text-secondary)',
+                flexShrink: 0,
+              }}
+            />
+          </button>
+        </DropdownMenu.Trigger>
+
+        <DropdownMenu.Portal>
+          <DropdownMenu.Content
+            align="start"
+            sideOffset={4}
+            style={{
+              minWidth: 164,
+              background: 'var(--bg-primary)',
+              border: '0.5px solid var(--border-mid)',
+              borderRadius: 'var(--radius-lg)',
+              boxShadow:
+                '0 4px 12px rgba(0, 0, 0, 0.08), 0 1px 3px rgba(0, 0, 0, 0.04)',
+              padding: 4,
+              zIndex: 50,
             }}
           >
-            <FormField label="Link URL" layout="compact" error={linkError}>
-              {(controlProps) => (
-                <input
-                  {...controlProps}
-                  ref={linkInputRef}
-                  type="text"
-                  value={linkUrl}
-                  onChange={(e) => {
-                    setLinkUrl(e.target.value);
-                    if (linkError) setLinkError(null);
-                  }}
-                  placeholder="https://example.com"
-                  className="w-full rounded-md border px-2.5 py-1.5 text-xs focus:outline-none focus:ring-1"
-                  style={{
-                    borderColor: 'var(--border-mid)',
-                    backgroundColor: 'var(--bg-primary)',
-                    color: 'var(--text-primary)',
-                  }}
-                />
-              )}
-            </FormField>
-            <div className="mt-2 flex items-center justify-end gap-1.5">
-              <button
-                type="button"
-                onClick={() => {
-                  setLinkPopoverOpen(false);
-                  setLinkError(null);
-                }}
-                className="rounded-md px-2.5 py-1 text-xs"
-                style={{ color: 'var(--text-secondary)' }}
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                className="rounded-md px-2.5 py-1 text-xs font-medium text-white"
-                style={{ backgroundColor: 'var(--accent)' }}
-              >
-                Apply
-              </button>
-            </div>
-          </form>
-        )}
-      </div>
+            <DropdownMenu.Item
+              onSelect={() => {
+                onCommand((editor) => {
+                  callCmd(editor, insertTableCommand, { row: 3, col: 3 });
+                  try {
+                    editor.action((ctx) => ctx.get(editorViewCtx).focus());
+                  } catch {
+                    // Ignore
+                  }
+                });
+              }}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 8,
+                fontSize: 13,
+                padding: '6px 10px',
+                color: 'var(--text-secondary)',
+                borderRadius: 'var(--radius-sm)',
+                cursor: 'pointer',
+                outline: 'none',
+              }}
+              className="data-[highlighted]:bg-[var(--bg-secondary)] data-[highlighted]:text-[var(--text-primary)]"
+            >
+              <Table2
+                aria-hidden="true"
+                style={{ width: 14, height: 14, flexShrink: 0 }}
+              />
+              <span>Table</span>
+            </DropdownMenu.Item>
+            <DropdownMenu.Item
+              onSelect={() => {
+                onInsertImage();
+              }}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 8,
+                fontSize: 13,
+                padding: '6px 10px',
+                color: 'var(--text-secondary)',
+                borderRadius: 'var(--radius-sm)',
+                cursor: 'pointer',
+                outline: 'none',
+              }}
+              className="data-[highlighted]:bg-[var(--bg-secondary)] data-[highlighted]:text-[var(--text-primary)]"
+            >
+              <ImageIcon
+                aria-hidden="true"
+                style={{ width: 14, height: 14, flexShrink: 0 }}
+              />
+              <span>Image</span>
+            </DropdownMenu.Item>
+            <DropdownMenu.Item
+              onSelect={() => {
+                onInsertPageLink();
+              }}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 8,
+                fontSize: 13,
+                padding: '6px 10px',
+                color: 'var(--text-secondary)',
+                borderRadius: 'var(--radius-sm)',
+                cursor: 'pointer',
+                outline: 'none',
+              }}
+              className="data-[highlighted]:bg-[var(--bg-secondary)] data-[highlighted]:text-[var(--text-primary)]"
+            >
+              <FileText
+                aria-hidden="true"
+                style={{ width: 14, height: 14, flexShrink: 0 }}
+              />
+              <span>Page link</span>
+            </DropdownMenu.Item>
+          </DropdownMenu.Content>
+        </DropdownMenu.Portal>
+      </DropdownMenu.Root>
 
       {/* Spacer */}
       <div style={{ flex: 1 }} />
@@ -1625,7 +2080,7 @@ function PageEditor({
   onDocReset,
   onTitleChange,
   onFilePathChange,
-  onContentChange,
+  liveContentSourceRef,
 }: {
   restoreNonce: number;
   workspaceId: string;
@@ -1646,7 +2101,7 @@ function PageEditor({
   onDocReset: () => void;
   onTitleChange?: (title: string) => void;
   onFilePathChange?: (filePath: string) => void;
-  onContentChange?: (content: string) => void;
+  liveContentSourceRef?: RefObject<LiveContentSource | null>;
 }) {
   const [title, setTitle] = useState(initialTitle);
   const [isSaving, setIsSaving] = useState(false);
@@ -1723,6 +2178,20 @@ function PageEditor({
     };
   }, []);
 
+  useEffect(() => {
+    if (!liveContentSourceRef) return;
+    const source: LiveContentSource = {
+      getLatestContent,
+      subscribe: subscribeStats,
+    };
+    liveContentSourceRef.current = source;
+    return () => {
+      if (liveContentSourceRef.current === source) {
+        liveContentSourceRef.current = null;
+      }
+    };
+  }, [liveContentSourceRef, getLatestContent, subscribeStats]);
+
   const collabUrl = useCollabUrl();
   const collabEnabled = canEdit && Boolean(collabUrl);
 
@@ -1743,6 +2212,20 @@ function PageEditor({
     },
     []
   );
+
+  const router = useRouter();
+  const [openLinkPopoverNonce, setOpenLinkPopoverNonce] = useState(0);
+  const handleOpenLinkPopover = useCallback(() => {
+    setOpenLinkPopoverNonce((n) => n + 1);
+  }, []);
+
+  const handleInsertImage = useCallback(() => {
+    editorHandleRef.current?.openImagePicker();
+  }, []);
+
+  const handleInsertPageLink = useCallback(() => {
+    editorHandleRef.current?.openPageLinkPicker();
+  }, []);
 
   const currentFilePathRef = useRef(initialFilePath);
   const [currentFilePath, setCurrentFilePath] = useState(initialFilePath);
@@ -1767,6 +2250,55 @@ function PageEditor({
       setCurrentFilePath(initialFilePath);
     }
   }, [initialFilePath]);
+
+  const handleOpenToolbarLink = useCallback(
+    async (rawHref: string) => {
+      const safeHref = sanitizeLinkHref(rawHref);
+      if (!safeHref) return;
+
+      if (
+        safeHref.startsWith('http://') ||
+        safeHref.startsWith('https://') ||
+        safeHref.startsWith('mailto:') ||
+        safeHref.startsWith('/api/')
+      ) {
+        window.open(safeHref, '_blank', 'noopener,noreferrer');
+        return;
+      }
+
+      if (safeHref.startsWith('#')) {
+        window.location.hash = safeHref;
+        return;
+      }
+
+      const { path, id } = stripPageLinkQuery(safeHref);
+      if (path.endsWith('.md')) {
+        let targetFilePath: string | null = null;
+        if (id) {
+          try {
+            const row = await utils.page.getFilePathById.fetch({
+              workspaceId,
+              pageId: id,
+            });
+            targetFilePath = row?.filePath ?? null;
+          } catch {
+            targetFilePath = null;
+          }
+        }
+        if (!targetFilePath) {
+          targetFilePath = resolveFromPage(currentFilePathRef.current, path);
+        }
+        if (targetFilePath) {
+          const inAppPath = targetFilePath.replace(/\.md$/, '');
+          router.push(`/${workspaceSlug}/${inAppPath}`);
+          return;
+        }
+      }
+
+      window.open(safeHref, '_blank', 'noopener,noreferrer');
+    },
+    [router, utils, workspaceId, workspaceSlug]
+  );
 
   // Autofocus and select Title on new blank pages (Untitled, empty body)
   useEffect(() => {
@@ -2261,14 +2793,11 @@ function PageEditor({
     (meta?: { isRemote?: boolean }) => {
       isContentCacheStaleRef.current = true;
       statsListenersRef.current.forEach((listener) => listener());
-      if (onContentChange) {
-        onContentChange(getLatestContent());
-      }
       if (!meta?.isRemote) {
         scheduleSave(titleRef.current);
       }
     },
-    [getLatestContent, onContentChange, scheduleSave]
+    [scheduleSave]
   );
 
   const authorName = authors?.[0] ?? 'Unknown';
@@ -2285,6 +2814,12 @@ function PageEditor({
           <FormatToolbar
             formattingState={formattingState}
             onCommand={execCommand}
+            onOpenLink={(href) => {
+              void handleOpenToolbarLink(href);
+            }}
+            onInsertImage={handleInsertImage}
+            onInsertPageLink={handleInsertPageLink}
+            openLinkPopoverNonce={openLinkPopoverNonce}
           />
         </div>
       )}
@@ -2558,6 +3093,7 @@ function PageEditor({
               onFormattingStateChange={
                 canEdit ? handleFormattingStateChange : undefined
               }
+              onOpenLinkPopover={canEdit ? handleOpenLinkPopover : undefined}
               onCollabStatusChange={handleCollabStatusChange}
               onCollabPeersChange={setCollabPeers}
               onCollabAuthError={handleCollabAuthError}
@@ -2809,7 +3345,9 @@ function PageHistory({
   requestedFilePath,
   basePath,
   canEdit,
-  liveContent,
+  initialContent,
+  editorKey,
+  liveContentSourceRef,
   onRestored,
   onClose,
 }: {
@@ -2819,7 +3357,9 @@ function PageHistory({
   requestedFilePath: string;
   basePath: string;
   canEdit: boolean;
-  liveContent: string;
+  initialContent: string;
+  editorKey: string;
+  liveContentSourceRef: RefObject<LiveContentSource | null>;
   onRestored: () => void;
   onClose?: () => void;
 }) {
@@ -2833,6 +3373,7 @@ function PageHistory({
   const [viewMode, setViewMode] = useState<'diff' | 'preview'>('diff');
   const [confirmingRestore, setConfirmingRestore] = useState(false);
   const [previewResetNonce, setPreviewResetNonce] = useState(0);
+  const [liveContent, setLiveContent] = useState(initialContent);
   const baseSelectId = useId();
   const router = useRouter();
   const utils = trpc.useUtils();
@@ -2875,6 +3416,26 @@ function PageHistory({
       : defaultBaseId;
 
   const isComparingAgainstLive = effectiveBaseId === LIVE_DOCUMENT_BASE_ID;
+  const shouldTrackLiveContent = isComparingAgainstLive && viewMode === 'diff';
+
+  useEffect(() => {
+    if (!shouldTrackLiveContent) {
+      return;
+    }
+
+    const syncLiveContent = (nextContent: string) => {
+      setLiveContent((prev) => (prev === nextContent ? prev : nextContent));
+    };
+
+    const source = liveContentSourceRef.current;
+    syncLiveContent(source ? source.getLatestContent() : initialContent);
+
+    if (!source) {
+      return;
+    }
+
+    return subscribeLiveContentUpdates(source, syncLiveContent, 250);
+  }, [shouldTrackLiveContent, editorKey, initialContent, liveContentSourceRef]);
 
   const {
     data: revisionContent,

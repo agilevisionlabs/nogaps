@@ -3,7 +3,9 @@
 import { useRouter } from 'next/navigation';
 import { FileText, Loader2, Plus } from 'lucide-react';
 import { trpc } from '@/lib/trpc';
+import { formatTrpcError } from '@/lib/format-error';
 import { flushPendingPageSaves } from '@/lib/pending-save-coordinator';
+import { EmptyStateShell } from '@/components/ui/empty-state-shell';
 
 export function EmptySpace({
   workspaceId,
@@ -22,6 +24,7 @@ export function EmptySpace({
   const utils = trpc.useUtils();
 
   const createPage = trpc.page.create.useMutation({
+    meta: { suppressGlobalErrorToast: true },
     onSuccess: (newPage) => {
       utils.page.list.invalidate();
       utils.workspace.bootstrap.invalidate({ workspaceId });
@@ -42,53 +45,52 @@ export function EmptySpace({
     });
   }
 
+  const errorMessage = createPage.error
+    ? formatTrpcError(
+        createPage.error,
+        'Could not create page. Check your connection and try again.'
+      )
+    : null;
+
   return (
-    <div className="flex h-full items-center justify-center px-4">
-      <div className="text-center" style={{ maxWidth: 320 }}>
+    <EmptyStateShell
+      icon={
         <FileText
-          className="mx-auto"
           style={{ width: 32, height: 32, color: 'var(--text-tertiary)' }}
         />
-        <p
-          className="mt-3 text-sm font-medium"
-          style={{ color: 'var(--text-primary)' }}
+      }
+      title="This space is empty"
+      description={
+        canEdit
+          ? 'Create your first page to get started.'
+          : 'No pages have been created in this space yet.'
+      }
+      error={errorMessage}
+      onRetry={canEdit ? handleCreatePage : undefined}
+      isRetrying={createPage.isPending}
+      maxWidthClassName="max-w-xs"
+    >
+      {canEdit && (
+        <button
+          type="button"
+          onClick={handleCreatePage}
+          disabled={createPage.isPending}
+          className="mt-4 inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
+          style={{
+            backgroundColor: 'var(--accent)',
+            borderRadius: 'var(--radius-md)',
+            border: 'none',
+            cursor: 'pointer',
+          }}
         >
-          This space is empty
-        </p>
-        {canEdit ? (
-          <>
-            <p
-              className="mt-1 text-sm"
-              style={{ color: 'var(--text-tertiary)' }}
-            >
-              Create your first page to get started.
-            </p>
-            <button
-              type="button"
-              onClick={handleCreatePage}
-              disabled={createPage.isPending}
-              className="mt-4 inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
-              style={{
-                backgroundColor: 'var(--accent)',
-                borderRadius: 'var(--radius-md)',
-                border: 'none',
-                cursor: 'pointer',
-              }}
-            >
-              {createPage.isPending ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <Plus className="h-4 w-4" />
-              )}
-              Create first page
-            </button>
-          </>
-        ) : (
-          <p className="mt-1 text-sm" style={{ color: 'var(--text-tertiary)' }}>
-            No pages have been created in this space yet.
-          </p>
-        )}
-      </div>
-    </div>
+          {createPage.isPending ? (
+            <Loader2 className="h-4 w-4 animate-spin" />
+          ) : (
+            <Plus className="h-4 w-4" />
+          )}
+          Create first page
+        </button>
+      )}
+    </EmptyStateShell>
   );
 }

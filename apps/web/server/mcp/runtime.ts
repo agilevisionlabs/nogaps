@@ -3,6 +3,7 @@ import 'server-only';
 import { eq } from 'drizzle-orm';
 import type { createMcpHandler } from 'mcp-handler';
 import { withWorkspace, workspaces, type Database } from '@nogaps/db';
+import { slugify } from '@nogaps/shared';
 
 import { getMcpAuthContext, type McpAuthExtra, type McpAuthInfo } from './auth';
 import { createWorkspaceStorageBackend } from '../storage-backend';
@@ -134,13 +135,5 @@ export function errorText(message: string) {
 }
 
 export function slugifyTitle(text: string): string {
-  return (
-    text
-      .toLowerCase()
-      .trim()
-      .replace(/[^\w\s-]/g, '')
-      .replace(/[\s_]+/g, '-')
-      .replace(/-+/g, '-')
-      .replace(/^-+|-+$/g, '') || 'untitled'
-  );
+  return slugify(text) || 'untitled';
 }

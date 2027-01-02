@@ -76,7 +76,7 @@ function mapGithubError(err: unknown): TRPCError {
 
 export const githubIntegrationsRouter = router({
   get: workspaceProcedure
-    .input(z.object({ workspaceId: z.string().uuid() }))
+    .input(z.object({ workspaceId: z.uuid() }))
     .query(async ({ ctx }) => {
       requireAdmin(ctx.membership.role);
 
@@ -92,7 +92,7 @@ export const githubIntegrationsRouter = router({
   connect: workspaceProcedure
     .input(
       z.object({
-        workspaceId: z.string().uuid(),
+        workspaceId: z.uuid(),
         repoUrl: z.string().min(1),
         branch: z.string().min(1).max(100).optional(),
         token: z.string().min(20).max(200),
@@ -189,7 +189,7 @@ export const githubIntegrationsRouter = router({
   update: workspaceProcedure
     .input(
       z.object({
-        workspaceId: z.string().uuid(),
+        workspaceId: z.uuid(),
         branch: z.string().min(1).max(100).optional(),
         cadence: z.enum(CADENCE_VALUES).optional(),
         enabled: z.boolean().optional(),
@@ -239,7 +239,7 @@ export const githubIntegrationsRouter = router({
   rotateToken: workspaceProcedure
     .input(
       z.object({
-        workspaceId: z.string().uuid(),
+        workspaceId: z.uuid(),
         token: z.string().min(20).max(200),
       })
     )
@@ -276,7 +276,7 @@ export const githubIntegrationsRouter = router({
     }),
 
   syncNow: workspaceProcedure
-    .input(z.object({ workspaceId: z.string().uuid() }))
+    .input(z.object({ workspaceId: z.uuid() }))
     .mutation(async ({ ctx }) => {
       requireAdmin(ctx.membership.role);
 
@@ -326,7 +326,7 @@ export const githubIntegrationsRouter = router({
     }),
 
   disconnect: workspaceProcedure
-    .input(z.object({ workspaceId: z.string().uuid() }))
+    .input(z.object({ workspaceId: z.uuid() }))
     .mutation(async ({ ctx }) => {
       requireAdmin(ctx.membership.role);
 
@@ -347,7 +347,7 @@ export const githubIntegrationsRouter = router({
   recentRuns: workspaceProcedure
     .input(
       z.object({
-        workspaceId: z.string().uuid(),
+        workspaceId: z.uuid(),
         limit: z.number().min(1).max(50).default(10),
       })
     )

@@ -7,6 +7,7 @@ import { router, workspaceProcedure } from '../trpc';
 import { withWorkspace, type Database } from '@nogaps/db';
 import {
   pages,
+  PAGE_METADATA_COLUMNS,
   spaces,
   spaceMembers,
   comments,
@@ -23,6 +24,7 @@ import {
 import {
   createPageSchema,
   renamePageSchema,
+  slugify,
   updatePageSchema,
 } from '@nogaps/shared';
 import type { SpaceRole, WorkspaceRole } from '@nogaps/shared';
@@ -42,11 +44,56 @@ import {
   requireSpaceNavigationAccess,
 } from '../access';
 import { notifyCollabDocReset } from '../collab-reset';
-import { revalidatePublishedSlugsForPage } from '../published-revalidation';
+import {
+  revalidatePublishedSlugsForPage,
+  revalidatePublishedSlugsForPages,
+} from '../published-revalidation';
+import {
+  loadUsedFilePathsByPrefix,
+  pickUniquePageFilePath,
+  resolveUniquePageFilePath,
+} from '../page-slug';
 import { createWorkspaceStorageBackend } from '../storage-backend';
 import { createEventEmitter } from '../webhooks/trpc-helper';
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
+
+async function recordSlugHistoryBatch(
+  db: Database,
+  workspaceId: string,
+  entries: Array<{
+    pageId: string;
+    oldFilePath: string;
+    newFilePath: string;
+  }>
+): Promise<void> {
+  const changed = entries.filter((e) => e.oldFilePath !== e.newFilePath);
+  if (changed.length === 0) return;
+
+  const newFilePaths = [...new Set(changed.map((e) => e.newFilePath))];
+  await db
+    .delete(pageSlugHistory)
+    .where(
+      and(
+        eq(pageSlugHistory.workspaceId, workspaceId),
+        inArray(pageSlugHistory.oldFilePath, newFilePaths)
+      )
+    );
+
+  await db
+    .insert(pageSlugHistory)
+    .values(
+      changed.map((e) => ({
+        workspaceId,
+        pageId: e.pageId,
+        oldFilePath: e.oldFilePath,
+      }))
+    )
+    .onConflictDoUpdate({
+      target: [pageSlugHistory.workspaceId, pageSlugHistory.oldFilePath],
+      set: { pageId: sql`excluded.page_id` },
+    });
+}
 
 async function recordSlugHistory(
   db: Database,
@@ -55,28 +102,9 @@ async function recordSlugHistory(
   oldFilePath: string,
   newFilePath: string
 ): Promise<void> {
-  if (oldFilePath === newFilePath) return;
-
-  await db
-    .delete(pageSlugHistory)
-    .where(
-      and(
-        eq(pageSlugHistory.workspaceId, workspaceId),
-        eq(pageSlugHistory.oldFilePath, newFilePath)
-      )
-    );
-
-  await db
-    .insert(pageSlugHistory)
-    .values({
-      workspaceId,
-      pageId,
-      oldFilePath,
-    })
-    .onConflictDoUpdate({
-      target: [pageSlugHistory.workspaceId, pageSlugHistory.oldFilePath],
-      set: { pageId },
-    });
+  await recordSlugHistoryBatch(db, workspaceId, [
+    { pageId, oldFilePath, newFilePath },
+  ]);
 }
 
 function getBackend(workspace: {
@@ -97,68 +125,6 @@ function flattenTreeFiles(nodes: TreeNode[]): string[] {
     }
   }
   return files;
-}
-
-function slugify(text: string): string {
-  return text
-    .toLowerCase()
-    .trim()
-    .replace(/[^\w\s-]/g, '')
-    .replace(/[\s_]+/g, '-')
-    .replace(/-+/g, '-')
-    .replace(/^-+|-+$/g, '');
-}
-
-async function resolveUniquePageFilePath(
-  workspaceId: string,
-  currentFilePath: string,
-  newTitle: string
-): Promise<string> {
-  const dir = currentFilePath.substring(0, currentFilePath.lastIndexOf('/'));
-  const baseSlug = slugify(newTitle) || 'untitled';
-  let newFilePath = `${dir}/${baseSlug}.md`;
-
-  // Deduplicate against all workspace rows (including soft-deleted rows,
-  // matching the non-partial unique index) before writing to storage.
-  if (newFilePath !== currentFilePath) {
-    const [existing] = await withWorkspace(workspaceId, async (db) => {
-      return db
-        .select({ id: pages.id })
-        .from(pages)
-        .where(
-          and(
-            eq(pages.filePath, newFilePath),
-            eq(pages.workspaceId, workspaceId)
-          )
-        )
-        .limit(1);
-    });
-
-    if (existing) {
-      let counter = 2;
-      let candidatePath = `${dir}/${baseSlug}-${counter}.md`;
-      while (true) {
-        const [conflict] = await withWorkspace(workspaceId, async (db) => {
-          return db
-            .select({ id: pages.id })
-            .from(pages)
-            .where(
-              and(
-                eq(pages.filePath, candidatePath),
-                eq(pages.workspaceId, workspaceId)
-              )
-            )
-            .limit(1);
-        });
-        if (!conflict) break;
-        counter++;
-        candidatePath = `${dir}/${baseSlug}-${counter}.md`;
-      }
-      newFilePath = candidatePath;
-    }
-  }
-
-  return newFilePath;
 }
 
 function applyFallbackAuthor<T extends { authors?: string[] }>(
@@ -225,9 +191,7 @@ function getActor(
 
 export const pageRouter = router({
   list: workspaceProcedure
-    .input(
-      z.object({ workspaceId: z.string().uuid(), spaceId: z.string().uuid() })
-    )
+    .input(z.object({ workspaceId: z.uuid(), spaceId: z.uuid() }))
     .query(async ({ ctx, input }) => {
       const userRole = ctx.membership.role as WorkspaceRole;
       const { space, hasFullSpaceAccess, grantedPageIds } =
@@ -266,9 +230,7 @@ export const pageRouter = router({
     }),
 
   get: workspaceProcedure
-    .input(
-      z.object({ workspaceId: z.string().uuid(), pageId: z.string().uuid() })
-    )
+    .input(z.object({ workspaceId: z.uuid(), pageId: z.uuid() }))
     .query(async ({ ctx, input }) => {
       const userRole = ctx.membership.role as WorkspaceRole;
       const { page, effectiveLevel } = await requirePageAccessById({
@@ -301,7 +263,7 @@ export const pageRouter = router({
     }),
 
   getByPath: workspaceProcedure
-    .input(z.object({ workspaceId: z.string().uuid(), filePath: z.string() }))
+    .input(z.object({ workspaceId: z.uuid(), filePath: z.string() }))
     .query(async ({ ctx, input }) => {
       const userRole = ctx.membership.role as WorkspaceRole;
       const userId = ctx.user!.id!;
@@ -348,7 +310,7 @@ export const pageRouter = router({
 
         const candidateRows = await db
           .select({
-            page: pages,
+            page: PAGE_METADATA_COLUMNS,
             space: spaces,
             modifierName: users.name,
             modifierEmail: users.email,
@@ -480,7 +442,7 @@ export const pageRouter = router({
         // 3. Slug history resolution (stale post-rename URLs)
         const [historyRow] = await db
           .select({
-            page: pages,
+            page: PAGE_METADATA_COLUMNS,
             space: spaces,
             modifierName: users.name,
             modifierEmail: users.email,
@@ -596,8 +558,8 @@ export const pageRouter = router({
   getFilePathById: workspaceProcedure
     .input(
       z.object({
-        workspaceId: z.string().uuid(),
-        pageId: z.string().uuid(),
+        workspaceId: z.uuid(),
+        pageId: z.uuid(),
       })
     )
     .query(async ({ ctx, input }) => {
@@ -615,10 +577,10 @@ export const pageRouter = router({
   searchByTitle: workspaceProcedure
     .input(
       z.object({
-        workspaceId: z.string().uuid(),
+        workspaceId: z.uuid(),
         query: z.string().max(200),
         limit: z.number().int().min(1).max(20).default(10),
-        excludePageId: z.string().uuid().optional(),
+        excludePageId: z.uuid().optional(),
       })
     )
     .query(async ({ ctx, input }) => {
@@ -667,7 +629,7 @@ export const pageRouter = router({
     }),
 
   create: workspaceProcedure
-    .input(createPageSchema.extend({ workspaceId: z.string().uuid() }))
+    .input(createPageSchema.extend({ workspaceId: z.uuid() }))
     .mutation(async ({ ctx, input }) => {
       const userRole = ctx.membership.role as WorkspaceRole;
       const actor = getActor(ctx.user);
@@ -701,27 +663,13 @@ export const pageRouter = router({
 
       // Generate a unique filePath — append -2, -3, etc. if slug already exists
       const baseSlug = slugify(input.title) || 'untitled';
-      let filePath = `${space.gitPath}/${baseSlug}.md`;
-      const existingPaths = await withWorkspace(
-        ctx.workspace.id,
-        async (db) => {
-          const rows = await db
-            .select({ filePath: pages.filePath })
-            .from(pages)
-            .where(eq(pages.workspaceId, ctx.workspace.id));
-          return new Set(rows.map((r) => r.filePath));
-        }
+      const filePath = await withWorkspace(ctx.workspace.id, (db) =>
+        resolveUniquePageFilePath(db, {
+          workspaceId: ctx.workspace.id,
+          directory: space.gitPath,
+          baseSlug,
+        })
       );
-
-      if (existingPaths.has(filePath)) {
-        let counter = 2;
-        while (
-          existingPaths.has(`${space.gitPath}/${baseSlug}-${counter}.md`)
-        ) {
-          counter++;
-        }
-        filePath = `${space.gitPath}/${baseSlug}-${counter}.md`;
-      }
 
       // Serialize content with frontmatter
       const serialized = serializePage(
@@ -763,7 +711,7 @@ export const pageRouter = router({
             contentTsv: sql`to_tsvector('english', ${input.title} || ' ' || ${input.content})`,
             contentPlain: stripMarkdownForExcerpt(input.content),
           })
-          .returning();
+          .returning(PAGE_METADATA_COLUMNS);
         if (!Array.isArray(createdRows)) {
           throw new TRPCError({
             code: 'INTERNAL_SERVER_ERROR',
@@ -790,8 +738,8 @@ export const pageRouter = router({
   update: workspaceProcedure
     .input(
       z
-        .object({ workspaceId: z.string().uuid(), pageId: z.string().uuid() })
-        .merge(updatePageSchema)
+        .object({ workspaceId: z.uuid(), pageId: z.uuid() })
+        .extend(updatePageSchema.shape)
     )
     .mutation(async ({ ctx, input }) => {
       const userRole = ctx.membership.role as WorkspaceRole;
@@ -822,13 +770,26 @@ export const pageRouter = router({
 
       // Compute new filePath if title changed
       const titleChanged = input.title && input.title !== page.title;
-      const newFilePath = titleChanged
-        ? await resolveUniquePageFilePath(
-            ctx.workspace.id,
-            page.filePath,
-            newTitle
-          )
-        : page.filePath;
+      let newFilePath = page.filePath;
+
+      if (titleChanged) {
+        const dir = page.filePath.substring(0, page.filePath.lastIndexOf('/'));
+        const baseSlug = slugify(newTitle) || 'untitled';
+        const candidateBasePath = `${dir}/${baseSlug}.md`;
+
+        // Deduplicate against all matching prefix rows (including soft-deleted
+        // rows, matching the non-partial unique index) in a single query before
+        // writing to storage.
+        if (candidateBasePath !== page.filePath) {
+          newFilePath = await withWorkspace(ctx.workspace.id, (db) =>
+            resolveUniquePageFilePath(db, {
+              workspaceId: ctx.workspace.id,
+              directory: dir,
+              baseSlug,
+            })
+          );
+        }
+      }
 
       // If filePath changed, move the file first, then write new content
       let revision;
@@ -880,7 +841,7 @@ export const pageRouter = router({
               eq(pages.workspaceId, ctx.workspace.id)
             )
           )
-          .returning();
+          .returning(PAGE_METADATA_COLUMNS);
 
         if (newFilePath !== page.filePath) {
           await recordSlugHistory(
@@ -909,8 +870,8 @@ export const pageRouter = router({
   rename: workspaceProcedure
     .input(
       z
-        .object({ workspaceId: z.string().uuid(), pageId: z.string().uuid() })
-        .merge(renamePageSchema)
+        .object({ workspaceId: z.uuid(), pageId: z.uuid() })
+        .extend(renamePageSchema.shape)
     )
     .mutation(async ({ ctx, input }) => {
       const userRole = ctx.membership.role as WorkspaceRole;
@@ -944,11 +905,19 @@ export const pageRouter = router({
         message: `Rename: ${page.title} → ${newTitle}`,
       };
 
-      const newFilePath = await resolveUniquePageFilePath(
-        ctx.workspace.id,
-        page.filePath,
-        newTitle
-      );
+      let newFilePath = page.filePath;
+      const dir = page.filePath.substring(0, page.filePath.lastIndexOf('/'));
+      const baseSlug = slugify(newTitle) || 'untitled';
+      const candidateBasePath = `${dir}/${baseSlug}.md`;
+      if (candidateBasePath !== page.filePath) {
+        newFilePath = await withWorkspace(ctx.workspace.id, (db) =>
+          resolveUniquePageFilePath(db, {
+            workspaceId: ctx.workspace.id,
+            directory: dir,
+            baseSlug,
+          })
+        );
+      }
 
       const serialized = serializePage(
         { ...existingFm, title: newTitle },
@@ -989,7 +958,7 @@ export const pageRouter = router({
               eq(pages.workspaceId, ctx.workspace.id)
             )
           )
-          .returning();
+          .returning(PAGE_METADATA_COLUMNS);
 
         if (newFilePath !== page.filePath) {
           await recordSlugHistory(
@@ -1016,9 +985,7 @@ export const pageRouter = router({
     }),
 
   delete: workspaceProcedure
-    .input(
-      z.object({ workspaceId: z.string().uuid(), pageId: z.string().uuid() })
-    )
+    .input(z.object({ workspaceId: z.uuid(), pageId: z.uuid() }))
     .mutation(async ({ ctx, input }) => {
       const userRole = ctx.membership.role as WorkspaceRole;
       const actor = getActor(ctx.user);
@@ -1041,7 +1008,7 @@ export const pageRouter = router({
               isNull(pages.deletedAt)
             )
           )
-          .returning();
+          .returning(PAGE_METADATA_COLUMNS);
 
         if (!result) {
           return undefined;
@@ -1080,10 +1047,10 @@ export const pageRouter = router({
   move: workspaceProcedure
     .input(
       z.object({
-        workspaceId: z.string().uuid(),
-        pageId: z.string().uuid(),
-        parentPageId: z.string().uuid().nullable().optional(),
-        spaceId: z.string().uuid().optional(),
+        workspaceId: z.uuid(),
+        pageId: z.uuid(),
+        parentPageId: z.uuid().nullable().optional(),
+        spaceId: z.uuid().optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {
@@ -1209,10 +1176,11 @@ export const pageRouter = router({
                 ? subtreeRows
                 : [{ id: page.id, filePath: page.filePath }];
 
-            const allPathRows = await db
-              .select({ filePath: pages.filePath })
-              .from(pages)
-              .where(eq(pages.workspaceId, ctx.workspace.id));
+            const usedPaths = await loadUsedFilePathsByPrefix(
+              db,
+              ctx.workspace.id,
+              `${targetSpace.gitPath}/`
+            );
 
             const movedPageIds = normalizedSubtree.map((row) => row.id);
             const attRows =
@@ -1234,7 +1202,7 @@ export const pageRouter = router({
 
             return {
               movedPages: normalizedSubtree,
-              usedPaths: new Set(allPathRows.map((r) => r.filePath)),
+              usedPaths,
               attachmentRows: attRows,
             };
           }
@@ -1242,17 +1210,12 @@ export const pageRouter = router({
 
         const pageMovePlan = movedPages.map((moved) => {
           const fileName = path.posix.basename(moved.filePath);
-          let candidate = `${targetSpace.gitPath}/${fileName}`;
-          if (usedPaths.has(candidate)) {
-            const stem = fileName.replace(/\.md$/, '');
-            let counter = 2;
-            while (
-              usedPaths.has(`${targetSpace.gitPath}/${stem}-${counter}.md`)
-            ) {
-              counter++;
-            }
-            candidate = `${targetSpace.gitPath}/${stem}-${counter}.md`;
-          }
+          const stem = fileName.replace(/\.md$/, '');
+          const candidate = pickUniquePageFilePath(
+            targetSpace.gitPath,
+            stem,
+            usedPaths
+          );
           usedPaths.add(candidate);
           return {
             id: moved.id,
@@ -1328,6 +1291,9 @@ export const pageRouter = router({
         }
 
         const rootMove = pagePlanById.get(page.id)!;
+        const descendantMoves = pageMovePlan.filter(
+          (moved) => moved.id !== page.id
+        );
         const updated = await withWorkspace(ctx.workspace.id, async (db) => {
           const [rootUpdated] = await db
             .update(pages)
@@ -1342,53 +1308,58 @@ export const pageRouter = router({
                 eq(pages.workspaceId, ctx.workspace.id)
               )
             )
-            .returning();
+            .returning(PAGE_METADATA_COLUMNS);
 
-          for (const moved of pageMovePlan) {
-            if (moved.id === page.id) continue;
-            await db
-              .update(pages)
-              .set({
-                spaceId: targetSpace.id,
-                filePath: moved.newFilePath,
-              })
-              .where(
-                and(
-                  eq(pages.id, moved.id),
-                  eq(pages.workspaceId, ctx.workspace.id)
-                )
-              );
+          if (descendantMoves.length > 0) {
+            const descendantValues = sql.join(
+              descendantMoves.map(
+                (moved) => sql`(${moved.id}::uuid, ${moved.newFilePath}::text)`
+              ),
+              sql`, `
+            );
+            await db.execute(sql`
+              UPDATE pages
+              SET
+                space_id = ${targetSpace.id}::uuid,
+                file_path = v.file_path
+              FROM (VALUES ${descendantValues}) AS v(id, file_path)
+              WHERE pages.id = v.id
+                AND pages.workspace_id = ${ctx.workspace.id}::uuid
+            `);
           }
 
-          for (const moved of pageMovePlan) {
-            if (moved.oldFilePath !== moved.newFilePath) {
-              await recordSlugHistory(
-                db,
-                ctx.workspace.id,
-                moved.id,
-                moved.oldFilePath,
-                moved.newFilePath
-              );
-            }
-          }
+          await recordSlugHistoryBatch(
+            db,
+            ctx.workspace.id,
+            pageMovePlan.map((moved) => ({
+              pageId: moved.id,
+              oldFilePath: moved.oldFilePath,
+              newFilePath: moved.newFilePath,
+            }))
+          );
 
-          for (const attUpdate of attachmentDbUpdates) {
-            await db
-              .update(attachments)
-              .set({ filePath: attUpdate.newFilePath })
-              .where(
-                and(
-                  eq(attachments.id, attUpdate.id),
-                  eq(attachments.workspaceId, ctx.workspace.id)
-                )
-              );
+          if (attachmentDbUpdates.length > 0) {
+            const attachmentValues = sql.join(
+              attachmentDbUpdates.map(
+                (attUpdate) =>
+                  sql`(${attUpdate.id}::uuid, ${attUpdate.newFilePath}::text)`
+              ),
+              sql`, `
+            );
+            await db.execute(sql`
+              UPDATE attachments
+              SET file_path = v.file_path
+              FROM (VALUES ${attachmentValues}) AS v(id, file_path)
+              WHERE attachments.id = v.id
+                AND attachments.workspace_id = ${ctx.workspace.id}::uuid
+            `);
           }
 
           return rootUpdated;
         });
 
-        await Promise.all(
-          pageMovePlan.map((moved) => revalidatePublishedSlugsForPage(moved.id))
+        await revalidatePublishedSlugsForPages(
+          pageMovePlan.map((moved) => moved.id)
         );
 
         return updated;
@@ -1410,7 +1381,7 @@ export const pageRouter = router({
               eq(pages.workspaceId, ctx.workspace.id)
             )
           )
-          .returning();
+          .returning(PAGE_METADATA_COLUMNS);
         return result;
       });
 
@@ -1422,8 +1393,8 @@ export const pageRouter = router({
   history: workspaceProcedure
     .input(
       z.object({
-        workspaceId: z.string().uuid(),
-        pageId: z.string().uuid(),
+        workspaceId: z.uuid(),
+        pageId: z.uuid(),
         limit: z.number().int().min(1).max(100).optional(),
         offset: z.number().int().min(0).optional(),
       })
@@ -1449,8 +1420,8 @@ export const pageRouter = router({
   historyContent: workspaceProcedure
     .input(
       z.object({
-        workspaceId: z.string().uuid(),
-        pageId: z.string().uuid(),
+        workspaceId: z.uuid(),
+        pageId: z.uuid(),
         revisionId: z
           .string()
           .min(1)
@@ -1484,8 +1455,8 @@ export const pageRouter = router({
   restore: workspaceProcedure
     .input(
       z.object({
-        workspaceId: z.string().uuid(),
-        pageId: z.string().uuid(),
+        workspaceId: z.uuid(),
+        pageId: z.uuid(),
         revisionId: z
           .string()
           .min(1)
@@ -1538,7 +1509,7 @@ export const pageRouter = router({
               eq(pages.workspaceId, ctx.workspace.id)
             )
           )
-          .returning();
+          .returning(PAGE_METADATA_COLUMNS);
         return result;
       });
 
@@ -1555,8 +1526,8 @@ export const pageRouter = router({
   reorder: workspaceProcedure
     .input(
       z.object({
-        workspaceId: z.string().uuid(),
-        pageIds: z.array(z.string().uuid()).max(500),
+        workspaceId: z.uuid(),
+        pageIds: z.array(z.uuid()).max(500),
       })
     )
     .mutation(async ({ ctx, input }) => {

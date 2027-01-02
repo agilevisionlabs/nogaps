@@ -112,7 +112,7 @@ describe('page.rename router and PageTreeNode contracts', () => {
     assert.ok(deleteIdx > renameIdx);
     const renameBlock = routerSource.slice(renameIdx, deleteIdx);
 
-    assert.ok(renameBlock.includes('.merge(renamePageSchema)'));
+    assert.ok(renameBlock.includes('.extend(renamePageSchema.shape)'));
     assert.ok(renameBlock.includes('existingParsed.content'));
     assert.ok(renameBlock.includes('backend.moveFile('));
     assert.ok(renameBlock.includes('recordSlugHistory('));

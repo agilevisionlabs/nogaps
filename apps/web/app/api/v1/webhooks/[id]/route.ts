@@ -1,7 +1,7 @@
 import { type NextRequest } from 'next/server';
 import { eq, and } from 'drizzle-orm';
 import { z } from 'zod';
-import { withApiWorkspace } from '@/server/api-auth';
+import { requireApiAuth, withApiWorkspace } from '@/server/api-auth';
 import { jsonOk, jsonError } from '@/server/api-response';
 import { webhookEndpoints } from '@nogaps/db';
 import { hasMinRole } from '@nogaps/permissions';
@@ -11,7 +11,7 @@ import {
   deleteWebhookEndpoint,
 } from '@/server/webhooks';
 
-const uuidSchema = z.string().uuid();
+const uuidSchema = z.uuid();
 
 export async function GET(
   request: NextRequest,
@@ -52,7 +52,7 @@ export async function GET(
 }
 
 const updateSchema = z.object({
-  url: z.string().url().optional(),
+  url: z.url().optional(),
   events: z.array(z.string()).min(1).optional(),
   description: z.string().max(200).optional(),
   enabled: z.boolean().optional(),
@@ -67,41 +67,42 @@ export async function PATCH(
     return jsonError('Invalid webhook ID', 400);
   }
 
-  return withApiWorkspace(request, async (db, ctx) => {
-    if (!hasMinRole(ctx.userRole, 'admin')) {
-      return jsonError('Admin role required', 403);
-    }
+  const ctx = await requireApiAuth(request);
+  if (ctx instanceof Response) return ctx;
 
-    const body = await request.json().catch(() => null);
-    const parsed = updateSchema.safeParse(body);
-    if (!parsed.success) {
-      return jsonError(parsed.error.issues[0].message, 400);
-    }
+  if (!hasMinRole(ctx.userRole, 'admin')) {
+    return jsonError('Admin role required', 403);
+  }
 
-    try {
-      const updated = await updateWebhookEndpoint(db, ctx.workspaceId, id, {
-        ...(parsed.data.url !== undefined ? { url: parsed.data.url } : {}),
-        ...(parsed.data.events !== undefined
-          ? { events: parsed.data.events as WebhookEventType[] }
-          : {}),
-        ...(parsed.data.description !== undefined
-          ? { description: parsed.data.description }
-          : {}),
-        ...(parsed.data.enabled !== undefined
-          ? { enabled: parsed.data.enabled }
-          : {}),
-      });
-      if (!updated) {
-        return jsonError('Webhook not found', 404);
-      }
-      return jsonOk({ success: true });
-    } catch (err) {
-      return jsonError(
-        err instanceof Error ? err.message : 'Failed to update webhook',
-        400
-      );
+  const body = await request.json().catch(() => null);
+  const parsed = updateSchema.safeParse(body);
+  if (!parsed.success) {
+    return jsonError(parsed.error.issues[0].message, 400);
+  }
+
+  try {
+    const updated = await updateWebhookEndpoint(ctx.workspaceId, id, {
+      ...(parsed.data.url !== undefined ? { url: parsed.data.url } : {}),
+      ...(parsed.data.events !== undefined
+        ? { events: parsed.data.events as WebhookEventType[] }
+        : {}),
+      ...(parsed.data.description !== undefined
+        ? { description: parsed.data.description }
+        : {}),
+      ...(parsed.data.enabled !== undefined
+        ? { enabled: parsed.data.enabled }
+        : {}),
+    });
+    if (!updated) {
+      return jsonError('Webhook not found', 404);
     }
-  });
+    return jsonOk({ success: true });
+  } catch (err) {
+    return jsonError(
+      err instanceof Error ? err.message : 'Failed to update webhook',
+      400
+    );
+  }
 }
 
 export async function DELETE(
