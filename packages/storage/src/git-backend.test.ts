@@ -1,12 +1,16 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import git from 'isomorphic-git';
 import { GitBackend } from './git-backend';
 import type { CommitMeta, PaginationOpts, Revision } from './types';
+
+const execFileAsync = promisify(execFile);
 
 function makeMeta(message: string, authorName = 'Test Author'): CommitMeta {
   return {
@@ -491,22 +495,312 @@ describe('GitBackend.listRevisions', () => {
 
       const expected = await nativeBackend.listRevisions('docs/fallback.md');
 
-      // First call detects ENOENT, caches unavailability, and falls back
-      const firstResult =
-        await missingGitBackend.listRevisions('docs/fallback.md');
-      assert.deepEqual(firstResult, expected);
-      assert.equal(
-        (missingGitBackend as unknown as { nativeGitAvailable: boolean | null })
-          .nativeGitAvailable,
-        false
+      const warnings: string[] = [];
+      const origWarn = console.warn;
+      console.warn = (...args: unknown[]) => {
+        warnings.push(args.map(String).join(' '));
+      };
+
+      try {
+        // First call detects ENOENT, caches unavailability, logs once, and falls back
+        const firstResult =
+          await missingGitBackend.listRevisions('docs/fallback.md');
+        assert.deepEqual(firstResult, expected);
+        assert.equal(
+          (
+            missingGitBackend as unknown as {
+              nativeGitAvailable: boolean | null;
+            }
+          ).nativeGitAvailable,
+          false
+        );
+        assert.equal(warnings.length, 1);
+        assert.match(warnings[0] ?? '', /ENOENT/);
+
+        // Second call uses cached unavailability directly without logging again
+        const secondResult = await missingGitBackend.listRevisions(
+          'docs/fallback.md',
+          { limit: 1, offset: 0 }
+        );
+        assert.deepEqual(secondResult, expected.slice(0, 1));
+        assert.equal(warnings.length, 1);
+      } finally {
+        console.warn = origWarn;
+      }
+    } finally {
+      await fsp.rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('disables native git on timeout and maxBuffer overflow, and propagates hard git errors', async () => {
+    const tmpDir = await fsp.mkdtemp(
+      path.join(os.tmpdir(), 'nogaps-git-revs-errors-')
+    );
+    const binDir = await fsp.mkdtemp(
+      path.join(os.tmpdir(), 'nogaps-fake-git-bin-')
+    );
+    try {
+      const nativeBackend = new GitBackend({ repoPath: tmpDir });
+      await nativeBackend.initialize();
+      await nativeBackend.writeFile(
+        'docs/page.md',
+        Buffer.from('# v1\n'),
+        makeMeta('Create page', 'Alice')
+      );
+      const expected = await nativeBackend.listRevisions('docs/page.md');
+
+      // 1. Timeout (killed): falls back, logs once, and caches unavailability
+      const slowGitPath = path.join(binDir, 'git-slow.sh');
+      const slowCounterPath = path.join(binDir, 'slow-count.txt');
+      await fsp.writeFile(
+        slowGitPath,
+        `#!/bin/sh\necho x >> "${slowCounterPath}"\nsleep 5\n`,
+        { mode: 0o755 }
       );
 
-      // Second call uses cached unavailability directly and still returns identical revisions
-      const secondResult = await missingGitBackend.listRevisions(
-        'docs/fallback.md',
-        { limit: 1, offset: 0 }
+      const timeoutBackend = new GitBackend({
+        repoPath: tmpDir,
+        gitBinary: slowGitPath,
+        gitLogTimeoutMs: 50,
+      });
+
+      const warnings: string[] = [];
+      const origWarn = console.warn;
+      console.warn = (...args: unknown[]) => {
+        warnings.push(args.map(String).join(' '));
+      };
+
+      try {
+        const timeoutRes1 = await timeoutBackend.listRevisions('docs/page.md');
+        assert.deepEqual(timeoutRes1, expected);
+        assert.equal(
+          (timeoutBackend as unknown as { nativeGitAvailable: boolean | null })
+            .nativeGitAvailable,
+          false
+        );
+        assert.equal(warnings.length, 1);
+
+        // Second call must NOT re-spawn the slow git script
+        const timeoutRes2 = await timeoutBackend.listRevisions('docs/page.md');
+        assert.deepEqual(timeoutRes2, expected);
+        const spawnCount = (await fsp.readFile(slowCounterPath, 'utf8'))
+          .trim()
+          .split('\n').length;
+        assert.equal(spawnCount, 1);
+        assert.equal(warnings.length, 1);
+
+        // 2. maxBuffer overflow: falls back, logs once, and caches unavailability
+        const hugeGitPath = path.join(binDir, 'git-huge.sh');
+        await fsp.writeFile(
+          hugeGitPath,
+          `#!/bin/sh\n"${process.execPath}" -e "process.stdout.write('x'.repeat(11 * 1024 * 1024))"\n`,
+          { mode: 0o755 }
+        );
+        const maxBufferBackend = new GitBackend({
+          repoPath: tmpDir,
+          gitBinary: hugeGitPath,
+        });
+        const maxBufRes = await maxBufferBackend.listRevisions('docs/page.md');
+        assert.deepEqual(maxBufRes, expected);
+        assert.equal(
+          (
+            maxBufferBackend as unknown as {
+              nativeGitAvailable: boolean | null;
+            }
+          ).nativeGitAvailable,
+          false
+        );
+        assert.equal(warnings.length, 2);
+        assert.match(warnings[1] ?? '', /ERR_CHILD_PROCESS_STDIO_MAXBUFFER/);
+
+        // 3. Genuine git failure (exit 128): propagates instead of returning []
+        const fatalGitPath = path.join(binDir, 'git-fatal.sh');
+        await fsp.writeFile(
+          fatalGitPath,
+          '#!/bin/sh\necho "fatal: detected dubious ownership in repository" >&2\nexit 128\n',
+          { mode: 0o755 }
+        );
+        const fatalBackend = new GitBackend({
+          repoPath: tmpDir,
+          gitBinary: fatalGitPath,
+        });
+        await assert.rejects(
+          fatalBackend.listRevisions('docs/page.md'),
+          /dubious ownership/
+        );
+        assert.equal(warnings.length, 2);
+      } finally {
+        console.warn = origWarn;
+      }
+    } finally {
+      await fsp.rm(tmpDir, { recursive: true, force: true });
+      await fsp.rm(binDir, { recursive: true, force: true });
+    }
+  });
+
+  it('ignores ambient GIT_* environment variables when invoking native git log', async () => {
+    const repoA = await fsp.mkdtemp(
+      path.join(os.tmpdir(), 'nogaps-git-env-a-')
+    );
+    const repoB = await fsp.mkdtemp(
+      path.join(os.tmpdir(), 'nogaps-git-env-b-')
+    );
+    const prevEnv: Record<string, string | undefined> = {
+      GIT_DIR: process.env.GIT_DIR,
+      GIT_WORK_TREE: process.env.GIT_WORK_TREE,
+      GIT_OBJECT_DIRECTORY: process.env.GIT_OBJECT_DIRECTORY,
+      GIT_CONFIG_PARAMETERS: process.env.GIT_CONFIG_PARAMETERS,
+    };
+
+    try {
+      const backendA = new GitBackend({ repoPath: repoA });
+      const backendB = new GitBackend({ repoPath: repoB });
+      await backendA.initialize();
+      await backendB.initialize();
+
+      await backendA.writeFile(
+        'docs/shared.md',
+        Buffer.from('# Repo A\n'),
+        makeMeta('Repo A commit', 'Alice')
       );
-      assert.deepEqual(secondResult, expected.slice(0, 1));
+      await backendB.writeFile(
+        'docs/shared.md',
+        Buffer.from('# Repo B\n'),
+        makeMeta('Repo B commit', 'Bob')
+      );
+
+      process.env.GIT_DIR = path.join(repoB, '.git');
+      process.env.GIT_WORK_TREE = repoB;
+      process.env.GIT_OBJECT_DIRECTORY = path.join(repoB, '.git', 'objects');
+      process.env.GIT_CONFIG_PARAMETERS = "'core.bare=true'";
+
+      const revsA = await backendA.listRevisions('docs/shared.md');
+      assert.equal(revsA.length, 1);
+      assert.equal(revsA[0]?.message, 'Repo A commit\n');
+      assert.equal(revsA[0]?.authorName, 'Alice');
+    } finally {
+      for (const [key, val] of Object.entries(prevEnv)) {
+        if (val === undefined) {
+          delete process.env[key];
+        } else {
+          process.env[key] = val;
+        }
+      }
+      await fsp.rm(repoA, { recursive: true, force: true });
+      await fsp.rm(repoB, { recursive: true, force: true });
+    }
+  });
+
+  it('follows first-parent mainline history across merge commits identically on native and fallback paths', async () => {
+    const tmpDir = await fsp.mkdtemp(
+      path.join(os.tmpdir(), 'nogaps-git-revs-merge-')
+    );
+    try {
+      const gitEnv = {
+        ...process.env,
+        GIT_AUTHOR_NAME: 'Merge Tester',
+        GIT_AUTHOR_EMAIL: 'merge@example.com',
+        GIT_COMMITTER_NAME: 'Merge Tester',
+        GIT_COMMITTER_EMAIL: 'merge@example.com',
+        GIT_CONFIG_NOSYSTEM: '1',
+        GIT_CONFIG_GLOBAL: os.devNull,
+      };
+      const runGit = (args: string[]) =>
+        execFileAsync('git', args, { cwd: tmpDir, env: gitEnv });
+
+      await runGit(['init', '-b', 'main']);
+      await fsp.mkdir(path.join(tmpDir, 'docs'), { recursive: true });
+      await fsp.writeFile(
+        path.join(tmpDir, 'docs/merged.md'),
+        '# Base v1\n',
+        'utf8'
+      );
+      await fsp.writeFile(
+        path.join(tmpDir, 'docs/main-only.md'),
+        '# Main v1\n',
+        'utf8'
+      );
+      await runGit(['add', '.']);
+      await runGit(['commit', '-m', 'Base commit']);
+      const baseSha = (await runGit(['rev-parse', 'HEAD'])).stdout.trim();
+
+      // Side branch with two edits to docs/merged.md
+      await runGit(['checkout', '-b', 'feature']);
+      await fsp.writeFile(
+        path.join(tmpDir, 'docs/merged.md'),
+        '# Feature v2\n',
+        'utf8'
+      );
+      await runGit(['commit', '-am', 'Feature edit 1']);
+      await fsp.writeFile(
+        path.join(tmpDir, 'docs/merged.md'),
+        '# Feature v3\n',
+        'utf8'
+      );
+      await runGit(['commit', '-am', 'Feature edit 2']);
+
+      // Back on main: unrelated edit, then merge feature (--no-ff)
+      await runGit(['checkout', 'main']);
+      await fsp.writeFile(
+        path.join(tmpDir, 'docs/main-only.md'),
+        '# Main v2\n',
+        'utf8'
+      );
+      await runGit(['commit', '-am', 'Main edit']);
+      await runGit(['merge', '--no-ff', 'feature', '-m', 'Merge feature']);
+      const featureMergeSha = (
+        await runGit(['rev-parse', 'HEAD'])
+      ).stdout.trim();
+
+      // Second side branch that does NOT touch docs/merged.md
+      await runGit(['checkout', '-b', 'unrelated']);
+      await fsp.writeFile(
+        path.join(tmpDir, 'docs/unrelated.md'),
+        '# Unrelated\n',
+        'utf8'
+      );
+      await runGit(['add', 'docs/unrelated.md']);
+      await runGit(['commit', '-m', 'Add unrelated doc']);
+      await runGit(['checkout', 'main']);
+      await runGit(['merge', '--no-ff', 'unrelated', '-m', 'Merge unrelated']);
+      const unrelatedMergeSha = (
+        await runGit(['rev-parse', 'HEAD'])
+      ).stdout.trim();
+
+      const nativeBackend = new GitBackend({ repoPath: tmpDir });
+      const fallbackBackend = new GitBackend({
+        repoPath: tmpDir,
+        gitBinary: MISSING_GIT_BINARY,
+      });
+
+      const nativeMerged = await nativeBackend.listRevisions('docs/merged.md');
+      const fallbackMerged =
+        await fallbackBackend.listRevisions('docs/merged.md');
+
+      // First-parent walk surfaces the mainline merge commit (not side-branch commits)
+      // and skips unrelated merges.
+      assert.deepEqual(nativeMerged, fallbackMerged);
+      assert.deepEqual(
+        nativeMerged.map((r) => r.id),
+        [featureMergeSha, baseSha]
+      );
+
+      const nativeUnrelated =
+        await nativeBackend.listRevisions('docs/unrelated.md');
+      const fallbackUnrelated =
+        await fallbackBackend.listRevisions('docs/unrelated.md');
+      assert.deepEqual(nativeUnrelated, fallbackUnrelated);
+      assert.deepEqual(
+        nativeUnrelated.map((r) => r.id),
+        [unrelatedMergeSha]
+      );
+
+      const nativeMainOnly =
+        await nativeBackend.listRevisions('docs/main-only.md');
+      const fallbackMainOnly =
+        await fallbackBackend.listRevisions('docs/main-only.md');
+      assert.deepEqual(nativeMainOnly, fallbackMainOnly);
+      assert.equal(nativeMainOnly.length, 2);
     } finally {
       await fsp.rm(tmpDir, { recursive: true, force: true });
     }

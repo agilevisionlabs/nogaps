@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import git, { type ReadCommitResult, type TreeObject } from 'isomorphic-git';
@@ -17,27 +18,34 @@ const execFileAsync = promisify(execFile);
 
 const GIT_LOG_MAX_BUFFER = 10 * 1024 * 1024; // 10 MiB
 const GIT_LOG_TIMEOUT_MS = 10_000;
-const UNAVAILABLE_BINARY_ERROR_CODES = new Set([
+const FALLBACK_ERROR_CODES = new Set([
   'ENOENT',
   'EACCES',
   'EPERM',
   'ENOTDIR',
+  'ETIMEDOUT',
+  'ERR_CHILD_PROCESS_STDIO_MAXBUFFER',
 ]);
 
 export interface GitBackendOptions {
   repoPath: string;
   /** Optional git binary path (defaults to `'git'`). Primarily for testing fallback behavior. */
   gitBinary?: string;
+  /** Optional timeout in milliseconds for native `git log` (defaults to 10_000). */
+  gitLogTimeoutMs?: number;
 }
 
 export class GitBackend implements StorageBackend {
   private readonly repoPath: string;
   private readonly gitBinary: string;
+  private readonly gitLogTimeoutMs: number;
   private nativeGitAvailable: boolean | null = null;
+  private loggedFallbackWarning = false;
 
   constructor(opts: GitBackendOptions) {
     this.repoPath = path.resolve(opts.repoPath);
     this.gitBinary = opts.gitBinary ?? 'git';
+    this.gitLogTimeoutMs = opts.gitLogTimeoutMs ?? GIT_LOG_TIMEOUT_MS;
   }
 
   // ---------------------------------------------------------------------------
@@ -245,6 +253,13 @@ export class GitBackend implements StorageBackend {
   // Revision history
   // ---------------------------------------------------------------------------
 
+  /**
+   * List revisions that touched `filePath`, walking the first-parent mainline
+   * history from `HEAD`. Merge commits that introduce changes to `filePath`
+   * relative to their first parent appear as a single mainline revision; side-
+   * branch commits are not expanded. Both the native `git log` fast path and
+   * the `isomorphic-git` fallback enforce these identical semantics.
+   */
   async listRevisions(
     filePath: string,
     opts?: PaginationOpts
@@ -521,8 +536,13 @@ export class GitBackend implements StorageBackend {
   }
 
   /**
-   * Execute native `git log` with NUL-delimited fields and `--raw` verification.
-   * Returns `null` if native git is unavailable or fails, signaling fallback.
+   * Execute native `git log` along the first-parent lineage with NUL-delimited
+   * fields and `--raw` verification.
+   * Returns `null` only when native git is unavailable or exceeds subprocess
+   * safety limits (missing/unexecutable binary, timeout, killed, or maxBuffer),
+   * permanently disabling native git for this instance and signaling fallback.
+   * Genuine git errors (e.g. corrupt repository, dubious ownership, non-zero
+   * exit) are rethrown so callers observe hard repository failures.
    */
   private async tryListRevisionsNative(
     normalized: string,
@@ -550,28 +570,32 @@ export class GitBackend implements StorageBackend {
     try {
       const { stdout } = await execFileAsync(this.gitBinary, args, {
         cwd: this.repoPath,
+        env: buildSanitizedGitEnv(),
         shell: false,
         encoding: 'utf8',
         maxBuffer: GIT_LOG_MAX_BUFFER,
-        timeout: GIT_LOG_TIMEOUT_MS,
+        timeout: this.gitLogTimeoutMs,
       });
       this.nativeGitAvailable = true;
       return parseNativeGitLogOutput(stdout, normalized);
     } catch (err: unknown) {
-      if (
-        isNodeError(err) &&
-        err.code !== undefined &&
-        UNAVAILABLE_BINARY_ERROR_CODES.has(err.code)
-      ) {
+      if (isExecFileFallbackError(err)) {
         this.nativeGitAvailable = false;
+        if (!this.loggedFallbackWarning) {
+          this.loggedFallbackWarning = true;
+          console.warn(
+            `[GitBackend] Native git log unavailable (${describeFallbackReason(err)}); falling back to isomorphic-git for listRevisions`
+          );
+        }
+        return null;
       }
-      return null;
+      throw err;
     }
   }
 
   /**
    * Incremental isomorphic-git first-parent walker with subtree OID short-circuiting.
-   * Used when native `git` is unavailable.
+   * Used when native `git` is unavailable or hits subprocess resource limits.
    */
   private async listRevisionsFallback(
     headOid: string,
@@ -585,9 +609,12 @@ export class GitBackend implements StorageBackend {
     const targetCount = limit !== undefined ? offset + limit : undefined;
     const revisions: Revision[] = [];
 
-    let currentCommit: ReadCommitResult | null = await git
-      .readCommit({ fs, dir: this.repoPath, oid: headOid, cache })
-      .catch(() => null);
+    let currentCommit: ReadCommitResult | null = await git.readCommit({
+      fs,
+      dir: this.repoPath,
+      oid: headOid,
+      cache,
+    });
 
     while (currentCommit !== null) {
       const parents = currentCommit.commit.parent;
@@ -604,12 +631,15 @@ export class GitBackend implements StorageBackend {
         );
         touched = blobOid !== null;
       } else {
-        parentCommit = await git
-          .readCommit({ fs, dir: this.repoPath, oid: parents[0], cache })
-          .catch(() => null);
+        parentCommit = await git.readCommit({
+          fs,
+          dir: this.repoPath,
+          oid: parents[0],
+          cache,
+        });
         touched = await this.commitTreesDifferAtPath(
           currentCommit.commit.tree,
-          parentCommit?.commit.tree,
+          parentCommit.commit.tree,
           pathSegments,
           cache,
           treeCache
@@ -821,6 +851,50 @@ export class FileNotFoundError extends Error {
 
 function isNodeError(err: unknown): err is NodeJS.ErrnoException {
   return err instanceof Error && 'code' in err;
+}
+
+function isExecFileFallbackError(err: unknown): boolean {
+  if (!(err instanceof Error)) {
+    return false;
+  }
+  const code = (err as NodeJS.ErrnoException).code;
+  if (typeof code === 'string' && FALLBACK_ERROR_CODES.has(code)) {
+    return true;
+  }
+  return (err as { killed?: boolean }).killed === true;
+}
+
+function describeFallbackReason(err: unknown): string {
+  if (err instanceof Error) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (typeof code === 'string' && code.length > 0) {
+      return code;
+    }
+    const killed = (err as { killed?: boolean }).killed;
+    const signal = (err as { signal?: string | null }).signal;
+    if (killed) {
+      return signal ? `killed by ${signal}` : 'killed';
+    }
+  }
+  return 'unknown error';
+}
+
+/**
+ * Build a sanitized environment for native `git` invocations by stripping
+ * ambient `GIT_*` overrides (such as `GIT_DIR`, `GIT_WORK_TREE`,
+ * `GIT_OBJECT_DIRECTORY`, `GIT_CONFIG_*`) and disabling system/global config.
+ */
+function buildSanitizedGitEnv(): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  for (const key of Object.keys(env)) {
+    if (key.startsWith('GIT_')) {
+      delete env[key];
+    }
+  }
+  env.GIT_CONFIG_NOSYSTEM = '1';
+  env.GIT_CONFIG_GLOBAL = os.devNull;
+  env.GIT_TERMINAL_PROMPT = '0';
+  return env;
 }
 
 const RAW_DIFF_ENTRY_RE = /^\n?:([0-7]{6}) ([0-7]{6}) /;
