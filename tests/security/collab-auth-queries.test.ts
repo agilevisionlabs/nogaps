@@ -8,7 +8,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 
 import { withWorkspace } from '../../packages/db/src/index';
-import { authorizeCollabDocumentEdit } from '../../apps/collab/src/server';
+import { authorizeCollabDocumentEdit } from '../../apps/collab/src/auth';
 
 const dbRequire = createRequire(
   path.resolve(process.cwd(), 'packages/db/package.json')
@@ -225,59 +225,81 @@ describe('Collab onAuthenticate query budget, short-circuits, and recursive CTE'
   });
 
   it('enforces recursive CTE guardrails and prevents reintroducing the ancestor loop or workspace-wide scan', async () => {
-    const serverSource = await fs.readFile(
-      path.resolve(process.cwd(), 'apps/collab/src/server.ts'),
-      'utf8'
-    );
+    const stripComments = (source: string) =>
+      source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+
+    const [authSource, serverSource] = await Promise.all([
+      fs.readFile(
+        path.resolve(process.cwd(), 'apps/collab/src/auth.ts'),
+        'utf8'
+      ),
+      fs.readFile(
+        path.resolve(process.cwd(), 'apps/collab/src/server.ts'),
+        'utf8'
+      ),
+    ]);
+
+    const authCode = stripComments(authSource);
+    const serverCode = stripComments(serverSource);
+    const combinedCode = `${authCode}\n${serverCode}`;
 
     assert.ok(
-      serverSource.includes('WITH RECURSIVE ancestors'),
-      'server.ts must use a WITH RECURSIVE ancestors CTE'
+      authCode.includes('WITH RECURSIVE ancestors'),
+      'auth.ts must use a WITH RECURSIVE ancestors CTE'
     );
     assert.ok(
-      serverSource.includes('NOT (p.id = ANY(a.path))'),
+      authCode.includes('NOT (p.id = ANY(a.path))'),
       'recursive CTE must guard against cyclic parent_page_id chains'
     );
     assert.ok(
-      serverSource.includes('a.depth < 50'),
+      authCode.includes('a.depth < 50'),
       'recursive CTE must enforce depth limit 50'
     );
     assert.ok(
-      serverSource.includes('deleted_at IS NULL'),
+      authCode.includes('deleted_at IS NULL'),
       'recursive CTE must filter out soft-deleted pages and ancestors'
     );
     assert.ok(
-      serverSource.includes("principal_type = 'user'"),
+      authCode.includes("principal_type = 'user'"),
       'recursive CTE must filter page_permissions by principal_type = user'
     );
     assert.ok(
-      serverSource.includes('User is not authorized to edit this document'),
+      serverCode.includes('authorizeCollabDocumentEdit'),
+      'server.ts must delegate authorization to authorizeCollabDocumentEdit'
+    );
+    assert.ok(
+      serverCode.includes('User is not authorized to edit this document'),
       'server.ts must preserve the authorization failure error message'
     );
+    assert.ok(
+      serverCode.includes('server.listen()'),
+      'server.ts entry module must call server.listen()'
+    );
+    assert.equal(
+      serverCode.includes('isMainModule'),
+      false,
+      'server.ts entry module must call server.listen() unconditionally'
+    );
 
-    const codeWithoutComments = serverSource
-      .replace(/\/\*[\s\S]*?\*\//g, '')
-      .replace(/\/\/.*$/gm, '');
-
     assert.equal(
-      codeWithoutComments.includes('pagePermissions.findMany'),
+      combinedCode.includes('pagePermissions.findMany'),
       false,
-      'server.ts must not scan all workspace page_permissions'
+      'collab auth must not scan all workspace page_permissions'
     );
     assert.equal(
-      /\bwhile\s*\(/.test(codeWithoutComments),
+      /\bwhile\s*\(/.test(combinedCode),
       false,
-      'server.ts must not walk ancestors in a while loop'
+      'collab auth must not walk ancestors in a while loop'
     );
     assert.equal(
-      /\bPromise\.all\s*\(/.test(codeWithoutComments),
+      /\bPromise\.all\s*\(/.test(combinedCode),
       false,
-      'server.ts must not run Promise.all against the shared pg.Client'
+      'collab auth must not run Promise.all against the shared pg.Client'
     );
     assert.equal(
-      /\badminDb\b/.test(codeWithoutComments),
+      /\badminDb\b/.test(combinedCode),
       false,
-      'server.ts must never bypass RLS with adminDb'
+      'collab auth must never bypass RLS with adminDb'
     );
   });
 });
