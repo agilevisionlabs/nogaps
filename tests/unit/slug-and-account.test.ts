@@ -63,4 +63,11 @@ describe('shared slug helpers', () => {
       true
     );
   });
+
+  it('handles very long hyphen sequences without polynomial backtracking', () => {
+    const manyHyphens = '-'.repeat(50_000);
+    assert.equal(slugify(`${manyHyphens}hello${manyHyphens}`), 'hello');
+    assert.equal(slugify(manyHyphens), '');
+    assert.equal(toValidSlug(manyHyphens), '');
+  });
 });
