@@ -3,33 +3,13 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { trpc } from '@/lib/trpc';
 import { buildPageLinkHref } from '@/lib/portable-paths';
+import { QueryErrorState } from '@/components/ui/query-error-state';
 import { Loader2, FileText } from 'lucide-react';
+import { clampPointOverlayPosition } from './overlay-positioning';
+import { useOverlayDismiss } from './use-overlay-dismiss';
 
-const VIEWPORT_MARGIN = 12;
 const DEFAULT_PICKER_WIDTH = 320;
 const DEFAULT_PICKER_HEIGHT = 280;
-
-function clampToViewport(
-  position: { left: number; top: number },
-  width: number,
-  height: number
-): { left: number; top: number } {
-  if (typeof window === 'undefined') {
-    return position;
-  }
-  const maxLeft = Math.max(
-    VIEWPORT_MARGIN,
-    window.innerWidth - width - VIEWPORT_MARGIN
-  );
-  const maxTop = Math.max(
-    VIEWPORT_MARGIN,
-    window.innerHeight - height - VIEWPORT_MARGIN
-  );
-  return {
-    left: Math.min(Math.max(VIEWPORT_MARGIN, position.left), maxLeft),
-    top: Math.min(Math.max(VIEWPORT_MARGIN, position.top), maxTop),
-  };
-}
 
 export interface PageLinkPickerProps {
   workspaceId: string;
@@ -53,14 +33,32 @@ export function PageLinkPicker({
   const [highlight, setHighlight] = useState(0);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const [clampedPos, setClampedPos] = useState<{ left: number; top: number }>(
-    () => clampToViewport(position, DEFAULT_PICKER_WIDTH, DEFAULT_PICKER_HEIGHT)
+    () =>
+      clampPointOverlayPosition(position, {
+        width: DEFAULT_PICKER_WIDTH,
+        height: DEFAULT_PICKER_HEIGHT,
+      })
   );
 
-  const { data: results, isLoading } = trpc.page.searchByTitle.useQuery(
+  const {
+    data: results,
+    isLoading,
+    isError,
+    error,
+    refetch,
+    isFetching,
+  } = trpc.page.searchByTitle.useQuery(
     { workspaceId, query, excludePageId, limit: 10 },
     { staleTime: 5_000 }
   );
+
+  useOverlayDismiss({
+    enabled: true,
+    containerRefs: [containerRef],
+    onDismiss: onClose,
+  });
 
   useEffect(() => {
     inputRef.current?.focus();
@@ -72,19 +70,25 @@ export function PageLinkPicker({
 
   const items = results ?? [];
 
+  useEffect(() => {
+    if (items.length === 0) return;
+    const activeOption = optionRefs.current[highlight];
+    activeOption?.scrollIntoView?.({ block: 'nearest' });
+  }, [highlight, items.length]);
+
   useLayoutEffect(() => {
     const updatePosition = () => {
       const rect = containerRef.current?.getBoundingClientRect();
       const width = rect?.width || DEFAULT_PICKER_WIDTH;
       const height = rect?.height || DEFAULT_PICKER_HEIGHT;
-      setClampedPos(clampToViewport(position, width, height));
+      setClampedPos(clampPointOverlayPosition(position, { width, height }));
     };
     updatePosition();
     window.addEventListener('resize', updatePosition);
     return () => {
       window.removeEventListener('resize', updatePosition);
     };
-  }, [position, items.length, isLoading]);
+  }, [position, items.length, isLoading, isError]);
 
   function commit(index: number) {
     const target = items[index];
@@ -112,10 +116,6 @@ export function PageLinkPicker({
       e.preventDefault();
       commit(highlight);
       return;
-    }
-    if (e.key === 'Escape') {
-      e.preventDefault();
-      onClose();
     }
   }
 
@@ -163,7 +163,11 @@ export function PageLinkPicker({
             outline: 'none',
           }}
         />
-        <div style={{ maxHeight: 280, overflowY: 'auto' }}>
+        <div
+          role={items.length > 0 ? 'listbox' : undefined}
+          aria-label={items.length > 0 ? 'Matching pages' : undefined}
+          style={{ maxHeight: 280, overflowY: 'auto' }}
+        >
           {isLoading ? (
             <div
               style={{
@@ -175,6 +179,17 @@ export function PageLinkPicker({
               <Loader2
                 className="h-4 w-4 animate-spin"
                 style={{ color: 'var(--text-tertiary)' }}
+              />
+            </div>
+          ) : isError ? (
+            <div style={{ padding: '10px 12px' }}>
+              <QueryErrorState
+                error={error}
+                resource="page"
+                variant="inline"
+                title="Could not load pages"
+                onRetry={() => refetch()}
+                isRetrying={isFetching}
               />
             </div>
           ) : items.length === 0 ? (
@@ -191,7 +206,12 @@ export function PageLinkPicker({
             items.map((page, idx) => (
               <button
                 key={page.id}
+                ref={(el) => {
+                  optionRefs.current[idx] = el;
+                }}
                 type="button"
+                role="option"
+                aria-selected={highlight === idx}
                 onMouseDown={(e) => {
                   e.preventDefault();
                   commit(idx);
@@ -254,6 +274,17 @@ export function PageLinkPicker({
               </button>
             ))
           )}
+        </div>
+        <div
+          style={{
+            padding: '6px 12px',
+            borderTop: '1px solid var(--border-weak)',
+            fontSize: 11,
+            color: 'var(--text-tertiary)',
+            textAlign: 'center',
+          }}
+        >
+          Press Esc or click outside to close
         </div>
       </div>
     </div>

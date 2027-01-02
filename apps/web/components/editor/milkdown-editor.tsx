@@ -5,6 +5,7 @@ import React, {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -86,6 +87,12 @@ import { PageLinkPicker } from './page-link-picker';
 import { createCodeBlockNodeView } from './code-block-node-view';
 import { TableHoverControls } from './table-hover-controls';
 import {
+  computeAnchoredOverlayPosition,
+  type OverlayPlacement,
+  type OverlayRect,
+  type OverlaySize,
+} from './overlay-positioning';
+import {
   inlineLinkInputRule,
   redundantListMarkerInputRule,
   sanitizeLinkHref,
@@ -158,23 +165,47 @@ interface UploadedImage {
   title: string;
 }
 
+const DEFAULT_IMAGE_TOOLBAR_SIZE: OverlaySize = {
+  width: 420,
+  height: 48,
+};
+
 interface SelectedImageState {
   align: MarkdownImageAlignment;
   alt: string;
+  anchorRect: OverlayRect;
   pos: number;
   size: MarkdownImageSize;
   top: number;
   left: number;
+  placement: OverlayPlacement;
 }
 
-function getImageToolbarPosition(element: HTMLElement): {
+function getImageToolbarPosition(
+  element: HTMLElement,
+  toolbarSize: OverlaySize = DEFAULT_IMAGE_TOOLBAR_SIZE
+): {
+  anchorRect: OverlayRect;
   left: number;
   top: number;
+  placement: OverlayPlacement;
 } {
   const rect = element.getBoundingClientRect();
+  const anchorRect: OverlayRect = {
+    top: rect.top,
+    left: rect.left,
+    right: rect.right,
+    bottom: rect.bottom,
+  };
+  const positioned = computeAnchoredOverlayPosition(anchorRect, toolbarSize, {
+    preferredPlacement: 'top',
+    align: 'center',
+    offset: 8,
+    margin: 12,
+  });
   return {
-    left: rect.left + rect.width / 2,
-    top: Math.max(12, rect.top - 12),
+    anchorRect,
+    ...positioned,
   };
 }
 
@@ -209,16 +240,29 @@ function getSelectedImageElement(
 function getSelectedImagePosition(
   view: any,
   pos: number,
-  element: HTMLImageElement | null
+  element: HTMLImageElement | null,
+  toolbarSize: OverlaySize = DEFAULT_IMAGE_TOOLBAR_SIZE
 ) {
   if (element) {
-    return getImageToolbarPosition(element);
+    return getImageToolbarPosition(element, toolbarSize);
   }
 
   const coords = view.coordsAtPos(pos);
+  const anchorRect: OverlayRect = {
+    top: coords.top,
+    left: coords.left,
+    right: coords.right,
+    bottom: coords.bottom,
+  };
+  const positioned = computeAnchoredOverlayPosition(anchorRect, toolbarSize, {
+    preferredPlacement: 'top',
+    align: 'center',
+    offset: 8,
+    margin: 12,
+  });
   return {
-    left: (coords.left + coords.right) / 2,
-    top: Math.max(12, coords.top - 12),
+    anchorRect,
+    ...positioned,
   };
 }
 
@@ -858,8 +902,10 @@ function MilkdownEditorInner({
             typeof selection.node.attrs.alt === 'string'
               ? selection.node.attrs.alt
               : '',
+          anchorRect: position.anchorRect,
           top: position.top,
           left: position.left,
+          placement: position.placement,
         });
       } catch {
         // Editor may have unmounted before animation frame fired
@@ -1055,17 +1101,34 @@ function MilkdownEditorInner({
     }
   }, [getLiveEditor]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!imageToolbarElement) return;
 
     if (!editable || !selectedImage) {
       imageToolbarElement.dataset.show = 'false';
+      delete imageToolbarElement.dataset.placement;
       return;
     }
 
     imageToolbarElement.dataset.show = 'true';
-    imageToolbarElement.style.left = `${selectedImage.left}px`;
-    imageToolbarElement.style.top = `${selectedImage.top}px`;
+    const rect = imageToolbarElement.getBoundingClientRect();
+    const toolbarSize: OverlaySize = {
+      width: rect.width > 0 ? rect.width : DEFAULT_IMAGE_TOOLBAR_SIZE.width,
+      height: rect.height > 0 ? rect.height : DEFAULT_IMAGE_TOOLBAR_SIZE.height,
+    };
+    const positioned = computeAnchoredOverlayPosition(
+      selectedImage.anchorRect,
+      toolbarSize,
+      {
+        preferredPlacement: 'top',
+        align: 'center',
+        offset: 8,
+        margin: 12,
+      }
+    );
+    imageToolbarElement.style.left = `${positioned.left}px`;
+    imageToolbarElement.style.top = `${positioned.top}px`;
+    imageToolbarElement.dataset.placement = positioned.placement;
   }, [editable, imageToolbarElement, selectedImage]);
 
   useEffect(() => {
