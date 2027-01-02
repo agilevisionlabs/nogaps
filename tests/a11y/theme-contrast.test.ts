@@ -500,6 +500,68 @@ describe('WCAG 2.2 AA theme token contrast (globals.css)', () => {
     );
   });
 
+  it('passes WCAG 2.2 AA contrast for semantic diff tokens in light and dark themes', async () => {
+    const css = await fs.readFile(GLOBALS_CSS_PATH, 'utf8');
+    const themes = parseThemeTokens(css);
+
+    const failures: string[] = [];
+    for (const [mode, tokens] of Object.entries(themes)) {
+      const editorMuted = parseColor(resolveColor(tokens, '--editor-muted'));
+      const addedBg = compositeOver(
+        parseColor(resolveColor(tokens, '--diff-added-bg')),
+        editorMuted
+      );
+      const removedBg = compositeOver(
+        parseColor(resolveColor(tokens, '--diff-removed-bg')),
+        editorMuted
+      );
+      const toRgb = (c: RgbaColor) =>
+        `rgb(${Math.round(c.r)}, ${Math.round(c.g)}, ${Math.round(c.b)})`;
+
+      const diffPairs: ContrastPair[] = [
+        {
+          label: 'diff-added-text on diff-added-bg (over editor-muted)',
+          fg: resolveColor(tokens, '--diff-added-text'),
+          bg: toRgb(addedBg),
+          minRatio: 4.5,
+        },
+        {
+          label: 'diff-removed-text on diff-removed-bg (over editor-muted)',
+          fg: resolveColor(tokens, '--diff-removed-text'),
+          bg: toRgb(removedBg),
+          minRatio: 4.5,
+        },
+        {
+          label: 'text-secondary on diff-hunk-bg',
+          fg: resolveColor(tokens, '--text-secondary'),
+          bg: resolveColor(tokens, '--diff-hunk-bg'),
+          minRatio: 4.5,
+        },
+        {
+          label: 'text-secondary on diff-hunk-hover-bg',
+          fg: resolveColor(tokens, '--text-secondary'),
+          bg: resolveColor(tokens, '--diff-hunk-hover-bg'),
+          minRatio: 4.5,
+        },
+      ];
+
+      for (const pair of diffPairs) {
+        const ratio = contrastRatio(pair.fg, pair.bg);
+        if (ratio < pair.minRatio) {
+          failures.push(
+            `[${mode}] ${pair.label}: ${ratio.toFixed(2)}:1 < ${pair.minRatio}:1`
+          );
+        }
+      }
+    }
+
+    assert.deepEqual(
+      failures,
+      [],
+      `Diff token contrast failures:\n${failures.join('\n')}`
+    );
+  });
+
   it('uses var(--accent-text) for :focus-visible outline in globals.css', async () => {
     const css = await fs.readFile(GLOBALS_CSS_PATH, 'utf8');
     const clean = stripCssComments(css);
