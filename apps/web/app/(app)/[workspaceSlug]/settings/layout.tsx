@@ -2,10 +2,8 @@
 
 import Link from 'next/link';
 import { useParams, usePathname } from 'next/navigation';
-import { Loader2 } from 'lucide-react';
-import { trpc } from '@/lib/trpc';
 import { cn } from '@/lib/cn';
-import { formatTrpcError } from '@/lib/format-error';
+import { useWorkspace } from '@/components/workspace-shell';
 import { SettingsWorkspaceProvider } from './_components/settings-context';
 
 interface SettingsNavItem {
@@ -69,46 +67,7 @@ export default function WorkspaceSettingsLayout({
   const { workspaceSlug } = useParams<{ workspaceSlug: string }>();
   const pathname = usePathname();
 
-  const {
-    data: workspace,
-    isLoading: wsLoading,
-    error: wsError,
-  } = trpc.workspace.getBySlug.useQuery(
-    { slug: workspaceSlug },
-    { enabled: !!workspaceSlug }
-  );
-
-  if (wsLoading) {
-    return (
-      <div className="flex h-full items-center justify-center">
-        <Loader2 className="h-6 w-6 animate-spin text-[var(--text-tertiary)]" />
-      </div>
-    );
-  }
-
-  if (wsError || !workspace) {
-    return (
-      <div className="mx-auto w-full min-w-0 max-w-2xl px-4 py-10 sm:px-8">
-        <div className="rounded-lg border border-[var(--border-weak)] bg-[var(--bg-secondary)] p-6">
-          <h1 className="text-lg font-semibold text-[var(--text-primary)]">
-            Workspace not found
-          </h1>
-          <p className="mt-2 text-sm text-[var(--text-secondary)]">
-            {formatTrpcError(
-              wsError,
-              'You do not have access to this workspace or it does not exist.'
-            )}
-          </p>
-          <Link
-            href="/dashboard"
-            className="mt-4 inline-block text-sm font-medium text-[var(--accent)] underline"
-          >
-            Go to dashboard
-          </Link>
-        </div>
-      </div>
-    );
-  }
+  const workspace = useWorkspace();
 
   const isGuest = workspace.role === 'guest';
   const isAdmin = workspace.role === 'owner' || workspace.role === 'admin';
@@ -227,7 +186,7 @@ export default function WorkspaceSettingsLayout({
                 className={cn(
                   'shrink-0 whitespace-nowrap rounded-lg px-3 py-1.5 text-sm transition-colors',
                   active
-                    ? 'bg-[var(--accent-light)] font-medium text-[var(--accent)]'
+                    ? 'bg-[var(--accent-light)] font-medium text-[var(--accent-text)]'
                     : 'text-[var(--text-secondary)] hover:bg-[var(--bg-secondary)] hover:text-[var(--text-primary)]'
                 )}
               >
@@ -260,7 +219,7 @@ export default function WorkspaceSettingsLayout({
                     className={cn(
                       'rounded-lg px-3 py-1.5 text-sm transition-colors',
                       active
-                        ? 'bg-[var(--accent-light)] font-medium text-[var(--accent)]'
+                        ? 'bg-[var(--accent-light)] font-medium text-[var(--accent-text)]'
                         : 'text-[var(--text-secondary)] hover:bg-[var(--bg-secondary)] hover:text-[var(--text-primary)]'
                     )}
                   >
@@ -290,7 +249,7 @@ export default function WorkspaceSettingsLayout({
                       className={cn(
                         'rounded-lg px-3 py-1.5 text-sm transition-colors',
                         active
-                          ? 'bg-[var(--accent-light)] font-medium text-[var(--accent)]'
+                          ? 'bg-[var(--accent-light)] font-medium text-[var(--accent-text)]'
                           : 'text-[var(--text-secondary)] hover:bg-[var(--bg-secondary)] hover:text-[var(--text-primary)]'
                       )}
                     >

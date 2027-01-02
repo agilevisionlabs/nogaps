@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { Download, Loader2, Save } from 'lucide-react';
 import { trpc } from '@/lib/trpc';
 import { formatTrpcError } from '@/lib/format-error';
@@ -68,6 +69,7 @@ function WorkspaceNameForm({
 }) {
   const [prevInitialName, setPrevInitialName] = useState(initialName);
   const [name, setName] = useState(initialName);
+  const router = useRouter();
   const utils = trpc.useUtils();
 
   if (prevInitialName !== initialName) {
@@ -77,9 +79,9 @@ function WorkspaceNameForm({
 
   const updateWorkspace = trpc.workspace.update.useMutation({
     onSuccess: () => {
-      utils.workspace.getBySlug.invalidate();
       utils.workspace.bootstrap.invalidate({ workspaceId });
       utils.workspace.list.invalidate();
+      router.refresh();
     },
   });
 
@@ -118,7 +120,7 @@ function WorkspaceNameForm({
             type="text"
             value={name}
             onChange={(e) => setName(e.target.value)}
-            className="block min-w-0 flex-1 rounded-md border border-[var(--border-mid)] bg-[var(--bg-primary)] px-3 py-1.5 text-sm text-[var(--text-primary)] shadow-sm focus:border-[var(--accent)]"
+            className="block min-w-0 flex-1 rounded-md border border-[var(--border-mid)] bg-[var(--bg-primary)] px-3 py-1.5 text-sm text-[var(--text-primary)] shadow-sm focus:border-[var(--accent-text)]"
           />
           <button
             type="submit"

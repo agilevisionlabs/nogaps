@@ -7,6 +7,7 @@ import { trpc } from '@/lib/trpc';
 import { formatTrpcError } from '@/lib/format-error';
 import { highlightSearchTerms } from '@/lib/highlight-search-terms';
 import { useDocumentTitle } from '@/lib/use-document-title';
+import { useWorkspace } from '@/components/workspace-shell';
 import {
   Loader2,
   Search,
@@ -60,22 +61,14 @@ function SearchPageContent() {
     );
   }
 
-  // Resolve workspace
-  const {
-    data: workspace,
-    isLoading: wsLoading,
-    error: wsError,
-  } = trpc.workspace.getBySlug.useQuery({
-    slug: workspaceSlug,
-  });
+  const workspace = useWorkspace();
 
   // Load accessible spaces for filter dropdown
-  const { data: spaces } = trpc.space.list.useQuery(
-    { workspaceId: workspace?.id ?? '' },
-    { enabled: !!workspace?.id }
-  );
+  const { data: spaces } = trpc.space.list.useQuery({
+    workspaceId: workspace.id,
+  });
 
-  useDocumentTitle(['Search', workspace?.name]);
+  useDocumentTitle(['Search', workspace.name]);
 
   const isQueryTooLong = query.length > MAX_QUERY_LENGTH;
 
@@ -86,14 +79,14 @@ function SearchPageContent() {
     error: searchError,
   } = trpc.search.query.useQuery(
     {
-      workspaceId: workspace?.id ?? '',
+      workspaceId: workspace.id,
       query,
       spaceId: spaceId || undefined,
       limit: PAGE_SIZE + 1,
       offset: 0,
     },
     {
-      enabled: !!workspace?.id && query.trim().length > 0 && !isQueryTooLong,
+      enabled: query.trim().length > 0 && !isQueryTooLong,
     }
   );
 
@@ -183,7 +176,7 @@ function SearchPageContent() {
   );
 
   const handleLoadMore = useCallback(async () => {
-    if (!workspace?.id || !query.trim() || isQueryTooLong) return;
+    if (!query.trim() || isQueryTooLong) return;
     if (activeExtra.isLoadingMore || !hasMore) return;
 
     const requestKey = searchKey;
@@ -240,7 +233,7 @@ function SearchPageContent() {
       }));
     }
   }, [
-    workspace?.id,
+    workspace.id,
     query,
     spaceId,
     isQueryTooLong,
@@ -258,38 +251,6 @@ function SearchPageContent() {
   function filePathToHref(filePath: string): string {
     const withoutExt = filePath.replace(/\.md$/, '');
     return `/${workspaceSlug}/${withoutExt}`;
-  }
-
-  if (wsError) {
-    return (
-      <div className="mx-auto max-w-3xl px-4 py-10 sm:px-8">
-        <div className="rounded-lg border border-[var(--border-weak)] bg-[var(--bg-secondary)] p-6">
-          <h1 className="text-lg font-semibold text-[var(--text-primary)]">
-            Workspace not found
-          </h1>
-          <p className="mt-2 text-sm text-[var(--text-secondary)]">
-            {formatTrpcError(
-              wsError,
-              'You do not have access to this workspace or it does not exist.'
-            )}
-          </p>
-          <Link
-            href="/dashboard"
-            className="mt-4 inline-block text-sm font-medium text-[var(--accent-text)] underline"
-          >
-            Go to dashboard
-          </Link>
-        </div>
-      </div>
-    );
-  }
-
-  if (wsLoading || !workspace) {
-    return (
-      <div className="flex h-full items-center justify-center">
-        <Loader2 className="h-6 w-6 animate-spin text-[var(--text-tertiary)]" />
-      </div>
-    );
   }
 
   const selectedSpace = spaces?.find((s) => s.id === spaceId) ?? null;
@@ -347,7 +308,7 @@ function SearchPageContent() {
               aria-label="Filter by space"
               value={spaceId}
               onChange={handleSpaceChange}
-              className="w-full appearance-none rounded-lg border border-[var(--border-mid)] bg-[var(--bg-primary)] py-2 pl-3 pr-8 text-sm text-[var(--text-primary)] shadow-sm transition-colors focus:border-[var(--accent)] focus:outline-none sm:w-auto"
+              className="w-full appearance-none rounded-lg border border-[var(--border-mid)] bg-[var(--bg-primary)] py-2 pl-3 pr-8 text-sm text-[var(--text-primary)] shadow-sm transition-colors focus:border-[var(--accent-text)] focus:outline-none sm:w-auto"
             >
               <option value="">All spaces</option>
               {spaces?.map((space) => (

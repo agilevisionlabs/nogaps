@@ -7,6 +7,7 @@ import { useDocumentTitle } from '@/lib/use-document-title';
 import { getSiteUrl } from '@/lib/site-url';
 import { FormField } from '@/components/ui/form-field';
 import { ConfirmAction } from '@/components/ui/confirm-action';
+import { QueryErrorState } from '@/components/ui/query-error-state';
 import {
   AdminOnlyNotice,
   useSettingsWorkspace,
@@ -108,7 +109,16 @@ function McpDocsSection() {
       <p className="mt-2 text-sm text-[var(--text-secondary)]">
         Connect AI agents (Claude Code, Cursor, Claude Desktop, etc.) to this
         workspace via the Model Context Protocol. Authentication uses the same
-        API keys as the REST API.
+        API keys as the REST API. See the{' '}
+        <a
+          href="https://nogaps.ai/"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="font-medium text-[var(--accent-text)] underline underline-offset-2 hover:opacity-80"
+        >
+          full REST API &amp; MCP documentation
+        </a>
+        .
       </p>
 
       <dl className="mt-5 space-y-4 text-sm">
@@ -180,8 +190,16 @@ function McpDocsSection() {
               desc="CRUD operations. Writes go through the workspace storage backend (Git or S3) and emit page.* webhooks."
             />
             <ToolRow
+              name="patch_page"
+              desc="Apply targeted exact-text replacements without rewriting the full markdown body."
+            />
+            <ToolRow
               name="search_pages"
               desc="Full-text search across the workspace, ranked by relevance."
+            />
+            <ToolRow
+              name="page_outline"
+              desc="List all Markdown headings with nesting paths and 1-indexed line ranges."
             />
             <ToolRow
               name="page_head / page_tail / page_section"
@@ -372,7 +390,7 @@ function CreateKeyForm({ workspaceId }: { workspaceId: string }) {
                 onChange={(e) => setName(e.target.value)}
                 placeholder="e.g. CI/CD pipeline"
                 maxLength={100}
-                className="block w-full rounded-md border border-[var(--border-mid)] bg-[var(--bg-primary)] px-3 py-1.5 text-sm text-[var(--text-primary)] shadow-sm focus:border-[var(--accent)]"
+                className="block w-full rounded-md border border-[var(--border-mid)] bg-[var(--bg-primary)] px-3 py-1.5 text-sm text-[var(--text-primary)] shadow-sm focus:border-[var(--accent-text)]"
               />
             )}
           </FormField>
@@ -407,7 +425,7 @@ function CreateKeyForm({ workspaceId }: { workspaceId: string }) {
           <p
             id={createErrorId}
             role="alert"
-            className="mt-2 text-xs text-red-600 dark:text-red-400"
+            className="mt-2 text-xs text-[var(--error-text)]"
           >
             {formatTrpcError(create.error)}
           </p>
@@ -418,7 +436,16 @@ function CreateKeyForm({ workspaceId }: { workspaceId: string }) {
 }
 
 function KeysList({ workspaceId }: { workspaceId: string }) {
-  const { data: keys, isLoading } = trpc.apiKeys.list.useQuery({ workspaceId });
+  const {
+    data: keys,
+    isLoading,
+    error,
+    refetch,
+    isFetching,
+  } = trpc.apiKeys.list.useQuery(
+    { workspaceId },
+    { meta: { resource: 'api_keys' } }
+  );
   const utils = trpc.useUtils();
   const [hideRevoked, setHideRevoked] = useState(false);
 
@@ -439,6 +466,18 @@ function KeysList({ workspaceId }: { workspaceId: string }) {
       <div className="mt-6 flex justify-center">
         <Loader2 className="h-5 w-5 animate-spin text-[var(--text-tertiary)]" />
       </div>
+    );
+  }
+
+  if (error && keys === undefined) {
+    return (
+      <QueryErrorState
+        error={error}
+        resource="api_keys"
+        onRetry={() => refetch()}
+        isRetrying={isFetching}
+        className="mt-6 min-h-[240px]"
+      />
     );
   }
 
@@ -490,7 +529,7 @@ function KeysList({ workspaceId }: { workspaceId: string }) {
       )}
 
       {(revoke.error || deleteKey.error) && (
-        <p className="text-xs text-red-600 dark:text-red-400">
+        <p className="text-xs text-[var(--error-text)]">
           {formatTrpcError(revoke.error ?? deleteKey.error)}
         </p>
       )}
@@ -559,7 +598,7 @@ function KeysList({ workspaceId }: { workspaceId: string }) {
                               Revoke
                             </>
                           }
-                          triggerClassName="inline-flex items-center gap-1 rounded-md border border-red-300 px-2 py-1 text-xs font-medium text-red-600 hover:bg-red-50 disabled:opacity-50 dark:border-red-900/60 dark:text-red-400 dark:hover:bg-red-950/30"
+                          triggerClassName="inline-flex items-center gap-1 rounded-md border border-[var(--danger-border)] px-2 py-1 text-xs font-medium text-[var(--danger-text)] hover:bg-[var(--danger-bg-subtle)] disabled:opacity-50"
                           confirmLabel="Confirm revoke?"
                           groupAriaLabel={`Confirm revoking API key ${key.name}`}
                           isPending={revoke.isPending}
@@ -576,7 +615,7 @@ function KeysList({ workspaceId }: { workspaceId: string }) {
                               Delete
                             </>
                           }
-                          triggerClassName="inline-flex items-center gap-1 rounded-md border border-red-300 px-2 py-1 text-xs font-medium text-red-600 hover:bg-red-50 disabled:opacity-50 dark:border-red-900/60 dark:text-red-400 dark:hover:bg-red-950/30"
+                          triggerClassName="inline-flex items-center gap-1 rounded-md border border-[var(--danger-border)] px-2 py-1 text-xs font-medium text-[var(--danger-text)] hover:bg-[var(--danger-bg-subtle)] disabled:opacity-50"
                           confirmLabel="Confirm delete?"
                           groupAriaLabel={`Confirm deleting API key ${key.name}`}
                           isPending={deleteKey.isPending}

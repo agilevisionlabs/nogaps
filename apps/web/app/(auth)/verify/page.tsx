@@ -26,7 +26,10 @@ export default async function VerifyPage({
       >
         <div
           className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full"
-          style={{ background: 'var(--accent-light)', color: 'var(--accent)' }}
+          style={{
+            background: 'var(--accent-light)',
+            color: 'var(--accent-text)',
+          }}
         >
           <Mail className="h-6 w-6" aria-hidden="true" />
         </div>
@@ -41,7 +44,7 @@ export default async function VerifyPage({
             <>
               We sent a sign-in link to{' '}
               <span
-                className="font-medium"
+                className="font-medium break-words"
                 style={{ color: 'var(--text-primary)' }}
               >
                 {emailHint}
@@ -53,11 +56,16 @@ export default async function VerifyPage({
           )}
         </p>
 
+        <p className="mt-3 text-xs" style={{ color: 'var(--text-secondary)' }}>
+          Do not see it? Check your spam or junk folder, or return to sign in to
+          request a new link.
+        </p>
+
         <div className="mt-6">
           <Link
             href="/login"
             className="inline-flex items-center gap-1.5 text-sm font-medium transition-colors"
-            style={{ color: 'var(--accent)', textDecoration: 'none' }}
+            style={{ color: 'var(--accent-text)', textDecoration: 'none' }}
           >
             <ArrowLeft className="h-3.5 w-3.5" />
             Back to sign in

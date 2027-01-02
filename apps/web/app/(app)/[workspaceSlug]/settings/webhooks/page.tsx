@@ -7,6 +7,7 @@ import { toast } from '@/lib/toast-store';
 import { useDocumentTitle } from '@/lib/use-document-title';
 import { FormField } from '@/components/ui/form-field';
 import { ConfirmAction } from '@/components/ui/confirm-action';
+import { QueryErrorState } from '@/components/ui/query-error-state';
 import {
   AdminOnlyNotice,
   useSettingsWorkspace,
@@ -41,6 +42,8 @@ const EVENT_LABELS: Record<string, string> = {
   'member.invited': 'Member invited',
   'member.joined': 'Member joined',
   'share_link.created': 'Share link created',
+  'github.sync.succeeded': 'GitHub sync succeeded',
+  'github.sync.failed': 'GitHub sync failed',
 };
 
 const ALL_EVENTS = Object.keys(EVENT_LABELS);
@@ -264,7 +267,7 @@ function CreateEndpointForm({ workspaceId }: { workspaceId: string }) {
                   if (urlError) setUrlError(null);
                 }}
                 placeholder="https://example.com/webhooks/nogaps"
-                className="block w-full rounded-md border border-[var(--border-mid)] bg-[var(--bg-primary)] px-3 py-1.5 text-sm text-[var(--text-primary)] shadow-sm focus:border-[var(--accent)]"
+                className="block w-full rounded-md border border-[var(--border-mid)] bg-[var(--bg-primary)] px-3 py-1.5 text-sm text-[var(--text-primary)] shadow-sm focus:border-[var(--accent-text)]"
               />
             )}
           </FormField>
@@ -278,7 +281,7 @@ function CreateEndpointForm({ workspaceId }: { workspaceId: string }) {
                 onChange={(e) => setDescription(e.target.value)}
                 placeholder="e.g. Production Slack notifications"
                 maxLength={200}
-                className="block w-full rounded-md border border-[var(--border-mid)] bg-[var(--bg-primary)] px-3 py-1.5 text-sm text-[var(--text-primary)] shadow-sm focus:border-[var(--accent)]"
+                className="block w-full rounded-md border border-[var(--border-mid)] bg-[var(--bg-primary)] px-3 py-1.5 text-sm text-[var(--text-primary)] shadow-sm focus:border-[var(--accent-text)]"
               />
             )}
           </FormField>
@@ -291,7 +294,7 @@ function CreateEndpointForm({ workspaceId }: { workspaceId: string }) {
               <button
                 type="button"
                 onClick={toggleAllEvents}
-                className="text-xs font-medium text-[var(--accent)] hover:underline"
+                className="text-xs font-medium text-[var(--accent-text)] hover:underline"
               >
                 {allSelected ? 'Deselect all' : 'Select all'}
               </button>
@@ -332,9 +335,18 @@ function CreateEndpointForm({ workspaceId }: { workspaceId: string }) {
 }
 
 function EndpointsList({ workspaceId }: { workspaceId: string }) {
-  const { data: endpoints, isLoading } = trpc.webhooks.list.useQuery({
-    workspaceId,
-  });
+  const {
+    data: endpoints,
+    isLoading,
+    error,
+    refetch,
+    isFetching,
+  } = trpc.webhooks.list.useQuery(
+    {
+      workspaceId,
+    },
+    { meta: { resource: 'webhooks' } }
+  );
   const utils = trpc.useUtils();
   const [openDeliveries, setOpenDeliveries] = useState<Record<string, boolean>>(
     {}
@@ -416,6 +428,18 @@ function EndpointsList({ workspaceId }: { workspaceId: string }) {
     );
   }
 
+  if (error && endpoints === undefined) {
+    return (
+      <QueryErrorState
+        error={error}
+        resource="webhooks"
+        onRetry={() => refetch()}
+        isRetrying={isFetching}
+        className="mt-6 min-h-[240px]"
+      />
+    );
+  }
+
   if (!endpoints || endpoints.length === 0) {
     return (
       <div className="mt-6 rounded-lg border border-dashed border-[var(--border-mid)] p-8 text-center">
@@ -441,7 +465,7 @@ function EndpointsList({ workspaceId }: { workspaceId: string }) {
         deleteEndpoint.error ||
         rotateSecret.error ||
         test.error) && (
-        <p role="alert" className="text-xs text-red-600 dark:text-red-400">
+        <p role="alert" className="text-xs text-[var(--error-text)]">
           {formatTrpcError(
             toggle.error ??
               deleteEndpoint.error ??
@@ -611,7 +635,7 @@ function EndpointsList({ workspaceId }: { workspaceId: string }) {
                     Delete
                   </>
                 }
-                triggerClassName="inline-flex items-center gap-1 rounded-md border border-red-300 px-2 py-1 text-xs font-medium text-red-600 hover:bg-red-50 disabled:opacity-50 dark:border-red-900/60 dark:text-red-400 dark:hover:bg-red-950/30"
+                triggerClassName="inline-flex items-center gap-1 rounded-md border border-[var(--danger-border)] px-2 py-1 text-xs font-medium text-[var(--danger-text)] hover:bg-[var(--danger-bg-subtle)] disabled:opacity-50"
                 confirmLabel="Confirm delete?"
                 groupAriaLabel={`Confirm deleting webhook ${ep.url}`}
                 isPending={deleteEndpoint.isPending}
@@ -656,11 +680,16 @@ function DeliveriesPanel({
     data: deliveries,
     isLoading,
     error,
-  } = trpc.webhooks.listDeliveries.useQuery({
-    workspaceId,
-    endpointId,
-    limit: 20,
-  });
+    refetch,
+    isFetching,
+  } = trpc.webhooks.listDeliveries.useQuery(
+    {
+      workspaceId,
+      endpointId,
+      limit: 20,
+    },
+    { meta: { resource: 'webhooks' } }
+  );
 
   return (
     <div className="mt-3 rounded-md border border-[var(--border-weak)] bg-[var(--bg-secondary)] p-3">
@@ -672,10 +701,15 @@ function DeliveriesPanel({
           <Loader2 className="h-3.5 w-3.5 animate-spin" />
           Loading deliveries…
         </div>
-      ) : error ? (
-        <p className="mt-2 text-xs text-red-600 dark:text-red-400">
-          {formatTrpcError(error)}
-        </p>
+      ) : error && deliveries === undefined ? (
+        <QueryErrorState
+          variant="inline"
+          error={error}
+          resource="webhooks"
+          onRetry={() => refetch()}
+          isRetrying={isFetching}
+          className="mt-2"
+        />
       ) : !deliveries || deliveries.length === 0 ? (
         <p className="mt-2 text-xs text-[var(--text-secondary)]">
           No deliveries recorded yet.

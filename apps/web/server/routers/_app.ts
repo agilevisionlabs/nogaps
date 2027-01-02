@@ -8,6 +8,7 @@ import { sharingRouter } from './sharing';
 import { apiKeysRouter } from './api-keys';
 import { webhooksRouter } from './webhooks';
 import { githubIntegrationsRouter } from './github-integrations';
+import { starRouter } from './star';
 
 export const appRouter = router({
   workspace: workspaceRouter,
@@ -19,6 +20,7 @@ export const appRouter = router({
   apiKeys: apiKeysRouter,
   webhooks: webhooksRouter,
   githubIntegrations: githubIntegrationsRouter,
+  star: starRouter,
 });
 
 export type AppRouter = typeof appRouter;

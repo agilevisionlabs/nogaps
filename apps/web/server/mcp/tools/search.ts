@@ -60,11 +60,7 @@ export function registerSearchTools(server: McpServer) {
         'Full-text search across accessible page titles and content in the workspace. Returns matching pages ordered by relevance.',
       inputSchema: z.object({
         q: z.string().min(1).max(200).describe('Search query (plain text)'),
-        spaceId: z
-          .string()
-          .uuid()
-          .optional()
-          .describe('Limit search to a single space'),
+        spaceId: z.uuid().optional().describe('Limit search to a single space'),
         limit: z.number().int().min(1).max(100).default(20),
       }),
       annotations: { readOnlyHint: true },
@@ -119,7 +115,7 @@ export function registerSearchTools(server: McpServer) {
       description:
         'Read the first N lines of a page. Useful for previewing without loading full content.',
       inputSchema: z.object({
-        id: z.string().uuid(),
+        id: z.uuid(),
         lines: z.number().int().min(1).max(2000).default(50),
       }),
       annotations: { readOnlyHint: true },
@@ -144,7 +140,7 @@ export function registerSearchTools(server: McpServer) {
       title: 'Page tail',
       description: 'Read the last N lines of a page.',
       inputSchema: z.object({
-        id: z.string().uuid(),
+        id: z.uuid(),
         lines: z.number().int().min(1).max(2000).default(50),
       }),
       annotations: { readOnlyHint: true },
@@ -170,7 +166,7 @@ export function registerSearchTools(server: McpServer) {
       description:
         'Read a specific line range from a page (1-indexed, inclusive). Use this to fetch a section after locating it with page_grep.',
       inputSchema: z.object({
-        id: z.string().uuid(),
+        id: z.uuid(),
         startLine: z.number().int().min(1),
         endLine: z.number().int().min(1),
       }),
@@ -205,7 +201,7 @@ export function registerSearchTools(server: McpServer) {
       description:
         'List all Markdown headings in a page with their nesting path and 1-indexed startLine/endLine ranges. Use this to navigate long pages before calling page_section.',
       inputSchema: z.object({
-        id: z.string().uuid(),
+        id: z.uuid(),
       }),
       annotations: { readOnlyHint: true },
     },
@@ -231,7 +227,7 @@ export function registerSearchTools(server: McpServer) {
       description:
         'Search within a single page using a regex or literal string and return matching lines with optional surrounding context, heading path, and parsed GFM table row headers.',
       inputSchema: z.object({
-        id: z.string().uuid(),
+        id: z.uuid(),
         pattern: z.string().min(1).max(200),
         regex: z
           .boolean()
@@ -325,7 +321,7 @@ export function registerSearchTools(server: McpServer) {
       description:
         'Find all occurrences of a substring within a page and return character offsets plus the line each match falls on. Use page_grep for line-oriented matches with context.',
       inputSchema: z.object({
-        id: z.string().uuid(),
+        id: z.uuid(),
         query: z.string().min(1),
         ignoreCase: z.boolean().default(true),
         maxMatches: z.number().int().min(1).max(500).default(100),
