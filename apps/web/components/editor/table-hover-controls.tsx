@@ -14,74 +14,13 @@ import {
   selectRowCommand,
 } from '@milkdown/preset-gfm';
 import { TextSelection } from '@milkdown/prose/state';
+import {
+  attachTableHoverListeners,
+  type HoverState,
+} from './table-hover-controller';
 
 interface Props {
   editable: boolean;
-}
-
-type EdgeZone = 'right' | 'left' | 'bottom' | 'top' | null;
-
-interface ClipRect {
-  top: number;
-  left: number;
-  right: number;
-  bottom: number;
-}
-
-interface HoverState {
-  cell: HTMLElement;
-  cellRect: DOMRect;
-  tableRect: DOMRect;
-  clipRect: ClipRect;
-  rowIndex: number;
-  colIndex: number;
-  edgeZone: EdgeZone;
-}
-
-const EDGE_ZONE_PX = 10;
-const EDGE_HYSTERESIS_PX = 2;
-// How far above / to the left of the table the cursor can stray while still
-// "reaching" the row/column handles without us clearing the hover state.
-const HANDLE_REACH_PX = 32;
-
-function getVisibleClipRect(tableEl: HTMLElement): ClipRect {
-  let top = 0;
-  let left = 0;
-  let right = window.innerWidth;
-  let bottom = window.innerHeight;
-
-  let parent = tableEl.parentElement;
-  while (
-    parent &&
-    parent !== document.body &&
-    parent !== document.documentElement
-  ) {
-    const style = window.getComputedStyle(parent);
-    const clipsX =
-      style.overflowX === 'auto' ||
-      style.overflowX === 'scroll' ||
-      style.overflowX === 'hidden' ||
-      style.overflowX === 'clip';
-    const clipsY =
-      style.overflowY === 'auto' ||
-      style.overflowY === 'scroll' ||
-      style.overflowY === 'hidden' ||
-      style.overflowY === 'clip';
-    if (clipsX || clipsY) {
-      const rect = parent.getBoundingClientRect();
-      if (clipsX) {
-        left = Math.max(left, rect.left);
-        right = Math.min(right, rect.right);
-      }
-      if (clipsY) {
-        top = Math.max(top, rect.top);
-        bottom = Math.min(bottom, rect.bottom);
-      }
-    }
-    parent = parent.parentElement;
-  }
-
-  return { top, left, right, bottom };
 }
 
 export function TableHoverControls({ editable }: Props) {
@@ -102,232 +41,33 @@ export function TableHoverControls({ editable }: Props) {
   useEffect(() => {
     if (!editable) return;
 
-    let editorEl: HTMLElement | null = null;
-
-    const resolveEditor = () => {
-      if (editorEl && editorEl.isConnected) return;
-      const editor = getInstance();
-      if (!editor) return;
-      try {
-        editor.action((ctx: any) => {
-          const view = ctx.get(editorViewCtx);
-          editorEl = view.dom as HTMLElement;
-        });
-      } catch {
-        // editor not ready yet
-      }
-    };
-
-    const handleMouseMove = (event: MouseEvent) => {
-      resolveEditor();
-      if (!editorEl) return;
-
-      const stack = document.elementsFromPoint(event.clientX, event.clientY);
-      let cell: HTMLElement | null = null;
-      let overControls = false;
-
-      for (const el of stack) {
-        if (
-          !overControls &&
-          containerRef.current &&
-          containerRef.current.contains(el)
-        ) {
-          overControls = true;
+    return attachTableHoverListeners({
+      getEditorEl: () => {
+        const editor = getInstance();
+        if (!editor) return null;
+        let dom: HTMLElement | null = null;
+        try {
+          editor.action((ctx: any) => {
+            const view = ctx.get(editorViewCtx);
+            dom = view.dom as HTMLElement;
+          });
+        } catch {
+          // editor not ready yet
         }
-        if (!cell) {
-          const candidate = (el as HTMLElement).closest?.('td, th') ?? null;
-          if (candidate && editorEl.contains(candidate)) {
-            cell = candidate as HTMLElement;
-          }
-        }
-      }
-
-      if (overControls && hoverRef.current) return;
-
-      if (!cell) {
-        // The cursor is outside any cell, but it may still be travelling from
-        // a cell toward one of the row/column handles (which sit a few px
-        // above / to the left of the table). Keep the current hover state
-        // alive while we're inside that reach buffer so the handle does not
-        // disappear out from under the user.
-        const prev = hoverRef.current;
-        if (prev) {
-          const tableEl = prev.cell.closest('table') as HTMLElement | null;
-          const tableRect = tableEl?.getBoundingClientRect() ?? null;
-          if (tableRect) {
-            const x = event.clientX;
-            const y = event.clientY;
-            const inTopReach =
-              y >= tableRect.top - HANDLE_REACH_PX &&
-              y < tableRect.top &&
-              x >= tableRect.left - HANDLE_REACH_PX &&
-              x <= tableRect.right;
-            const inLeftReach =
-              x >= tableRect.left - HANDLE_REACH_PX &&
-              x < tableRect.left &&
-              y >= tableRect.top - HANDLE_REACH_PX &&
-              y <= tableRect.bottom;
-            if (inTopReach || inLeftReach) return;
-          }
-          setHover(null);
-          setRowMenu(false);
-          setColMenu(false);
-          setDeletePreview(null);
-        }
-        return;
-      }
-
-      const cellRect = cell.getBoundingClientRect();
-      const distRight = cellRect.right - event.clientX;
-      const distLeft = event.clientX - cellRect.left;
-      const distBottom = cellRect.bottom - event.clientY;
-      const distTop = event.clientY - cellRect.top;
-      // Pick the closest edge within EDGE_ZONE_PX. Detecting left/top as well
-      // as right/bottom keeps the divider anchored to a single shared border
-      // when the cursor slides across it — otherwise the divider would
-      // disappear the moment the cursor crossed into the neighbouring cell.
-      const candidates: Array<[EdgeZone, number]> = [];
-      if (distRight >= 0 && distRight <= EDGE_ZONE_PX)
-        candidates.push(['right', distRight]);
-      if (distLeft >= 0 && distLeft <= EDGE_ZONE_PX)
-        candidates.push(['left', distLeft]);
-      if (distBottom >= 0 && distBottom <= EDGE_ZONE_PX)
-        candidates.push(['bottom', distBottom]);
-      if (distTop >= 0 && distTop <= EDGE_ZONE_PX)
-        candidates.push(['top', distTop]);
-      candidates.sort((a, b) => a[1] - b[1]);
-      const prev = hoverRef.current;
-      let edgeZone: EdgeZone = candidates[0]?.[0] ?? null;
-      // Avoid 1px diagonal corner flicker by keeping the previous edge when
-      // it is still within EDGE_HYSTERESIS_PX of the closest candidate.
-      if (
-        prev?.edgeZone &&
-        candidates.length > 1 &&
-        candidates[0] &&
-        prev.edgeZone !== candidates[0][0]
-      ) {
-        const prevCandidate = candidates.find(
-          ([zone]) => zone === prev.edgeZone
-        );
-        if (
-          prevCandidate &&
-          prevCandidate[1] - candidates[0][1] <= EDGE_HYSTERESIS_PX
-        ) {
-          edgeZone = prevCandidate[0];
-        }
-      }
-
-      const rowEl = cell.closest('tr') as HTMLTableRowElement | null;
-      const tableEl = cell.closest('table');
-      if (!rowEl || !tableEl) return;
-
-      const allRows = Array.from(
-        tableEl.querySelectorAll('tr')
-      ) as HTMLTableRowElement[];
-      const rowIndex = allRows.indexOf(rowEl);
-      const colIndex = Array.from(rowEl.children).indexOf(cell);
-      if (rowIndex < 0 || colIndex < 0) return;
-
-      const next: HoverState = {
-        cell,
-        cellRect,
-        tableRect: tableEl.getBoundingClientRect(),
-        clipRect: getVisibleClipRect(tableEl),
-        rowIndex,
-        colIndex,
-        edgeZone,
-      };
-
-      const sameCell = prev && prev.cell === cell;
-      if (
-        sameCell &&
-        prev.edgeZone === next.edgeZone &&
-        prev.cellRect.left === next.cellRect.left &&
-        prev.cellRect.top === next.cellRect.top &&
-        prev.cellRect.width === next.cellRect.width &&
-        prev.cellRect.height === next.cellRect.height &&
-        prev.tableRect.left === next.tableRect.left &&
-        prev.tableRect.top === next.tableRect.top &&
-        prev.tableRect.width === next.tableRect.width &&
-        prev.tableRect.height === next.tableRect.height
-      ) {
-        return;
-      }
-
-      setHover(next);
-      if (!sameCell) {
+        return dom;
+      },
+      getContainerEl: () => containerRef.current,
+      getHover: () => hoverRef.current,
+      setHover: (next) => {
+        hoverRef.current = next;
+        setHover(next);
+      },
+      resetMenus: () => {
         setRowMenu(false);
         setColMenu(false);
         setDeletePreview(null);
-      }
-    };
-
-    const handleScrollOrResize = () => {
-      const prev = hoverRef.current;
-      if (!prev) return;
-      if (!prev.cell.isConnected) {
-        setHover(null);
-        setRowMenu(false);
-        setColMenu(false);
-        setDeletePreview(null);
-        return;
-      }
-      const tableEl = prev.cell.closest('table');
-      if (!tableEl) {
-        setHover(null);
-        return;
-      }
-      const cellRect = prev.cell.getBoundingClientRect();
-      const tableRect = tableEl.getBoundingClientRect();
-      const clipRect = getVisibleClipRect(tableEl);
-      if (
-        cellRect.bottom < clipRect.top ||
-        cellRect.top > clipRect.bottom ||
-        cellRect.right < clipRect.left ||
-        cellRect.left > clipRect.right
-      ) {
-        setHover(null);
-        setRowMenu(false);
-        setColMenu(false);
-        setDeletePreview(null);
-        return;
-      }
-      setHover({
-        ...prev,
-        cellRect,
-        tableRect,
-        clipRect,
-      });
-    };
-
-    const handleMouseDown = (event: MouseEvent) => {
-      if (!containerRef.current) return;
-      if (containerRef.current.contains(event.target as Node)) return;
-      setRowMenu(false);
-      setColMenu(false);
-      setDeletePreview(null);
-    };
-
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setRowMenu(false);
-        setColMenu(false);
-        setDeletePreview(null);
-      }
-    };
-
-    document.addEventListener('mousemove', handleMouseMove);
-    document.addEventListener('mousedown', handleMouseDown);
-    document.addEventListener('keydown', handleKeyDown);
-    document.addEventListener('scroll', handleScrollOrResize, true);
-    window.addEventListener('resize', handleScrollOrResize);
-    return () => {
-      document.removeEventListener('mousemove', handleMouseMove);
-      document.removeEventListener('mousedown', handleMouseDown);
-      document.removeEventListener('keydown', handleKeyDown);
-      document.removeEventListener('scroll', handleScrollOrResize, true);
-      window.removeEventListener('resize', handleScrollOrResize);
-    };
+      },
+    });
   }, [editable, getInstance]);
 
   const placeSelectionInCell = (
@@ -423,11 +163,15 @@ export function TableHoverControls({ editable }: Props) {
 
   // Full-row rect (height/top of the row, width of the visible table) for the
   // "delete row" preview overlay.
-  const rowEl = hover.cell.closest('tr') as HTMLElement | null;
-  const rowClientRect = rowEl?.getBoundingClientRect() ?? cellRect;
-  const rowTop = Math.max(rowClientRect.top, clipRect.top);
-  const rowBottom = Math.min(rowClientRect.bottom, clipRect.bottom);
-  const rowHeight = Math.max(0, rowBottom - rowTop);
+  let rowTop = 0;
+  let rowHeight = 0;
+  if (deletePreview === 'row') {
+    const rowEl = hover.cell.closest('tr') as HTMLElement | null;
+    const rowClientRect = rowEl?.getBoundingClientRect() ?? cellRect;
+    rowTop = Math.max(rowClientRect.top, clipRect.top);
+    const rowBottom = Math.min(rowClientRect.bottom, clipRect.bottom);
+    rowHeight = Math.max(0, rowBottom - rowTop);
+  }
 
   // Use a fixed viewport-sized container with overflow:hidden so controls and
   // dividers can NEVER expand document.body or trigger window scrollbars.
