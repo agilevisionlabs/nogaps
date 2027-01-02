@@ -716,7 +716,7 @@ export function Sidebar({
 
         {/* ── Scrollable area ── */}
         <div
-          className="flex-1 overflow-y-auto touch-pan-y"
+          className="flex-1 overflow-y-auto [touch-action:pan-y_pinch-zoom]"
           style={{ padding: '0 8px 8px' }}
         >
           {dragError && (

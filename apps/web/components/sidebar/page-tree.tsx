@@ -620,8 +620,8 @@ const PageTreeNode = memo(function PageTreeNode({
             title="Drag to move"
             className="touch-none opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 max-md:opacity-100 touch:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--accent)]"
             style={{
-              width: 16,
-              height: 18,
+              width: 24,
+              height: 24,
               display: 'inline-flex',
               alignItems: 'center',
               justifyContent: 'center',
@@ -715,6 +715,14 @@ const PageTreeNode = memo(function PageTreeNode({
         ) : (
           <Link
             href={href}
+            draggable={canEdit ? false : undefined}
+            onMouseDown={
+              canEdit
+                ? (e) => {
+                    listeners?.onMouseDown?.(e);
+                  }
+                : undefined
+            }
             style={{
               flex: 1,
               minWidth: 0,
