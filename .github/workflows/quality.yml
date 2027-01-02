@@ -170,9 +170,6 @@ jobs:
     name: E2E Tests
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    # Non-blocking until pre-existing E2E failures on main are resolved and
-    # the suite is green across consecutive PRs.
-    continue-on-error: true
     services:
       postgres:
         image: postgres:17-alpine
@@ -246,7 +243,7 @@ jobs:
         run: echo "version=$(node -p "require('./node_modules/@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
       - name: Cache Playwright browsers
         id: playwright-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ steps.playwright-version.outputs.version }}
@@ -263,6 +260,10 @@ jobs:
       - name: Seed local demo data
         run: pnpm db:seed
       - name: Start @nogaps/web and @nogaps/collab and run Playwright E2E tests
+        id: run-e2e
+        # Non-blocking at the step level until pre-existing E2E failures on main
+        # are resolved and the suite is green across consecutive PRs.
+        continue-on-error: true
         run: |
           NODE_ENV=development pnpm --filter @nogaps/collab dev >/tmp/collab-dev.log 2>&1 &
           COLLAB_PID=$!
@@ -317,8 +318,11 @@ jobs:
           curl -sf http://localhost:4000/login >/dev/null
 
           pnpm e2e
+      - name: Warn on non-blocking E2E failures
+        if: steps.run-e2e.outcome == 'failure'
+        run: echo "::warning title=Non-blocking E2E failures::Playwright E2E tests reported failures (non-blocking while pre-existing failures on main are resolved). Download the playwright-report-e2e artifact for details."
       - name: Upload Playwright report on failure
-        if: failure()
+        if: failure() || steps.run-e2e.outcome == 'failure'
         uses: actions/upload-artifact@v7
         with:
           name: playwright-report-e2e
