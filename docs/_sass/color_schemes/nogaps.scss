@@ -1,0 +1,29 @@
+$color-scheme: light;
+
+// Light-theme base literals matching apps/web/app/globals.css (:root)
+// Component styling and design tokens live in custom/custom.scss
+$body-background-color: #ffffff;
+$sidebar-color: #f6f5f2;
+$code-background-color: #f4f4f5;
+$table-background-color: #ffffff;
+$search-background-color: #ffffff;
+$base-button-color: #ffffff;
+$feedback-color: #f6f5f2;
+$border-color: rgba(0, 0, 0, 0.08);
+
+// Text, link & accent tokens
+$body-text-color: #1f1f1d;
+$body-heading-color: #0f0f0e;
+$nav-child-link-color: #56564f;
+$search-result-preview-color: #56564f;
+$link-color: #5b53c2;
+$btn-primary-color: #5b53c2;
+
+// Typography stacks matching apps/web/app/globals.css
+$body-font-family:
+  'Inter',
+  -apple-system,
+  BlinkMacSystemFont,
+  'Segoe UI',
+  sans-serif;
+$mono-font-family: 'SF Mono', 'Fira Code', 'Cascadia Code', monospace;

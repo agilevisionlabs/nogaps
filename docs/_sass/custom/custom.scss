@@ -1,72 +1,898 @@
+// =============================================================================
+// NoGaps Design Tokens (exact parity with apps/web/app/globals.css
+// and apps/web/components/published/published-styles.css)
+// =============================================================================
+
+:root {
+  color-scheme: light;
+
+  // Surfaces & chrome
+  --bg-primary: #ffffff;
+  --bg-secondary: #f6f5f2;
+  --bg-tertiary: #eeecea;
+  --bg-info: #e6f1fb;
+
+  // Text
+  --text-primary: #1a1a18;
+  --text-secondary: #56564f;
+  --text-tertiary: #64645c;
+  --text-danger: #c81e1e;
+  --text-info: #0c447c;
+
+  // Borders & radii
+  --border-weak: rgba(0, 0, 0, 0.43);
+  --border-mid: rgba(0, 0, 0, 0.48);
+  --border-strong: rgba(0, 0, 0, 0.58);
+  --border-info: #378add;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+
+  // Typography
+  --font-sans:
+    'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-mono: 'SF Mono', 'Fira Code', 'Cascadia Code', monospace;
+
+  // Brand & accent
+  --accent: #5b53c2;
+  --accent-hover: #4840a8;
+  --accent-text: #5b53c2;
+  --accent-light: #eeedfe;
+
+  // Semantic status
+  --danger-text: #b91c1c;
+  --success-text: #085041;
+  --warning-bg: #faeeda;
+  --warning-text: #633806;
+
+  // Document / editor surface
+  --editor-bg: #ffffff;
+  --editor-surface: #ffffff;
+  --editor-muted: #f4f4f5;
+  --editor-muted-strong: #e7e7e8;
+  --editor-border: rgba(0, 0, 0, 0.08);
+  --editor-control-border: rgba(0, 0, 0, 0.45);
+  --editor-quote-border: rgba(0, 0, 0, 0.43);
+  --editor-text: #1f1f1d;
+  --editor-text-strong: #0f0f0e;
+  --editor-text-muted: #6b6b64;
+  --editor-selection-bg: #bfdbfe;
+  --editor-selection-text: inherit;
+
+  // Syntax highlighting (apps/web/components/published/published-styles.css)
+  --syntax-comment: #5c5c55;
+  --syntax-keyword: #4840a8;
+  --syntax-string: #085041;
+  --syntax-number: #8a3b00;
+  --syntax-title: #1d4ed8;
+  --syntax-attr: #5b21b6;
+  --syntax-deletion: #b91c1c;
+
+  // Docs-specific adaptive values
+  --nogaps-popover-shadow:
+    0 12px 28px -4px rgba(15, 23, 42, 0.12),
+    0 2px 8px -1px rgba(15, 23, 42, 0.06);
+  --nogaps-overlay-bg: rgba(0, 0, 0, 0.4);
+  --nogaps-btn-secondary-bg: var(--bg-primary);
+  --nogaps-btn-secondary-hover-bg: var(--bg-secondary);
+  --nogaps-btn-secondary-border: var(--border-weak);
+
+  accent-color: var(--accent-text);
+}
+
+// =============================================================================
+// Base, Selection, Focus & Skip Link
+// =============================================================================
+
 body {
+  font-family: var(--font-sans);
+  color: var(--text-primary);
+  background-color: var(--bg-primary);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
 
-// Prose typography parity with apps/web/components/editor/editor-styles.css
+div.opaque {
+  background-color: var(--bg-primary);
+}
+
+::selection {
+  background-color: var(--editor-selection-bg);
+  color: var(--editor-selection-text);
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: 2px;
+}
+
+a {
+  color: var(--accent-text);
+}
+
+a.skip-to-main:focus,
+a.skip-to-main:active {
+  color: var(--text-primary);
+  background-color: var(--bg-primary);
+  border: 2px solid var(--accent-text);
+  border-radius: var(--radius-md);
+}
+
+// =============================================================================
+// Sidebar & Navigation (apps/web/components/sidebar/index.tsx & page-tree.tsx)
+// =============================================================================
+
+.side-bar {
+  background-color: var(--bg-secondary);
+  border-right-color: var(--editor-border);
+}
+
+.site-header {
+  min-height: 3.5rem;
+  height: 3.5rem;
+  max-height: 3.5rem;
+  border-bottom: 1px solid var(--editor-border);
+  background-color: var(--bg-secondary);
+}
+
+.site-title {
+  color: var(--text-primary);
+  padding: 0 16px;
+
+  &:hover {
+    background-image: none;
+  }
+}
+
+.site-logo {
+  height: 26px;
+  max-height: 26px;
+  background-image: url('/assets/logo-horizontal.svg');
+  background-repeat: no-repeat;
+  background-position: left center;
+  background-size: contain;
+}
+
+.site-button {
+  color: var(--text-secondary);
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
+
+  &:hover {
+    color: var(--text-primary);
+    background-image: none;
+    background-color: var(--bg-tertiary);
+  }
+}
+
+.site-header .site-button {
+  color: var(--text-secondary);
+
+  .icon,
+  svg {
+    color: currentColor;
+  }
+
+  &:hover {
+    color: var(--text-primary);
+    background-color: var(--bg-tertiary);
+  }
+}
+
+.site-nav {
+  padding: 12px 8px 16px;
+}
+
+.nav-list {
+  .nav-list-item {
+    font-size: 13px !important;
+    margin-bottom: 2px;
+
+    .nav-list-link {
+      display: block;
+      min-height: 30px;
+      padding: 5px 8px;
+      line-height: 1.45;
+      color: var(--text-secondary);
+      font-weight: 400;
+      border-radius: var(--radius-sm);
+      background-image: none;
+      transition:
+        background-color 120ms ease,
+        color 120ms ease;
+
+      &:hover {
+        color: var(--text-primary);
+        background-color: var(--bg-primary);
+        background-image: none;
+      }
+
+      &.active {
+        color: var(--text-primary);
+        font-weight: 500;
+        background-color: var(--bg-primary);
+        background-image: none;
+        text-decoration: none;
+      }
+    }
+
+    .nav-list-expander {
+      width: 28px;
+      height: 30px;
+      padding: 6px;
+      color: var(--text-tertiary);
+      border-radius: var(--radius-sm);
+      background-image: none;
+
+      &:hover {
+        color: var(--text-primary);
+        background-color: var(--bg-tertiary);
+        background-image: none;
+      }
+    }
+
+    > .nav-list {
+      padding-left: 12px;
+      margin-top: 2px;
+
+      .nav-list-item {
+        .nav-list-link {
+          color: var(--text-secondary);
+
+          &:hover,
+          &.active {
+            color: var(--text-primary);
+          }
+        }
+
+        .nav-list-expander {
+          color: var(--text-tertiary);
+        }
+      }
+    }
+  }
+
+  &.nav-category-list
+    > .nav-list-item
+    > .nav-list
+    > .nav-list-item
+    > .nav-list-link {
+    color: var(--text-secondary);
+
+    &:hover,
+    &.active {
+      color: var(--text-primary);
+    }
+  }
+}
+
+.site-footer {
+  font-size: 12px !important;
+  color: var(--text-tertiary);
+  padding: 12px 16px;
+  border-top: 1px solid var(--editor-border);
+
+  a {
+    color: var(--text-secondary);
+    text-decoration: underline;
+    text-decoration-color: var(--editor-quote-border);
+    text-underline-offset: 2px;
+
+    &:hover {
+      color: var(--text-primary);
+      text-decoration-color: currentColor;
+    }
+  }
+}
+
+// =============================================================================
+// Top Header, Search & Aux Nav (apps/web/components/published/published-document-shell.tsx)
+// =============================================================================
+
+.side-bar + .main .main-header {
+  background-color: var(--bg-primary);
+  border-bottom: 1px solid var(--editor-border);
+}
+
+.main-header {
+  background-color: var(--bg-primary);
+  border-bottom: 1px solid var(--editor-border);
+
+  @media (min-width: 50rem) {
+    height: 3.5rem;
+  }
+}
+
+.search-input {
+  font-family: var(--font-sans);
+  font-size: 13.5px;
+  color: var(--text-primary);
+  background-color: var(--bg-primary);
+
+  &::placeholder {
+    color: var(--text-tertiary);
+    opacity: 1;
+  }
+
+  &:focus + .search-label .search-icon {
+    color: var(--accent-text);
+  }
+}
+
+.search-label .search-icon {
+  color: var(--text-tertiary);
+  width: 1rem;
+  height: 1rem;
+}
+
+.search-active {
+  .search-input-wrap {
+    box-shadow: var(--nogaps-popover-shadow);
+  }
+
+  .search-input {
+    background-color: var(--bg-primary);
+  }
+
+  .search-overlay {
+    background-color: var(--nogaps-overlay-bg);
+  }
+}
+
+.search-results {
+  background-color: var(--bg-primary);
+  border: 1px solid var(--editor-border);
+  border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+  box-shadow: var(--nogaps-popover-shadow);
+  color: var(--text-primary);
+  padding: 6px;
+}
+
+.search-input-wrap {
+  border-radius: var(--radius-sm);
+  box-shadow: none;
+}
+
+@media (max-width: 49.99rem) {
+  .search-input-wrap {
+    border: 1px solid var(--editor-border);
+    background-color: var(--bg-primary);
+  }
+}
+
+.search-result {
+  color: var(--text-primary);
+  border-radius: var(--radius-sm);
+
+  &:hover,
+  &.active {
+    background-color: var(--bg-secondary);
+  }
+}
+
+.search-result-doc .search-result-icon {
+  color: var(--accent-text);
+}
+
+.search-result-rel-url {
+  color: var(--text-tertiary);
+}
+
+.search-result-previews {
+  color: var(--text-secondary);
+  border-left-color: var(--editor-border);
+}
+
+.search-result-highlight {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.search-no-result {
+  color: var(--text-secondary);
+}
+
+.search-button {
+  background-color: var(--bg-primary);
+  border: 1px solid var(--border-weak);
+  color: var(--accent-text);
+  box-shadow: var(--nogaps-popover-shadow);
+}
+
+.aux-nav {
+  font-size: 13px !important;
+
+  .aux-nav-list-item a.site-button {
+    display: inline-flex;
+    align-items: center;
+    padding: 8px 12px;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--text-secondary);
+    background: transparent;
+
+    @media (min-width: 50rem) {
+      padding: 0 12px;
+    }
+
+    &:hover {
+      color: var(--text-primary);
+      background-color: var(--bg-secondary);
+      background-image: none;
+    }
+  }
+}
+
+// =============================================================================
+// Breadcrumbs & Page Footer
+// =============================================================================
+
+.breadcrumb-nav-list-item {
+  font-size: 13px !important;
+  color: var(--text-secondary);
+
+  a {
+    color: var(--text-secondary);
+    text-decoration: none;
+
+    &:hover {
+      color: var(--text-primary);
+    }
+  }
+
+  &::after {
+    color: var(--text-tertiary);
+  }
+}
+
+.main-content-wrap {
+  max-width: 78ch;
+
+  > footer,
+  .main-content > footer {
+    color: var(--text-secondary);
+
+    p,
+    .text-small,
+    .text-grey-dk-100 {
+      font-size: 12px !important;
+      color: var(--text-secondary) !important;
+    }
+
+    a {
+      color: var(--text-secondary);
+      text-decoration: underline;
+      text-decoration-color: var(--editor-quote-border);
+      text-underline-offset: 2px;
+
+      &:hover {
+        color: var(--text-primary);
+        text-decoration-color: currentColor;
+      }
+    }
+  }
+}
+
+// =============================================================================
+// Document Prose Typography (apps/web/components/editor/editor-styles.css)
+// =============================================================================
+
 .main-content {
+  font-family: var(--font-sans);
   font-size: 15px;
   line-height: 1.65;
+  color: var(--editor-text);
 
+  // Headings
   h1,
   h2,
-  h3 {
-    font-weight: 700;
+  h3,
+  h4,
+  h5,
+  h6,
+  #toctitle {
+    font-family: var(--font-sans);
+    color: var(--editor-text-strong);
+    text-transform: none;
   }
 
   h1 {
     font-size: 2em !important;
+    font-weight: 700;
     line-height: 1.15;
     letter-spacing: -0.01em;
+    margin-top: 1.5em;
+    margin-bottom: 0.5em;
   }
 
-  h2 {
+  h2,
+  #toctitle {
     font-size: 20px !important;
+    font-weight: 700;
     line-height: 1.25;
     letter-spacing: -0.005em;
+    margin: 32px 0 12px;
   }
 
   h3 {
     font-size: 16px !important;
+    font-weight: 700;
     line-height: 1.35;
+    letter-spacing: 0;
+    margin: 24px 0 10px;
+  }
+
+  h4 {
+    font-size: 15px !important;
+    font-weight: 600;
+    line-height: 1.4;
+    letter-spacing: 0;
+    margin: 20px 0 8px;
+  }
+
+  h5 {
+    font-size: 14px !important;
+    font-weight: 600;
+    line-height: 1.4;
+    margin: 16px 0 8px;
+  }
+
+  h6 {
+    font-size: 13px !important;
+    font-weight: 600;
+    line-height: 1.4;
+    color: var(--editor-text-muted);
+    margin: 16px 0 8px;
+  }
+
+  main > h1:first-child,
+  main > h2:first-child,
+  main > h3:first-child,
+  > h1:first-child,
+  > h2:first-child,
+  > h3:first-child {
+    margin-top: 0;
+  }
+
+  .anchor-heading {
+    text-decoration: none;
+
+    svg {
+      color: var(--text-tertiary);
+      transition: color 120ms ease;
+    }
+
+    &:hover svg,
+    &:focus-visible svg {
+      color: var(--accent-text);
+    }
+  }
+
+  // Paragraphs & inline semantics
+  p {
+    margin-top: 0;
+    margin-bottom: 16px;
+    color: var(--editor-text);
+  }
+
+  strong {
+    font-weight: 700;
+    color: var(--editor-text-strong);
+  }
+
+  em {
+    font-style: italic;
+  }
+
+  del {
+    text-decoration: line-through;
+    color: var(--editor-text-muted);
+  }
+
+  // Links (NoGaps accent-text with subtle underline matching editor-styles.css)
+  a:not(.btn):not(.anchor-heading) {
+    color: var(--accent-text);
+    text-decoration: underline;
+    text-decoration-color: var(--editor-quote-border);
+    text-underline-offset: 2px;
+    transition:
+      color 120ms ease,
+      text-decoration-color 120ms ease;
+
+    &:hover {
+      text-decoration-color: currentColor;
+    }
+  }
+
+  // Lists — restore native markers matching editor-styles.css
+  ul,
+  ol {
+    margin: 0 0 14px 22px;
+    padding-left: 0;
+    color: var(--editor-text);
+  }
+
+  ul {
+    list-style-type: disc;
+
+    > li::before {
+      content: none;
+    }
+  }
+
+  ol {
+    list-style-type: decimal;
+    counter-reset: none;
+
+    > li::before {
+      content: none;
+    }
+  }
+
+  li {
+    margin-bottom: 5px;
+
+    &::marker {
+      color: var(--text-tertiary);
+    }
+
+    > p {
+      margin-bottom: 0.25em;
+    }
+  }
+
+  ul ul,
+  ol ol,
+  ul ol,
+  ol ul {
+    margin-top: 0.25em;
+    margin-bottom: 0.25em;
+  }
+
+  .task-list-item {
+    list-style-type: none;
+  }
+
+  // Blockquotes (exact parity with editor-styles.css)
+  blockquote {
+    background: transparent;
+    border-left: 3px solid var(--editor-quote-border);
+    border-radius: 0;
+    padding: 2px 0 2px 16px;
+    margin: 16px 0;
+    font-size: 15px;
+    color: var(--editor-text-muted);
+
+    p {
+      color: inherit;
+
+      &:last-child {
+        margin-bottom: 0;
+      }
+    }
+
+    strong {
+      color: var(--editor-text-strong);
+    }
+  }
+
+  // Horizontal rules
+  hr {
+    border: none;
+    border-top: 1px solid var(--editor-border);
+    background-color: transparent;
+    height: 0;
+    margin: 24px 0;
+  }
+
+  // Inline code (borderless chip matching editor-styles.css)
+  :not(pre, figure) > code {
+    font-family: var(--font-mono);
+    font-size: 0.88em;
+    font-weight: 400;
+    line-height: 1.4;
+    background-color: var(--editor-muted);
+    color: var(--editor-text-strong);
+    border: none;
+    padding: 0.15em 0.4em;
+    border-radius: 4px;
+  }
+
+  a:not(.btn) > code {
+    color: var(--accent-text);
+  }
+
+  // Fenced code blocks (matching editor-styles.css & published-styles.css)
+  div.highlighter-rouge,
+  div.listingblock > div.content,
+  figure.highlight {
+    margin: 14px 0;
+    background-color: var(--editor-muted);
+    border: 1px solid var(--editor-border);
+    border-radius: var(--radius-sm);
+    box-shadow: none;
+    overflow: hidden;
+  }
+
+  div.highlighter-rouge div.highlight {
+    background-color: transparent;
+    padding: 14px 18px;
+    margin: 0;
+    border: 0;
+    overflow-x: auto;
   }
 
   pre,
   pre.highlight {
-    font-family: $mono-font-family;
+    font-family: var(--font-mono);
     font-size: 13px;
     line-height: 1.65;
+    color: var(--editor-text);
+    background-color: transparent;
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+  }
+
+  // Standalone <pre> not inside .highlighter-rouge
+  main > pre,
+  > pre {
+    background-color: var(--editor-muted);
+    border: 1px solid var(--editor-border);
+    border-radius: var(--radius-sm);
+    padding: 14px 18px;
+    margin: 14px 0;
+    overflow-x: auto;
   }
 
   pre code {
+    font-family: inherit;
     font-size: inherit;
     line-height: inherit;
+    color: inherit;
     background-color: transparent;
     border: 0;
     padding: 0;
+    border-radius: 0;
   }
 
-  :not(pre, figure) > code {
-    font-family: $mono-font-family;
-    font-size: 0.88em;
-    background-color: #242422;
-    color: #ededea;
-    padding: 0.15em 0.4em;
-    border-radius: 4px;
+  // Copy code button inside code blocks
+  div.highlighter-rouge > button,
+  div.listingblock > div.content > button,
+  figure.highlight > button {
+    top: 8px;
+    right: 8px;
+    width: 14px;
+    height: 14px;
+    padding: 6px;
+    border: 1px solid var(--editor-border);
+    border-radius: var(--radius-sm);
+    background-color: var(--bg-primary);
+    color: var(--text-secondary);
+    box-sizing: content-box;
+    transition:
+      opacity 120ms ease,
+      background-color 120ms ease,
+      color 120ms ease;
+
+    svg {
+      fill: currentColor;
+      width: 14px;
+      height: 14px;
+      display: block;
+    }
+
+    &:hover {
+      background-color: var(--bg-secondary);
+      color: var(--text-primary);
+    }
+  }
+
+  // Tables (flat bordered grid matching editor-styles.css)
+  .table-wrapper {
+    display: block;
+    width: 100%;
+    max-width: 100%;
+    margin: 14px 0;
+    overflow-x: auto;
+    border-radius: var(--radius-sm);
+    box-shadow: none;
+  }
+
+  table {
+    width: 100%;
+    min-width: 100%;
+    border-collapse: collapse;
+    font-size: 14px;
+    margin: 0;
+  }
+
+  th,
+  td {
+    font-size: 14px !important;
+    border: 1px solid var(--editor-border);
+    padding: 8px 10px;
+    text-align: left;
+    vertical-align: top;
+    min-width: 110px;
+    box-sizing: border-box;
+  }
+
+  th {
+    background-color: var(--editor-muted-strong);
+    color: var(--editor-text-strong);
+    font-weight: 600;
+  }
+
+  td {
+    background-color: var(--editor-bg);
+    color: var(--editor-text);
+  }
+
+  tbody tr:last-of-type th,
+  tbody tr:last-of-type td {
+    border-bottom: 1px solid var(--editor-border);
+  }
+
+  tbody tr:last-of-type td {
+    padding-bottom: 8px;
+  }
+
+  // Images & screenshots
+  img {
+    max-width: 100%;
+    height: auto;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--editor-border);
+    margin: 1em 0;
   }
 }
 
-// Flat indigo primary button matching --accent / --accent-hover
+// =============================================================================
+// Buttons (matching NoGaps flat accent & secondary button styles)
+// =============================================================================
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px 16px;
+  font-family: var(--font-sans);
+  font-size: 14px !important;
+  font-weight: 500;
+  line-height: 1.4;
+  border-radius: var(--radius-sm);
+  box-shadow: none;
+  background-image: none;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease,
+    color 120ms ease;
+
+  &:focus {
+    outline: none;
+    box-shadow: none;
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--accent-text);
+    outline-offset: 2px;
+    box-shadow: none;
+  }
+}
+
 .btn-primary {
   color: #ffffff;
-  background-color: #5b53c2;
+  background-color: var(--accent);
+  border: 1px solid transparent;
   background-image: none;
   box-shadow: none;
 
   &:hover,
   &.zeroclipboard-is-hover {
     color: #ffffff;
-    background-color: #4a42ad;
+    background-color: var(--accent-hover);
     background-image: none;
   }
 
@@ -74,29 +900,209 @@ body {
   &.selected,
   &.zeroclipboard-is-active {
     color: #ffffff;
-    background-color: #4a42ad;
+    background-color: var(--accent-hover);
     background-image: none;
+    box-shadow: none;
   }
 }
 
-// Secondary button subtle dark surface & border
 .btn:not(.btn-primary):not(.btn-outline):not(.btn-reset) {
-  color: #ededea;
-  background-color: #242422;
-  border: 1px solid $border-color;
+  color: var(--text-primary);
+  background-color: var(--nogaps-btn-secondary-bg);
+  border: 1px solid var(--nogaps-btn-secondary-border);
   box-shadow: none;
 
   &:hover,
   &:active,
   &.zeroclipboard-is-hover,
   &.zeroclipboard-is-active {
-    color: #ffffff;
-    background-color: #2d2d2b;
+    color: var(--text-primary);
+    background-color: var(--nogaps-btn-secondary-hover-bg);
+    box-shadow: none;
   }
 }
 
-// Keep table cell dividers consistent with rgba(255, 255, 255, 0.1)
-th,
-td {
-  border-bottom-color: $border-color;
+.btn-outline {
+  color: var(--accent-text);
+  background: transparent;
+  border: 1px solid var(--accent-text);
+  box-shadow: none;
+
+  &:hover,
+  &:active {
+    color: var(--accent-text);
+    background-color: var(--accent-light);
+    box-shadow: none;
+  }
+}
+
+// =============================================================================
+// Rouge Syntax Highlighting (mapped 1:1 to NoGaps published-styles.css tokens)
+// =============================================================================
+
+.highlight {
+  background: transparent;
+  color: var(--editor-text);
+
+  pre,
+  .hll {
+    background: transparent;
+  }
+
+  .c,
+  .ch,
+  .cd,
+  .cm,
+  .cp,
+  .cpf,
+  .c1,
+  .cs {
+    color: var(--syntax-comment);
+    font-style: italic;
+  }
+
+  .k,
+  .kc,
+  .kd,
+  .kn,
+  .kp,
+  .kr,
+  .kt,
+  .kv,
+  .ow {
+    color: var(--syntax-keyword);
+    font-weight: 500;
+  }
+
+  .s,
+  .sa,
+  .sb,
+  .sc,
+  .dl,
+  .sd,
+  .s2,
+  .se,
+  .sh,
+  .si,
+  .sx,
+  .sr,
+  .s1,
+  .ss,
+  .l,
+  .ld,
+  .gi {
+    color: var(--syntax-string);
+  }
+
+  .m,
+  .mb,
+  .mf,
+  .mh,
+  .mi,
+  .il,
+  .mo,
+  .mx,
+  .no,
+  .nd {
+    color: var(--syntax-number);
+  }
+
+  .nf,
+  .fm,
+  .nc,
+  .nb,
+  .bp,
+  .ne,
+  .nt,
+  .ni,
+  .nn,
+  .gh,
+  .gu {
+    color: var(--syntax-title);
+  }
+
+  .na,
+  .nl,
+  .py,
+  .nv,
+  .vc,
+  .vg,
+  .vi,
+  .vm {
+    color: var(--syntax-attr);
+  }
+
+  .n,
+  .o,
+  .p,
+  .nx,
+  .w {
+    color: var(--editor-text);
+  }
+
+  .gd {
+    color: var(--syntax-deletion);
+  }
+
+  .err {
+    color: var(--syntax-deletion);
+    background-color: transparent;
+  }
+
+  .ge {
+    font-style: italic;
+  }
+
+  .gs {
+    font-weight: 700;
+  }
+}
+
+// =============================================================================
+// Forced Colors Mode & Print (matching published-styles.css & WCAG guidelines)
+// =============================================================================
+
+@media (forced-colors: active) {
+  .btn,
+  .btn-primary,
+  .nav-list .nav-list-item .nav-list-link.active,
+  .main-content div.highlighter-rouge,
+  .main-content th,
+  .main-content td {
+    border: 1px solid ButtonBorder;
+  }
+
+  :focus-visible {
+    outline: 2px solid Highlight;
+  }
+}
+
+@media print {
+  html,
+  body {
+    background: #ffffff !important;
+    color: #111111 !important;
+  }
+
+  .main-content,
+  .main-content p,
+  .main-content li,
+  .main-content h1,
+  .main-content h2,
+  .main-content h3,
+  .main-content strong {
+    color: #111111 !important;
+  }
+
+  .main-content div.highlighter-rouge,
+  .main-content pre {
+    background: #fafafa !important;
+    border: 1px solid #d4d4d8 !important;
+    color: #111111 !important;
+  }
+
+  .main-content a {
+    color: #111111 !important;
+    text-decoration: underline !important;
+  }
 }

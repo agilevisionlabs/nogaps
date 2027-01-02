@@ -23,6 +23,14 @@ interface ContrastPair {
 const REPO_ROOT = path.resolve(__dirname, '../..');
 const WEB_ROOT = path.join(REPO_ROOT, 'apps/web');
 const GLOBALS_CSS_PATH = path.join(REPO_ROOT, 'apps/web/app/globals.css');
+const DOCS_CUSTOM_SCSS_PATH = path.join(
+  REPO_ROOT,
+  'docs/_sass/custom/custom.scss'
+);
+const DOCS_HEAD_CUSTOM_PATH = path.join(
+  REPO_ROOT,
+  'docs/_includes/head_custom.html'
+);
 
 const IGNORED_DIRS = new Set(['node_modules', '.next', '.turbo', 'dist']);
 
@@ -86,7 +94,7 @@ function findAccentForegroundViolations(
 }
 
 function stripCssComments(css: string): string {
-  return css.replace(/\/\*[\s\S]*?\*\//g, '');
+  return css.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
 }
 
 function extractCustomProperties(blockBody: string): Record<string, string> {
@@ -1000,5 +1008,109 @@ describe('WCAG 2.2 AA theme token contrast (globals.css)', () => {
         `Expected ESLint nogaps/no-accent-foreground to allow: ${sample}`
       );
     }
+  });
+});
+
+describe('Docs theme parity with NoGaps app (docs/_sass/custom/custom.scss)', () => {
+  const SHARED_APP_TOKENS = [
+    '--bg-primary',
+    '--bg-secondary',
+    '--bg-tertiary',
+    '--text-primary',
+    '--text-secondary',
+    '--text-tertiary',
+    '--border-weak',
+    '--border-mid',
+    '--border-strong',
+    '--radius-sm',
+    '--radius-md',
+    '--radius-lg',
+    '--font-mono',
+    '--accent',
+    '--accent-hover',
+    '--accent-text',
+    '--accent-light',
+    '--editor-bg',
+    '--editor-surface',
+    '--editor-muted',
+    '--editor-muted-strong',
+    '--editor-border',
+    '--editor-control-border',
+    '--editor-quote-border',
+    '--editor-text',
+    '--editor-text-strong',
+    '--editor-text-muted',
+    '--editor-selection-bg',
+    '--editor-selection-text',
+  ];
+
+  it('matches all core light theme tokens from globals.css', async () => {
+    const [appCss, docsScss] = await Promise.all([
+      fs.readFile(GLOBALS_CSS_PATH, 'utf8'),
+      fs.readFile(DOCS_CUSTOM_SCSS_PATH, 'utf8'),
+    ]);
+    const appThemes = parseThemeTokens(appCss);
+    const cleanDocs = stripCssComments(docsScss);
+    const rootMatch = /:root\s*\{/.exec(cleanDocs);
+    assert.ok(rootMatch, 'Expected top-level :root block in docs custom.scss');
+    const rootBody = extractBraceBlock(
+      cleanDocs,
+      rootMatch.index + rootMatch[0].length - 1
+    );
+    const docsLight = extractCustomProperties(rootBody);
+
+    const mismatches: string[] = [];
+    for (const token of SHARED_APP_TOKENS) {
+      const expected = appThemes.light[token];
+      const actual = docsLight[token];
+      if (actual !== expected) {
+        mismatches.push(
+          `[light] ${token}: docs="${actual ?? '<missing>'}" !== app="${expected}"`
+        );
+      }
+    }
+
+    assert.deepEqual(
+      mismatches,
+      [],
+      `Docs theme token drift detected:\n${mismatches.join('\n')}`
+    );
+  });
+
+  it('uses var(--accent-text) for :focus-visible and stays locked to light color-scheme', async () => {
+    const [docsScss, headHtml] = await Promise.all([
+      fs.readFile(DOCS_CUSTOM_SCSS_PATH, 'utf8'),
+      fs.readFile(DOCS_HEAD_CUSTOM_PATH, 'utf8'),
+    ]);
+
+    assert.match(
+      headHtml,
+      /<meta\s+name="color-scheme"\s+content="light"/,
+      'Expected docs/_includes/head_custom.html to declare light color-scheme meta tag'
+    );
+    assert.match(
+      headHtml,
+      /fonts\.googleapis\.com\/css2\?family=Inter/,
+      'Expected docs/_includes/head_custom.html to load Inter font'
+    );
+
+    const clean = stripCssComments(docsScss);
+    assert.match(
+      clean,
+      /color-scheme\s*:\s*light\s*;/,
+      'Expected :root in docs/_sass/custom/custom.scss to set color-scheme: light'
+    );
+    assert.doesNotMatch(
+      clean,
+      /prefers-color-scheme\s*:\s*dark/,
+      'Expected docs/_sass/custom/custom.scss to stay in light theme regardless of OS dark mode'
+    );
+    const focusMatch = /:focus-visible\s*\{([^}]+)\}/.exec(clean);
+    assert.ok(focusMatch, 'Expected :focus-visible rule in docs custom.scss');
+    assert.match(
+      focusMatch[1],
+      /outline\s*:\s*2px\s+solid\s+var\(--accent-text\)/,
+      'Expected :focus-visible in docs to use 2px solid var(--accent-text)'
+    );
   });
 });
