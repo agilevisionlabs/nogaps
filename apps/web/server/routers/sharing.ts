@@ -9,6 +9,7 @@ import { withWorkspace, adminDb } from '@nogaps/db';
 import {
   shareLinks,
   pages,
+  PAGE_METADATA_COLUMNS,
   workspaces,
   pagePermissions,
   workspaceMembers,
@@ -22,7 +23,7 @@ import {
   hashInvitationToken,
 } from '../lib/invite-token';
 import type { StorageBackend } from '@nogaps/storage';
-import { parsePage } from '@nogaps/markdown';
+import { parsePage, type MarkdownHeading } from '@nogaps/markdown';
 import { createShareLinkBaseSchema } from '@nogaps/shared';
 import type { WorkspaceRole } from '@nogaps/shared';
 import { hasMinRole } from '@nogaps/permissions';
@@ -31,7 +32,7 @@ import { createWorkspaceStorageBackend } from '../storage-backend';
 import { hashPassword, verifyPassword } from '../lib/password';
 import {
   loadPublishedPage,
-  renderMarkdownWithAttachmentShareToken,
+  renderMarkdownDocumentWithAttachmentShareToken,
 } from '../published-page';
 import {
   SHARE_UNLOCK_COOKIE_NAME,
@@ -132,8 +133,12 @@ async function loadPublicShareContent(
 ): Promise<{
   title: string;
   html: string;
+  headings: MarkdownHeading[];
+  readingTimeMinutes: number;
   workspaceName: string;
   allowIndexing: boolean;
+  updatedAt: string;
+  authors: string[];
 }> {
   if (!link.pageId) {
     throw new TRPCError({
@@ -165,7 +170,7 @@ async function loadPublicShareContent(
   // Load page metadata
   const page = await withWorkspace(workspace.id, async (db) => {
     const [found] = await db
-      .select()
+      .select(PAGE_METADATA_COLUMNS)
       .from(pages)
       .where(
         and(
@@ -188,7 +193,7 @@ async function loadPublicShareContent(
   const backend = getBackend(workspace);
   const raw = await backend.readFile(page.filePath);
   const parsed = parsePage(raw.toString('utf-8'));
-  const html = await renderMarkdownWithAttachmentShareToken({
+  const rendered = await renderMarkdownDocumentWithAttachmentShareToken({
     markdown: parsed.content,
     workspaceId: workspace.id,
     pageId: page.id,
@@ -198,9 +203,13 @@ async function loadPublicShareContent(
 
   return {
     title: page.title,
-    html,
+    html: rendered.html,
+    headings: rendered.headings,
+    readingTimeMinutes: rendered.readingTimeMinutes,
     workspaceName: workspace.name,
     allowIndexing: link.allowIndexing,
+    updatedAt: (page.lastModifiedAt ?? page.createdAt).toISOString(),
+    authors: parsed.frontmatter.authors ?? [],
   };
 }
 
@@ -210,7 +219,7 @@ export const sharingRouter = router({
   createLink: workspaceProcedure
     .input(
       createShareLinkBaseSchema
-        .extend({ workspaceId: z.string().uuid() })
+        .extend({ workspaceId: z.uuid() })
         .refine((data) => !(data.password && data.allowIndexing), {
           message: 'Password-protected links cannot allow search indexing',
           path: ['allowIndexing'],
@@ -373,9 +382,7 @@ export const sharingRouter = router({
     }),
 
   listLinks: workspaceProcedure
-    .input(
-      z.object({ workspaceId: z.string().uuid(), pageId: z.string().uuid() })
-    )
+    .input(z.object({ workspaceId: z.uuid(), pageId: z.uuid() }))
     .query(async ({ ctx, input }) => {
       const userRole = ctx.membership.role as WorkspaceRole;
       assertNotGuest(userRole);
@@ -416,9 +423,7 @@ export const sharingRouter = router({
     }),
 
   deleteLink: workspaceProcedure
-    .input(
-      z.object({ workspaceId: z.string().uuid(), linkId: z.string().uuid() })
-    )
+    .input(z.object({ workspaceId: z.uuid(), linkId: z.uuid() }))
     .mutation(async ({ ctx, input }) => {
       const userRole = ctx.membership.role as WorkspaceRole;
       const actorId = getUserId(ctx);
@@ -624,7 +629,7 @@ export const sharingRouter = router({
       );
       const result = await loadPublishedPage(input.slug, input.password, {
         unlockCookieValue: cookieVal,
-        includeNavLinks: false,
+        includeNavLinks: true,
       });
 
       switch (result.status) {
@@ -648,11 +653,15 @@ export const sharingRouter = router({
             title: result.title,
             description: result.description,
             html: result.html,
+            headings: result.headings,
+            readingTimeMinutes: result.readingTimeMinutes,
             workspaceName: result.workspaceName,
             allowIndexing: result.allowIndexing,
             publishedAt: result.publishedAt,
             updatedAt: result.updatedAt,
             authors: result.authors,
+            breadcrumbs: result.breadcrumbs,
+            navLinks: result.navLinks,
           };
         case 'needs-password':
           throw new TRPCError({
@@ -686,9 +695,7 @@ export const sharingRouter = router({
   // ─── Page Permissions ───────────────────────────────────────────────────
 
   listPagePermissions: workspaceProcedure
-    .input(
-      z.object({ workspaceId: z.string().uuid(), pageId: z.string().uuid() })
-    )
+    .input(z.object({ workspaceId: z.uuid(), pageId: z.uuid() }))
     .query(async ({ ctx, input }) => {
       const userRole = ctx.membership.role as WorkspaceRole;
       assertNotGuest(userRole);
@@ -726,9 +733,9 @@ export const sharingRouter = router({
   addPagePermission: workspaceProcedure
     .input(
       z.object({
-        workspaceId: z.string().uuid(),
-        pageId: z.string().uuid(),
-        userId: z.string().uuid(),
+        workspaceId: z.uuid(),
+        pageId: z.uuid(),
+        userId: z.uuid(),
         level: z.enum(['editor', 'viewer']),
       })
     )
@@ -784,8 +791,8 @@ export const sharingRouter = router({
   removePagePermission: workspaceProcedure
     .input(
       z.object({
-        workspaceId: z.string().uuid(),
-        permissionId: z.string().uuid(),
+        workspaceId: z.uuid(),
+        permissionId: z.uuid(),
       })
     )
     .mutation(async ({ ctx, input }) => {
@@ -835,8 +842,8 @@ export const sharingRouter = router({
   listPageInvitations: workspaceProcedure
     .input(
       z.object({
-        workspaceId: z.string().uuid(),
-        pageId: z.string().uuid(),
+        workspaceId: z.uuid(),
+        pageId: z.uuid(),
       })
     )
     .query(async ({ ctx, input }) => {
@@ -896,9 +903,9 @@ export const sharingRouter = router({
   inviteToPage: workspaceProcedure
     .input(
       z.object({
-        workspaceId: z.string().uuid(),
-        pageId: z.string().uuid(),
-        email: z.string().email(),
+        workspaceId: z.uuid(),
+        pageId: z.uuid(),
+        email: z.email(),
         level: z.enum(['editor', 'viewer']),
         replaceExisting: z.boolean().default(false),
       })

@@ -18,7 +18,7 @@ export async function GET(request: NextRequest) {
 
 const createSchema = z.object({
   name: z.string().min(1).max(100),
-  expiresAt: z.string().datetime().optional(),
+  expiresAt: z.iso.datetime().optional(),
 });
 
 export async function POST(request: NextRequest) {
