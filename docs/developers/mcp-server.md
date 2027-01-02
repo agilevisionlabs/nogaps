@@ -1,3 +1,10 @@
+---
+title: MCP Server
+parent: Developers
+nav_order: 2
+description: Connect AI agents such as Claude Code, Cursor, and Claude Desktop to your NoGaps workspace over Streamable HTTP (/api/mcp).
+---
+
 # MCP Server Reference
 
 NoGaps includes a built-in [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) server so AI agents such as Claude Code, Cursor, and Claude Desktop can search, inspect, read, create, patch, and delete pages in a workspace.
@@ -21,6 +28,8 @@ Authorization: Bearer ngp_<token>
 ```
 
 Create a key in **Settings -> API Keys** (`/<workspaceSlug>/settings/api-keys`). Keys are bound to the workspace and inherit the creating user's current workspace role (`owner`, `admin`, `member`, or `guest`).
+
+![API Keys and MCP server settings showing the /api/mcp endpoint and available MCP tools](/assets/screenshots/api-keys.png)
 
 ### Role-Based Scopes
 

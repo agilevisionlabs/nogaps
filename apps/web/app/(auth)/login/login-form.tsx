@@ -109,7 +109,7 @@ export function LoginForm({
     }
   }
 
-  async function handleMagicLink(e: React.FormEvent) {
+  async function handleMagicLink(e: React.SubmitEvent<HTMLFormElement>) {
     e.preventDefault();
     await requestMagicLink(email);
   }

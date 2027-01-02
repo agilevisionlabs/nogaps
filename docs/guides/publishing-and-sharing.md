@@ -1,3 +1,10 @@
+---
+title: Publishing and Sharing
+parent: User Guides
+nav_order: 7
+description: Grant workspace member access, send email invites, create expiring password-protected share links, and publish pages to SEO-ready public URLs.
+---
+
 # Publishing and Sharing
 
 NoGaps provides three ways to share a page depending on your audience:
@@ -24,6 +31,8 @@ Users with the `guest` workspace role cannot manage sharing or invitations, even
 ## Sharing with Workspace Members & Email Invites
 
 Open **Share** on any page to manage collaborators under the **Share** tab's **Invite people** section.
+
+![Share page dialog showing collaborator permissions and private share links](/assets/screenshots/share-dialog.png)
 
 ### Granting Access to Existing Workspace Members
 
@@ -105,6 +114,19 @@ https://<your-domain>/pub/<workspaceSlug>/<spaceSlug>/<pagePath>
 3. Click **Publish**. NoGaps creates a published link (`mode: 'published'`, `scope: 'page'`) with `allowIndexing: true` and triggers on-demand revalidation for the page's published path.
 4. Once published, you can copy the public URL or click **Unpublish** (with confirmation) to delete the published link and revalidate the route so the page is removed from public access.
 
+![Share dialog Make public tab showing a published page URL and Unpublish button](/assets/screenshots/share-public-tab.png)
+
+### Published Reader Experience
+
+Published pages render in a clean, distraction-free reader view at `/pub/<workspaceSlug>/<spaceSlug>/<pagePath>` with:
+
+- A sticky top bar displaying the workspace name, accessible breadcrumb trail, **Copy link** button, and **Print** button (with dedicated print styles)
+- Page metadata showing the last-updated date, authors, and estimated reading time
+- A sticky **On this page** outline rail on desktop (and collapsible disclosure on mobile) for pages with two or more headings
+- Syntax-highlighted code blocks with language labels and copy buttons, plus hoverable section anchor links
+
+![Published public page showing the clean reader layout, metadata, and top utility bar](/assets/screenshots/published-page.png)
+
 ### Caching and 60-Second ISR
 
 Published pages served at `/pub/[workspaceSlug]/[spaceSlug]/[pagePath]` use Next.js Incremental Static Regeneration (ISR):
@@ -135,4 +157,4 @@ Because password protection and `allowIndexing` are mutually exclusive, password
 
 ---
 
-**Related:** Review workspace roles, effective permission levels, and guest blocks in [Permissions and Roles](./permissions-and-roles.md).
+**Related:** Review workspace roles, effective permission levels, and guest blocks in [Permissions and Roles](./permissions-and-roles.md), or manage workspace-level configuration in [Workspace Settings](./workspace-settings.md).

@@ -39,6 +39,9 @@ New to NoGaps? Start with the [User Documentation Hub](./docs/index.md) or jump 
 - [Editor and Markdown](./docs/guides/editor-and-markdown.md) — All 11 slash commands, `[[` internal page links, image uploads (up to 25 MiB) and layout controls, 16 code block languages, Mermaid diagrams, and table hover menus.
 - [Collaboration and Comments](./docs/guides/collaboration-and-comments.md) — Real-time Yjs multi-user editing and docked or inline threaded comments.
 - [Version History and Export](./docs/guides/version-history-and-export.md) — Revision diff, preview, and restore plus workspace and space ZIP exports.
+- [Permissions and Roles](./docs/guides/permissions-and-roles.md) — Workspace roles, open vs. private spaces, recursive page inheritance, and guest restrictions.
+- [Publishing and Sharing](./docs/guides/publishing-and-sharing.md) — Collaborator grants, private share links, and public web publishing.
+- [Workspace Settings](./docs/guides/workspace-settings.md) — Workspace configuration, spaces, members, API keys, webhooks, and GitHub sync.
 
 ## Features
 
@@ -58,8 +61,8 @@ New to NoGaps? Start with the [User Documentation Hub](./docs/index.md) or jump 
 
 ### Prerequisites
 
-- **Node.js** `>= 20.16.0` (Node 22 LTS recommended)
-- **pnpm** `9.15.0` (`corepack enable pnpm`)
+- **Node.js** `>= 26.0.0` (Node 26 pinned in [`.nvmrc`](./.nvmrc), e.g. `nvm use`)
+- **pnpm** `9.15.0` (`npm install -g pnpm@9.15.0` — Node 26 does not ship Corepack)
 - **Docker** with Docker Compose v2
 
 ### Bootstrap in One Command
@@ -103,7 +106,7 @@ Ready-to-test seeded public and invitation links:
 
 ### Regenerating Documentation Screenshots
 
-With the seeded local app running under `ALLOW_E2E_LOGIN=true`, regenerate all six PNG screenshots in `docs/assets/screenshots/`:
+With the seeded local app running under `ALLOW_E2E_LOGIN=true`, regenerate all 17 PNG screenshots in `docs/assets/screenshots/`:
 
 ```bash
 ALLOW_E2E_LOGIN=true pnpm dev

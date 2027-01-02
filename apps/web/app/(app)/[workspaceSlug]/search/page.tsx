@@ -148,7 +148,7 @@ function SearchPageContent() {
   );
 
   const handleSubmit = useCallback(
-    (e: React.FormEvent) => {
+    (e: React.SubmitEvent<HTMLFormElement>) => {
       e.preventDefault();
       const trimmed = inputValue.trim();
       if (trimmed.length > MAX_QUERY_LENGTH) {

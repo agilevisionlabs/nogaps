@@ -1723,7 +1723,7 @@ function CreateSpaceButton({ workspaceId }: { workspaceId: string }) {
 
   const { slug, error: slugError } = resolveSpaceSlug(name);
 
-  function handleSubmit(e: React.FormEvent) {
+  function handleSubmit(e: React.SubmitEvent<HTMLFormElement>) {
     e.preventDefault();
     const trimmedName = name.trim();
     if (!trimmedName || !slug) return;

@@ -1,3 +1,10 @@
+---
+title: Permissions and Roles
+parent: User Guides
+nav_order: 6
+description: Understand workspace roles (owner, admin, member, guest), open and private spaces, recursive page-permission inheritance, and guest restrictions.
+---
+
 # Permissions and Roles
 
 NoGaps enforces multi-tenant access control across workspaces, spaces, and individual pages. This guide explains the four workspace roles, how effective permissions are calculated across open and private spaces, how page permissions inherit down a page tree, and what restrictions apply to guests.
@@ -14,6 +21,8 @@ Every user in a workspace holds one of four roles, ordered from highest to lowes
 | `admin`  | 3    | Full `admin` access across all open and private spaces, member invitations, API keys, webhooks, and public publishing.                                                                                                                                      |
 | `member` | 2    | Default `editor` access on all **open** spaces; no default access on **private** spaces unless explicitly granted. Can manage sharing on pages where they have `editor` access, but cannot publish pages publicly or invite new workspace members by email. |
 | `guest`  | 1    | No default access to any space (open or private). Must be explicitly granted space or page access, and is subject to strict [guest restrictions](#guest-restrictions).                                                                                      |
+
+![Members settings showing workspace roles and pending invitations](/assets/screenshots/members-settings.png)
 
 ## Effective Permission Levels & Capability Matrix
 

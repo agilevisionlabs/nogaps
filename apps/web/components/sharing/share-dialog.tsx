@@ -6,6 +6,7 @@ import * as Dialog from '@radix-ui/react-dialog';
 import type { WorkspaceRole } from '@nogaps/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTRPC } from '@/lib/trpc';
+import { copyTextToClipboard } from '@/lib/clipboard';
 import { formatTrpcError } from '@/lib/format-error';
 import { FormField } from '@/components/ui/form-field';
 import { QueryErrorState } from '@/components/ui/query-error-state';
@@ -48,31 +49,6 @@ function formatShortDate(value: Date | string): string {
     month: 'short',
     day: 'numeric',
   });
-}
-
-async function copyTextToClipboard(text: string): Promise<boolean> {
-  try {
-    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text);
-      return true;
-    }
-  } catch {
-    // Fall back to execCommand below
-  }
-  try {
-    const textarea = document.createElement('textarea');
-    textarea.value = text;
-    textarea.setAttribute('readonly', '');
-    textarea.style.position = 'fixed';
-    textarea.style.opacity = '0';
-    document.body.appendChild(textarea);
-    textarea.select();
-    const ok = document.execCommand('copy');
-    textarea.remove();
-    return ok;
-  } catch {
-    return false;
-  }
 }
 
 function computeExpiresAtIso(preset: ExpirationPreset): string | undefined {
@@ -440,7 +416,7 @@ function InvitePeopleSection({
     });
   }
 
-  function handleInviteSubmit(e: React.FormEvent) {
+  function handleInviteSubmit(e: React.SubmitEvent<HTMLFormElement>) {
     e.preventDefault();
     const trimmed = inviteEmail.trim();
     if (!trimmed) return;

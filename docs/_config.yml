@@ -5,11 +5,16 @@ baseurl: ''
 permalink: pretty
 
 remote_theme: just-the-docs/just-the-docs@v0.10.1
-color_scheme: nogaps-dark
+color_scheme: nogaps
 plugins:
   - jekyll-remote-theme
+  - jekyll-relative-links
 
-logo: '/assets/logo-horizontal-dark.svg'
+relative_links:
+  enabled: true
+  collections: false
+
+logo: '/assets/logo-horizontal.svg'
 search_enabled: true
 heading_anchors: true
 
@@ -26,3 +31,7 @@ defaults:
       type: 'pages'
     values:
       layout: 'default'
+  - scope:
+      path: 'assets'
+    values:
+      layout: null

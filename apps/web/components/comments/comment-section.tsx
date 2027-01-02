@@ -262,7 +262,7 @@ const CommentComposer = memo(function CommentComposer({
     });
   }
 
-  function handleSubmit(e: React.FormEvent) {
+  function handleSubmit(e: React.SubmitEvent<HTMLFormElement>) {
     e.preventDefault();
     submitComment();
   }

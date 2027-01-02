@@ -1,3 +1,10 @@
+---
+title: REST API v1
+parent: Developers
+nav_order: 1
+description: Workspace-scoped REST API v1 reference covering authentication, rate limits, pages, spaces, comments, members, search, API keys, and webhooks.
+---
+
 # REST API v1 Reference
 
 NoGaps exposes a workspace-scoped REST API under `/api/v1/*` for managing pages, spaces, comments, workspace members, search, API keys, and webhooks.
@@ -20,6 +27,8 @@ Authorization: Bearer ngp_<token>
 - **Lifecycle**: Keys can optionally have an expiration timestamp (`expiresAt`) and can be revoked at any time. Revoked or expired keys are rejected with `401 Unauthorized`. Each valid request updates `lastUsedAt` asynchronously.
 
 Create keys from **Settings -> API Keys** (`/<workspaceSlug>/settings/api-keys`) or via `POST /api/v1/api-keys`.
+
+![API Keys settings page showing key creation form and MCP server setup](/assets/screenshots/api-keys.png)
 
 ### Workspace Role Inheritance
 
