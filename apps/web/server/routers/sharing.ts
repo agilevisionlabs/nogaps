@@ -9,6 +9,7 @@ import { withWorkspace, adminDb } from '@nogaps/db';
 import {
   shareLinks,
   pages,
+  PAGE_METADATA_COLUMNS,
   workspaces,
   pagePermissions,
   workspaceMembers,
@@ -165,7 +166,7 @@ async function loadPublicShareContent(
   // Load page metadata
   const page = await withWorkspace(workspace.id, async (db) => {
     const [found] = await db
-      .select()
+      .select(PAGE_METADATA_COLUMNS)
       .from(pages)
       .where(
         and(

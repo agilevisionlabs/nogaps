@@ -123,6 +123,31 @@ export const pages = pgTable(
   ]
 );
 
+/**
+ * Shared projection of `pages` columns excluding `contentPlain` and `contentTsv`.
+ * Use for all non-search page queries and `.returning()` calls to avoid
+ * unnecessary PostgreSQL TOAST reads and redundant payload serialization.
+ */
+export const PAGE_METADATA_COLUMNS = {
+  id: pages.id,
+  workspaceId: pages.workspaceId,
+  spaceId: pages.spaceId,
+  parentPageId: pages.parentPageId,
+  filePath: pages.filePath,
+  title: pages.title,
+  lastRevisionId: pages.lastRevisionId,
+  lastModifiedAt: pages.lastModifiedAt,
+  lastModifiedBy: pages.lastModifiedBy,
+  sortOrder: pages.sortOrder,
+  deletedAt: pages.deletedAt,
+  createdAt: pages.createdAt,
+};
+
+export type PageMetadata = Omit<
+  typeof pages.$inferSelect,
+  'contentPlain' | 'contentTsv'
+>;
+
 export const pagesRelations = relations(pages, ({ one, many }) => ({
   workspace: one(workspaces, {
     fields: [pages.workspaceId],

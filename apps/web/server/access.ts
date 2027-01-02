@@ -4,10 +4,12 @@ import { and, eq, inArray, isNull, or, sql, type SQL } from 'drizzle-orm';
 import {
   withWorkspace,
   pages,
+  PAGE_METADATA_COLUMNS,
   pagePermissions,
   spaces,
   spaceMembers,
   type Database,
+  type PageMetadata,
 } from '@nogaps/db';
 import {
   hasMinRole,
@@ -31,7 +33,7 @@ export interface AuthorizedSpace {
 }
 
 export interface AuthorizedPage {
-  page: typeof pages.$inferSelect;
+  page: PageMetadata;
   space: typeof spaces.$inferSelect;
   effectiveLevel: EffectiveLevel;
 }
@@ -769,7 +771,7 @@ export async function requirePageAccessById(
 ): Promise<AuthorizedPage> {
   return withWorkspace(input.workspaceId, async (db) => {
     const [row] = await db
-      .select({ page: pages, space: spaces })
+      .select({ page: PAGE_METADATA_COLUMNS, space: spaces })
       .from(pages)
       .innerJoin(
         spaces,
@@ -827,7 +829,7 @@ export async function requirePageAccessByPath(
 ): Promise<AuthorizedPage> {
   return withWorkspace(input.workspaceId, async (db) => {
     const [row] = await db
-      .select({ page: pages, space: spaces })
+      .select({ page: PAGE_METADATA_COLUMNS, space: spaces })
       .from(pages)
       .innerJoin(
         spaces,
@@ -894,7 +896,7 @@ export async function requirePageAccessByIds(input: {
 
   return withWorkspace(input.workspaceId, async (db) => {
     const rows = await db
-      .select({ page: pages, space: spaces })
+      .select({ page: PAGE_METADATA_COLUMNS, space: spaces })
       .from(pages)
       .innerJoin(
         spaces,
