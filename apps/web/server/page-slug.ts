@@ -12,8 +12,10 @@ export function escapeLikePattern(value: string): string {
 
 /**
  * Builds a prefix-scoped SQL predicate for `pages.file_path` using an escaped
- * `LIKE` pattern so the `(workspace_id, file_path)` B-tree index / workspace
- * filter only inspects paths under the given prefix.
+ * `LIKE` pattern. Combined with the `workspace_id` equality predicate, this
+ * filters non-matching paths server-side to avoid unnecessary heap fetches and
+ * reduce rows transferred over the wire (note: a B-tree range scan on
+ * `LIKE 'prefix%'` requires `text_pattern_ops` or `C` collation).
  */
 export function buildPageFilePathPrefixFilter(prefix: string): SQL {
   return sql`${pages.filePath} LIKE ${`${escapeLikePattern(prefix)}%`} ESCAPE '\\'`;
