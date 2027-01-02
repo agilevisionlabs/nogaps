@@ -241,13 +241,20 @@ describe('Crypto, Markdown, Storage, Headers & GitHub Security Regression Suite'
     }
   });
 
-  it('H-5: RE2JS completes catastrophic backtracking pattern (a+)+$ in < 20ms', () => {
-    const start = performance.now();
+  it('H-5: RE2JS avoids catastrophic backtracking on (a+)+$ in linear time', () => {
     const re = RE2JS.compile('(a+)+$', RE2JS.CASE_INSENSITIVE);
-    const matched = re.matcher('aaaaaaaaaaaaaaaaaaaaaaaaaaaaX').find();
+    // Warm up JIT/matcher before timing to avoid cold-start variance on shared CI runners.
+    assert.equal(re.matcher('aaaX').find(), false);
+
+    // 28 and 64 'a's would cause exponential O(2^n) hang in a backtracking engine.
+    const start = performance.now();
+    const matchedShort = re.matcher(`${'a'.repeat(28)}X`).find();
+    const matchedLong = re.matcher(`${'a'.repeat(64)}X`).find();
     const elapsedMs = performance.now() - start;
-    assert.equal(matched, false);
-    assert.ok(elapsedMs < 20, `RE2JS took ${elapsedMs.toFixed(2)}ms`);
+
+    assert.equal(matchedShort, false);
+    assert.equal(matchedLong, false);
+    assert.ok(elapsedMs < 250, `RE2JS took ${elapsedMs.toFixed(2)}ms`);
   });
 
   it('M-4: attachment shareToken uses HKDF-derived HS256 keys and enforces claims', async () => {

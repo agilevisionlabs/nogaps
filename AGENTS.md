@@ -66,7 +66,7 @@ pnpm test:security
 
 (`tests/security/_env.ts` defaults to `127.0.0.1:5433` for PostgreSQL and `127.0.0.1:6379` for Redis/Valkey, and defaults `S3_ENDPOINT` to `https://127.0.0.1:9297` for `aws-emulator` unless overridden as above for local RustFS.)
 
-### 4. Playwright E2E Tests (job: `e2e`)
+### 4. Playwright E2E Tests (job: `e2e`, currently non-blocking)
 
 1. Ensure Chromium is installed for Playwright (one-time setup):
 
@@ -80,7 +80,7 @@ pnpm test:security
    bash scripts/dev-local.sh --seed-only
    ```
 
-3. Start `@nogaps/web` (`http://localhost:4000`) and `@nogaps/collab` (`ws://localhost:3001`) with the development-only E2E login endpoint enabled:
+3. Start `@nogaps/web` (`http://localhost:4000`, readiness at `/api/health`) and `@nogaps/collab` (`ws://localhost:3001`) with the development-only E2E login endpoint enabled:
 
    ```bash
    ALLOW_E2E_LOGIN=true NODE_ENV=development pnpm dev
