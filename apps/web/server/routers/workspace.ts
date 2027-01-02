@@ -179,7 +179,7 @@ export const workspaceRouter = router({
       const userId = ctx.user!.id!;
       const userRole = ctx.membership.role as WorkspaceRole;
 
-      const { spaces, pagesBySpaceId } = await withWorkspace(
+      const { spaces, pagesBySpaceId, starredPageIds } = await withWorkspace(
         ctx.workspace.id,
         async (db) =>
           loadSidebarBootstrap(db, {
@@ -203,6 +203,7 @@ export const workspaceRouter = router({
         },
         spaces,
         pagesBySpaceId,
+        starredPageIds,
       };
     }),
 

@@ -12,6 +12,7 @@ import {
   pages,
   spaces,
   spaceMembers,
+  userStars,
   type Database,
 } from '../../packages/db/src/index';
 import {
@@ -60,16 +61,25 @@ interface MockGrantRow {
   space_id: string;
 }
 
+interface MockUserStarRow {
+  workspaceId: string;
+  userId: string;
+  pageId: string;
+  sortOrder: number;
+  createdAt: Date;
+}
+
 /**
  * Lightweight mock Drizzle `Database` that counts every SQL query executed
  * inside a single `withWorkspace` transaction and returns rows matching the
- * queried table (`spaces`, `spaceMembers`, `pages`, or `execute` for CTEs).
+ * queried table (`spaces`, `spaceMembers`, `pages`, `userStars`, or `execute` for CTEs).
  */
 function createMockWorkspaceDb(fixture: {
   spaces: MockSpaceRow[];
   pages: MockPageRow[];
   spaceMembers: MockSpaceMemberRow[];
   grantedPages: MockGrantRow[];
+  userStars?: MockUserStarRow[];
   allowedSpaceIdsForFilter?: Set<string>;
   allowedPageIdsForFilter?: Set<string>;
 }) {
@@ -87,7 +97,9 @@ function createMockWorkspaceDb(fixture: {
                 ? 'space_members'
                 : table === pages
                   ? 'pages'
-                  : 'unknown';
+                  : table === userStars
+                    ? 'user_stars'
+                    : 'unknown';
 
           const run = () => {
             queryCount += 1;
@@ -127,6 +139,17 @@ function createMockWorkspaceDb(fixture: {
                   )
                 : nonDeleted;
               return [...filtered].sort((a, b) => a.sortOrder - b.sortOrder);
+            }
+
+            if (table === userStars) {
+              const stars = fixture.userStars ?? [];
+              return [...stars]
+                .sort(
+                  (a, b) =>
+                    a.sortOrder - b.sortOrder ||
+                    a.createdAt.getTime() - b.createdAt.getTime()
+                )
+                .map((s) => ({ pageId: s.pageId }));
             }
 
             return [];
@@ -249,11 +272,11 @@ describe('Sidebar bootstrap O(1) query count and permission parity', () => {
       });
 
       assert.ok(
-        getQueryCount() <= 5,
-        `Expected <= 5 queries for role=${role} with 15 spaces, got ${getQueryCount()}`
+        getQueryCount() <= 6,
+        `Expected <= 6 queries for role=${role} with 15 spaces, got ${getQueryCount()}`
       );
       if (role === 'owner' || role === 'admin') {
-        assert.equal(getQueryCount(), 2);
+        assert.equal(getQueryCount(), 3);
         assert.equal(result.spaces.length, 15);
         for (const s of result.spaces) {
           assert.equal(s.canEdit, true);
@@ -508,6 +531,137 @@ describe('Sidebar bootstrap O(1) query count and permission parity', () => {
     assert.deepEqual(
       guestBootstrap.pagesBySpaceId[privatePageOnlySpace.id]?.map((p) => p.id),
       [sharedPage.id]
+    );
+  });
+
+  it('returns starredPageIds ordered by sortOrder and createdAt while filtering out soft-deleted and inaccessible pages', async () => {
+    const workspaceId = randomUUID();
+    const userId = randomUUID();
+    const t1 = new Date('2026-01-01T00:00:00Z');
+    const t2 = new Date('2026-01-02T00:00:00Z');
+    const t3 = new Date('2026-01-03T00:00:00Z');
+
+    const openSpace: MockSpaceRow = {
+      id: randomUUID(),
+      workspaceId,
+      name: 'Open',
+      slug: 'open',
+      icon: null,
+      description: null,
+      visibility: 'open',
+      gitPath: 'open',
+      sortOrder: 0,
+      createdAt: t1,
+      updatedAt: t1,
+    };
+    const secretSpace: MockSpaceRow = {
+      id: randomUUID(),
+      workspaceId,
+      name: 'Secret',
+      slug: 'secret',
+      icon: null,
+      description: null,
+      visibility: 'private',
+      gitPath: 'secret',
+      sortOrder: 1,
+      createdAt: t1,
+      updatedAt: t1,
+    };
+
+    const pageA: MockPageRow = {
+      id: randomUUID(),
+      workspaceId,
+      spaceId: openSpace.id,
+      title: 'Page A',
+      filePath: 'open/a.md',
+      parentPageId: null,
+      sortOrder: 0,
+      lastModifiedAt: t1,
+      deletedAt: null,
+    };
+    const pageB: MockPageRow = {
+      id: randomUUID(),
+      workspaceId,
+      spaceId: openSpace.id,
+      title: 'Page B',
+      filePath: 'open/b.md',
+      parentPageId: null,
+      sortOrder: 1,
+      lastModifiedAt: t1,
+      deletedAt: null,
+    };
+    const pageC: MockPageRow = {
+      id: randomUUID(),
+      workspaceId,
+      spaceId: openSpace.id,
+      title: 'Page C',
+      filePath: 'open/c.md',
+      parentPageId: null,
+      sortOrder: 2,
+      lastModifiedAt: t1,
+      deletedAt: null,
+    };
+    const deletedPage: MockPageRow = {
+      id: randomUUID(),
+      workspaceId,
+      spaceId: openSpace.id,
+      title: 'Deleted',
+      filePath: 'open/deleted.md',
+      parentPageId: null,
+      sortOrder: 3,
+      lastModifiedAt: t1,
+      deletedAt: t2,
+    };
+    const inaccessiblePage: MockPageRow = {
+      id: randomUUID(),
+      workspaceId,
+      spaceId: secretSpace.id,
+      title: 'Secret Page',
+      filePath: 'secret/page.md',
+      parentPageId: null,
+      sortOrder: 0,
+      lastModifiedAt: t1,
+      deletedAt: null,
+    };
+
+    const mock = createMockWorkspaceDb({
+      spaces: [openSpace, secretSpace],
+      pages: [pageA, pageB, pageC, deletedPage, inaccessiblePage],
+      spaceMembers: [],
+      grantedPages: [],
+      allowedSpaceIdsForFilter: new Set([openSpace.id]),
+      allowedPageIdsForFilter: new Set([pageA.id, pageB.id, pageC.id]),
+      userStars: [
+        { workspaceId, userId, pageId: pageC.id, sortOrder: 1, createdAt: t1 },
+        {
+          workspaceId,
+          userId,
+          pageId: deletedPage.id,
+          sortOrder: 0,
+          createdAt: t1,
+        },
+        {
+          workspaceId,
+          userId,
+          pageId: inaccessiblePage.id,
+          sortOrder: 0,
+          createdAt: t1,
+        },
+        { workspaceId, userId, pageId: pageB.id, sortOrder: 0, createdAt: t3 },
+        { workspaceId, userId, pageId: pageA.id, sortOrder: 0, createdAt: t2 },
+      ],
+    });
+
+    const result = await loadSidebarBootstrap(mock.db, {
+      workspaceId,
+      userId,
+      userRole: 'member',
+    });
+
+    assert.deepEqual(
+      result.starredPageIds,
+      [pageA.id, pageB.id, pageC.id],
+      'starredPageIds must be ordered by sortOrder then createdAt and exclude deleted or inaccessible pages'
     );
   });
 
