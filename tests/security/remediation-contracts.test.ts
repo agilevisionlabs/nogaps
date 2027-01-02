@@ -1507,11 +1507,14 @@ describe('M1 UX Audit Remediation Contracts', () => {
     assert.equal(pendingList[0]!.token, replaced.token);
 
     // Accepting via acceptInvite grants workspace membership + page permission
+    // and returns targetPagePath + targetPageTitle
     const accepted1 = await makeCaller(inviteeByToken).workspace.acceptInvite({
       token: replaced.token,
     });
     assert.equal(accepted1.workspaceId, ws.id);
     assert.equal(accepted1.role, 'member');
+    assert.equal(accepted1.targetPageTitle, 'Roadmap');
+    assert.equal(accepted1.targetPagePath, 'docs/roadmap');
 
     const [perm1] = await adminDb
       .select()
@@ -1526,7 +1529,7 @@ describe('M1 UX Audit Remediation Contracts', () => {
     assert.ok(perm1, 'pagePermissions row should be created on acceptInvite');
     assert.equal(perm1.level, 'editor');
 
-    // Accepting via acceptInviteById also grants page permission
+    // Accepting via acceptInviteById also grants page permission and returns targetPagePath
     const inv2 = await ownerCaller.sharing.inviteToPage({
       workspaceId: ws.id,
       pageId: page1.id,
@@ -1537,6 +1540,8 @@ describe('M1 UX Audit Remediation Contracts', () => {
       invitationId: inv2.id,
     });
     assert.equal(accepted2.workspaceId, ws.id);
+    assert.equal(accepted2.targetPageTitle, 'Roadmap');
+    assert.equal(accepted2.targetPagePath, 'docs/roadmap');
 
     const [perm2] = await adminDb
       .select()
@@ -1554,7 +1559,7 @@ describe('M1 UX Audit Remediation Contracts', () => {
     );
     assert.equal(perm2.level, 'viewer');
 
-    // Deleted target page is skipped cleanly during acceptance
+    // Deleted target page is skipped cleanly during acceptance and returns null target page fields
     const invDeleted = await ownerCaller.sharing.inviteToPage({
       workspaceId: ws.id,
       pageId: pageDeleted.id,
@@ -1569,6 +1574,8 @@ describe('M1 UX Audit Remediation Contracts', () => {
       inviteeDeletedPage
     ).workspace.acceptInvite({ token: invDeleted.token });
     assert.equal(acceptedDeleted.workspaceId, ws.id);
+    assert.equal(acceptedDeleted.targetPagePath, null);
+    assert.equal(acceptedDeleted.targetPageTitle, null);
 
     const permsForDeleted = await adminDb
       .select()
@@ -1611,5 +1618,121 @@ describe('M1 UX Audit Remediation Contracts', () => {
       }),
       (err: { code?: string }) => err.code === 'NOT_FOUND'
     );
+  });
+
+  it('previewInvite is read-only and returns accurate statuses without exposing invited email', async () => {
+    const owner = await createTestUser('preview-inv-owner');
+    const invitee = await createTestUser('preview-inv-target');
+    const wrongAccount = await createTestUser('preview-inv-wrong');
+    const unverifiedUser = await createTestUser('preview-inv-unverified');
+    await adminDb
+      .update(users)
+      .set({ emailVerified: null })
+      .where(eq(users.id, unverifiedUser.id));
+
+    const ws = await createTestWorkspace('preview-inv', owner.id);
+    const ownerCaller = makeCaller(owner);
+
+    const space = await ownerCaller.space.create({
+      workspaceId: ws.id,
+      name: 'Engineering',
+      slug: 'engineering',
+      visibility: 'open',
+    });
+    const page = await ownerCaller.page.create({
+      workspaceId: ws.id,
+      spaceId: space.id,
+      title: 'Architecture Spec',
+      content: '# Architecture Spec',
+    });
+
+    const pageInvite = await ownerCaller.sharing.inviteToPage({
+      workspaceId: ws.id,
+      pageId: page.id,
+      email: invitee.email,
+      level: 'editor',
+    });
+
+    // 1. Valid preview is read-only (does not mutate invitation or create membership)
+    const validPreview = await makeCaller(invitee).workspace.previewInvite({
+      token: pageInvite.token,
+    });
+    assert.equal(validPreview.status, 'valid');
+    assert.equal(validPreview.workspaceName, ws.name);
+    assert.equal(validPreview.workspaceSlug, ws.slug);
+    assert.equal(validPreview.role, 'member');
+    assert.equal(validPreview.targetPageTitle, 'Architecture Spec');
+    assert.equal(validPreview.targetPagePath, 'engineering/architecture-spec');
+    assert.equal(validPreview.targetPageLevel, 'editor');
+    assert.equal(validPreview.signedInEmail, invitee.email);
+
+    const [stillPending] = await adminDb
+      .select()
+      .from(workspaceInvitations)
+      .where(eq(workspaceInvitations.id, pageInvite.id));
+    assert.equal(
+      stillPending?.acceptedAt,
+      null,
+      'previewInvite must not mutate acceptedAt'
+    );
+
+    // 2. Mismatched account sees email_mismatch and never receives the invited email
+    const mismatchPreview = await makeCaller(
+      wrongAccount
+    ).workspace.previewInvite({
+      token: pageInvite.token,
+    });
+    assert.equal(mismatchPreview.status, 'email_mismatch');
+    assert.equal(mismatchPreview.signedInEmail, wrongAccount.email);
+    assert.equal(
+      JSON.stringify(mismatchPreview).includes(invitee.email),
+      false,
+      'previewInvite must not expose invited email to a mismatched account'
+    );
+
+    // 3. Unverified email account sees unverified_email
+    const unverifiedInvite = await ownerCaller.sharing.inviteToPage({
+      workspaceId: ws.id,
+      pageId: page.id,
+      email: unverifiedUser.email,
+      level: 'viewer',
+    });
+    const unverifiedPreview = await makeCaller(
+      unverifiedUser
+    ).workspace.previewInvite({
+      token: unverifiedInvite.token,
+    });
+    assert.equal(unverifiedPreview.status, 'unverified_email');
+    assert.equal(unverifiedPreview.signedInEmail, unverifiedUser.email);
+
+    // 4. Expired invitation sees expired
+    await adminDb
+      .update(workspaceInvitations)
+      .set({ expiresAt: new Date(Date.now() - 60_000) })
+      .where(eq(workspaceInvitations.id, unverifiedInvite.id));
+    const expiredPreview = await makeCaller(
+      unverifiedUser
+    ).workspace.previewInvite({
+      token: unverifiedInvite.token,
+    });
+    assert.equal(expiredPreview.status, 'expired');
+
+    // 5. Already accepted invitation sees already_accepted
+    await makeCaller(invitee).workspace.acceptInvite({
+      token: pageInvite.token,
+    });
+    const acceptedPreview = await makeCaller(invitee).workspace.previewInvite({
+      token: pageInvite.token,
+    });
+    assert.equal(acceptedPreview.status, 'already_accepted');
+
+    // 6. Unknown token sees not_found
+    const notFoundPreview = await makeCaller(invitee).workspace.previewInvite({
+      token: 'nonexistent-token-value-1234567890',
+    });
+    assert.equal(notFoundPreview.status, 'not_found');
+    assert.equal(notFoundPreview.workspaceName, null);
+    assert.equal(notFoundPreview.targetPagePath, null);
+    assert.equal(notFoundPreview.signedInEmail, invitee.email);
   });
 });
