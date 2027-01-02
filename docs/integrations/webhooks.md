@@ -1,3 +1,10 @@
+---
+title: Webhooks
+parent: Integrations
+nav_order: 1
+description: Configure HMAC-SHA256 signed, SSRF-hardened HTTPS webhook endpoints for 17 workspace events with BullMQ retries and delivery logs.
+---
+
 # Webhooks
 
 NoGaps sends real-time HTTP `POST` notifications to HTTPS endpoints you configure whenever workspace events occur. Deliveries are signed with HMAC-SHA256, protected against Server-Side Request Forgery (SSRF) with DNS pinning, and retried automatically via BullMQ.
@@ -17,6 +24,8 @@ NoGaps sends real-time HTTP `POST` notifications to HTTPS endpoints you configur
    - **Events:** Select the event types you want to receive (all 17 events are selected by default).
 3. Click **Create Webhook**.
 4. **Copy the signing secret immediately.** NoGaps generates a random 32-byte base64url secret, encrypts it at rest, and displays it **only once**. If you lose it, use **Rotate secret** on the endpoint card to generate a new secret.
+
+![Webhooks settings page showing endpoint URL, event checkboxes, and Create Webhook form](/assets/screenshots/webhooks-settings.png)
 
 ### Testing and Inspecting Deliveries
 

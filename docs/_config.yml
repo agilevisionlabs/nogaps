@@ -8,6 +8,11 @@ remote_theme: just-the-docs/just-the-docs@v0.10.1
 color_scheme: nogaps
 plugins:
   - jekyll-remote-theme
+  - jekyll-relative-links
+
+relative_links:
+  enabled: true
+  collections: false
 
 logo: '/assets/logo-horizontal.svg'
 search_enabled: true

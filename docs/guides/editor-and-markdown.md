@@ -1,17 +1,21 @@
 ---
 title: Editor and Markdown
+parent: User Guides
+nav_order: 3
 description: Write rich documents with 11 slash commands, internal page links, image uploads and layout controls, 16 code block languages, Mermaid diagrams, and interactive tables.
 ---
 
-[User Documentation](../index.md) · Previous: [Spaces and Navigation](./spaces-and-navigation.md) · Next: [Collaboration and Comments](./collaboration-and-comments.md)
-
 # Editor and Markdown
 
-NoGaps uses a Markdown-first WYSIWYG editor built on CommonMark and GitHub Flavored Markdown (GFM). You can type standard Markdown shortcuts directly or use slash commands, inline pickers, and hover menus.
+NoGaps uses a Markdown-first WYSIWYG editor built on CommonMark and GitHub Flavored Markdown (GFM). You can type standard Markdown shortcuts directly, use the formatting toolbar (including the **Insert** menu), or insert blocks with slash commands, inline pickers, and hover menus.
+
+![NoGaps Markdown-first editor with formatting toolbar, tags, and live word count](/assets/screenshots/editor.png)
 
 ## Slash Commands (`/`)
 
-Type `/` followed by a command name or alias to insert blocks quickly. NoGaps includes **11 slash commands**:
+Type `/` followed by a command name or alias on a new line to insert blocks quickly. NoGaps includes **11 slash commands**:
+
+![Slash command menu open inside the NoGaps editor](/assets/screenshots/slash-commands.png)
 
 | Command             | Description                                       | Search Aliases                        |
 | ------------------- | ------------------------------------------------- | ------------------------------------- |
@@ -43,7 +47,7 @@ Link directly to other pages in your workspace without copying URLs:
 - **Inline images:** `PNG`, `JPEG`, `GIF`, and `WebP` images render directly inside the page.
 - **Blocked active formats:** Active web formats such as `.html`, `.htm`, `.xhtml`, `.svg`, `.svgz`, `.js`, `.mjs`, `.cjs`, `.xml`, `.xsl`, and `.xslt` are blocked for security.
 
-Use the **Image** slash command (`/image`) to upload an image from your device.
+Use the **Image** slash command (`/image`) or the **Insert** toolbar menu to upload an image from your device.
 
 ### Resize and Align Images
 
@@ -51,6 +55,7 @@ Click any image in the editor to open the floating image toolbar:
 
 - **Size:** Choose **`Small`**, **`Medium`**, or **`Large`**.
 - **Alignment:** Choose **`Left`**, **`Center`**, or **`Right`**.
+- **Alt text:** Update the image description inline for accessibility.
 
 ## Code Blocks and Mermaid Diagrams
 
@@ -85,18 +90,12 @@ Insert a diagram with `/mermaid` or switch any code block's language to **Mermai
 
 ## Interactive Tables
 
-Insert a 3x3 table using `/table`. While editing a table, hover over cells and borders to reveal interactive controls:
+Insert a 3x3 table using `/table`. While editing a table, hover or focus cells to reveal contextual table controls:
 
-- **Quick add handles (`+`):** Hover near a column border and click **`+`** (**Add column**) or hover near a row border and click **`+`** (**Add row**).
-- **Row options (`⋯` handle on the left):**
-  - **Insert row above**
-  - **Insert row below**
-  - **Delete row**
-- **Column options (`⋯` handle at the top):**
-  - **Insert column left**
-  - **Insert column right**
-  - **Delete column**
+- **Quick add handles (`+`):** Add a column or row directly adjacent to your current selection.
+- **Row options (`⋯`):** Insert row above, insert row below, or delete row (with a red deletion preview highlight).
+- **Column options (`⋯`):** Insert column left, insert column right, or delete column.
 
 ---
 
-[Back to User Documentation](../index.md) · Previous: [Spaces and Navigation](./spaces-and-navigation.md) · Next: [Collaboration and Comments](./collaboration-and-comments.md)
+Previous: [Spaces and Navigation](/guides/spaces-and-navigation/) · Next: [Collaboration and Comments](/guides/collaboration-and-comments/)

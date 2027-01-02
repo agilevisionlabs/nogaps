@@ -1,3 +1,10 @@
+---
+title: GitHub Workspace Sync
+parent: Integrations
+nav_order: 2
+description: Mirror Git-backed NoGaps workspaces to a GitHub repository on an hourly or daily schedule and on demand.
+---
+
 # GitHub Workspace Sync
 
 GitHub Workspace Sync mirrors a NoGaps workspace's Markdown pages, frontmatter, and attachments to a repository on `github.com` on an hourly or daily schedule and on demand.
@@ -36,6 +43,8 @@ Choose either token type:
    - **Branch (optional):** Target branch name (up to 100 characters, valid Git ref name). Defaults to the repository's default branch (or `main` if empty).
    - **Personal access token:** Paste your classic (`ghp_...`) or fine-grained (`github_pat_...`) token.
 3. Click **Connect**.
+
+![GitHub Sync settings page showing repository URL, branch, and Personal Access Token form](/assets/screenshots/github-sync-settings.png)
 
 On connect, NoGaps validates the token and repository permissions via the GitHub API, registers the recurring schedule, and immediately enqueues an **initial** sync run.
 

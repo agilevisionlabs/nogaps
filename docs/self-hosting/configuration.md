@@ -1,3 +1,10 @@
+---
+title: Configuration Reference
+parent: Self-Hosting
+nav_order: 2
+description: Complete reference of every environment variable read by the NoGaps web app, Hocuspocus collab server, and production VPS Docker Compose stack.
+---
+
 # Configuration Reference
 
 This document lists every environment variable read by the NoGaps web application (`apps/web/lib/env.ts`, `apps/web/instrumentation.ts`, and server modules), the Hocuspocus collaboration server (`apps/collab/src/env.ts`), and the production VPS Docker Compose stack (`docker/docker-compose.vps.yml`).

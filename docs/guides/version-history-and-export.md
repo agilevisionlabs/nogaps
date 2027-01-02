@@ -1,9 +1,9 @@
 ---
 title: Version History and Export
+parent: User Guides
+nav_order: 5
 description: Compare page revisions with diff and preview modes, restore older versions, and export workspaces or spaces as ZIP archives.
 ---
-
-[User Documentation](../index.md) · Previous: [Collaboration and Comments](./collaboration-and-comments.md)
 
 # Version History and Export
 
@@ -13,6 +13,8 @@ NoGaps keeps revision history for your pages and lets you download portable ZIP 
 
 Select the **History** tab in the page top bar (opening `?view=history`) to open the docked **Version history** panel alongside the current page.
 
+![Docked Version history panel showing revision list, compare selector, Diff/Preview toggle, and Restore button](/assets/screenshots/revision-history.png)
+
 ### Browse and Compare Revisions
 
 1. Under **Versions**, browse saved revisions listed newest first (the newest entry is marked **Latest**) with timestamp, author name, and optional commit message.
@@ -21,14 +23,14 @@ Select the **History** tab in the page top bar (opening `?view=history`) to open
    - **Previous version** (selected by default when an older revision exists)
    - **Live document (current)**
    - Any other saved revision in the page's history
-4. Toggle between **Diff** (line-by-line additions and removals) and **Preview** (rendered view of the selected revision).
+4. Toggle between **Diff** (line-by-line additions and removals with collapsed unchanged context) and **Preview** (rendered view of the selected revision).
 
 ### Restore a Previous Revision
 
 If you have edit access to the page:
 
 1. Select the revision you want to restore from the **Versions** list.
-2. Select the restore action in the panel toolbar.
+2. Select **Restore this version** in the panel toolbar.
 3. Select **Confirm restore** to replace the current page content with the selected revision.
 
 Restoring a revision updates the live page and records a new entry in the page's history so previous edits are never lost.
@@ -39,8 +41,10 @@ You can download portable ZIP archives containing your Markdown pages and their 
 
 ### Export a Workspace
 
-1. Open **Workspace Settings** for your workspace.
+1. Open **Settings → General** for your workspace (`/<workspaceSlug>/settings`).
 2. Under **Export**, select **Export workspace** (downloads from `/api/export/workspace/<workspaceId>`).
+
+![Workspace General settings showing the Export workspace button](/assets/screenshots/workspace-settings.png)
 
 - Available to non-guest workspace members (`owner`, `admin`, `member`). Guests cannot export workspaces.
 - Includes only active pages and attachments across spaces you are authorized to view.
@@ -61,4 +65,4 @@ You can download portable ZIP archives containing your Markdown pages and their 
 
 ---
 
-[Back to User Documentation](../index.md) · Previous: [Collaboration and Comments](./collaboration-and-comments.md)
+Previous: [Collaboration and Comments](/guides/collaboration-and-comments/) · Next: [Permissions and Roles](/guides/permissions-and-roles/)
