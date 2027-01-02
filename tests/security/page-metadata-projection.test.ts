@@ -46,6 +46,23 @@ describe('Page metadata column projection (PAGE_METADATA_COLUMNS)', () => {
       (col) => col !== 'contentPlain' && col !== 'contentTsv'
     );
     assert.deepEqual(projectedColumns, expected);
+
+    // Compile-time guard: PAGE_METADATA_COLUMNS keys must match PageMetadata keys
+    type ExtraProjected = Exclude<
+      keyof typeof PAGE_METADATA_COLUMNS,
+      keyof PageMetadata
+    >;
+    type MissingProjected = Exclude<
+      keyof PageMetadata,
+      keyof typeof PAGE_METADATA_COLUMNS
+    >;
+    const keyParityCheck: [ExtraProjected, MissingProjected] extends [
+      never,
+      never,
+    ]
+      ? true
+      : never = true;
+    assert.equal(keyParityCheck, true);
   });
 
   it('requirePageAccessById, requirePageAccessByPath, and requirePageAccessByIds omit content_plain and content_tsv from SQL and returned page objects', async () => {

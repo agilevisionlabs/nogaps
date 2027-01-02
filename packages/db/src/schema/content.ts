@@ -10,7 +10,7 @@ import {
   customType,
   foreignKey,
 } from 'drizzle-orm/pg-core';
-import { relations, sql } from 'drizzle-orm';
+import { getTableColumns, relations, sql } from 'drizzle-orm';
 import { users } from './users';
 import { workspaces } from './workspaces';
 
@@ -123,25 +123,18 @@ export const pages = pgTable(
   ]
 );
 
+const {
+  contentPlain: _contentPlain,
+  contentTsv: _contentTsv,
+  ...pageMetadataColumns
+} = getTableColumns(pages);
+
 /**
  * Shared projection of `pages` columns excluding `contentPlain` and `contentTsv`.
- * Use for all non-search page queries and `.returning()` calls to avoid
- * unnecessary PostgreSQL TOAST reads and redundant payload serialization.
+ * Derived from `getTableColumns(pages)` so the runtime projection and `PageMetadata`
+ * type cannot drift when columns are added to `pages`.
  */
-export const PAGE_METADATA_COLUMNS = {
-  id: pages.id,
-  workspaceId: pages.workspaceId,
-  spaceId: pages.spaceId,
-  parentPageId: pages.parentPageId,
-  filePath: pages.filePath,
-  title: pages.title,
-  lastRevisionId: pages.lastRevisionId,
-  lastModifiedAt: pages.lastModifiedAt,
-  lastModifiedBy: pages.lastModifiedBy,
-  sortOrder: pages.sortOrder,
-  deletedAt: pages.deletedAt,
-  createdAt: pages.createdAt,
-};
+export const PAGE_METADATA_COLUMNS = pageMetadataColumns;
 
 export type PageMetadata = Omit<
   typeof pages.$inferSelect,
