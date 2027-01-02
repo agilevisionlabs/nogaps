@@ -2,11 +2,12 @@
 
 Instructions for coding agents and contributors working in the **NoGaps** repository.
 
-## Prerequisites
+## Runtime & Package Manager
 
-- **Node.js** `>= 20.16.0` (Node 22 LTS matches CI)
-- **pnpm** `9.15.0` (`corepack enable pnpm`)
-- **Docker** with Docker Compose v2 (required for PostgreSQL 17, Valkey 8, and RustFS S3-compatible storage)
+- **Node.js**: Pinned to Node `26` in `.nvmrc` (`>=26.0.0` in `package.json`). Use `nvm use` (or ensure `node -v` reports `v26.x`).
+- **pnpm**: Pinned to `pnpm@9.15.0` in `package.json` (`packageManager`). Install globally with `npm install -g pnpm@9.15.0` — do **not** run `corepack enable pnpm`, because Node 26 removed Corepack.
+- **Runtime parity**: `.nvmrc`, `package.json` (`engines.node`), `Dockerfile.web`, `Dockerfile.collab`, and `@types/node` across workspace packages must stay on the same Node.js major version. This is enforced automatically by `tests/unit/node-runtime-parity.test.ts`.
+- **Docker**: Docker with Docker Compose v2 is required for PostgreSQL 17, Valkey 8, and RustFS S3-compatible storage when running full integration or E2E suites.
 
 Install workspace dependencies before running any checks:
 
@@ -21,19 +22,13 @@ The `.github/workflows/quality.yml` workflow runs on every pull request and push
 ### 1. Static Checks, Build & Unit Tests (no Docker required)
 
 ```bash
-pnpm format:check       # Prettier formatting check (job: format)
+pnpm format:check       # Prettier formatting check (job: format; auto-fix with `pnpm format`)
 pnpm lint               # ESLint across apps, packages, and scripts (job: lint)
 pnpm knip               # Unused files, exports, and dependencies (job: knip)
 pnpm typecheck          # TypeScript type-checking across all workspaces (job: typecheck)
 pnpm build              # Production build of all apps and packages (job: build)
 pnpm test:security:unit # Self-contained security & unit tests (job: unit-tests)
 pnpm test:contrast      # Theme contrast accessibility tests (job: unit-tests)
-```
-
-To auto-format files before committing:
-
-```bash
-pnpm format
 ```
 
 ### 2. Start Backing Services (PostgreSQL, Valkey, RustFS)
@@ -101,8 +96,19 @@ pnpm test:security
 
    HTML test reports are written to `playwright-report/`.
 
+### 5. Container Builds (job: `docker-build`)
+
+Pull requests verify both production container images for `linux/amd64` in `.github/workflows/quality.yml`. When modifying Dockerfiles, lockfiles, workspace packaging, or build configuration, verify both images build locally:
+
+```bash
+docker build -f Dockerfile.web .
+docker build -f Dockerfile.collab .
+```
+
 ## Guardrails
 
 - **Never enable `ALLOW_E2E_LOGIN=true` in production builds or release workflows.** `/api/dev/login`, `/api/dev/test-workspace`, and `/api/dev/test-page` are strictly development/test endpoints guarded by `NODE_ENV !== 'production' && ALLOW_E2E_LOGIN === 'true'`.
-- **Multi-tenant RLS:** Any new tenant-scoped table in `packages/db/src/schema/` must include `workspace_id` and PostgreSQL Row-Level Security policies compatible with the `nogaps_app` role (`docker/init-db.sql`).
-- **No secrets in git:** Never commit `.env.local`, `.env*` files, or credentials.
+- **Multi-tenant RLS:** Any new tenant-scoped table in `packages/db/src/schema/` must include `workspace_id`, appropriate composite foreign keys, and PostgreSQL Row-Level Security policies compatible with the `nogaps_app` role (`docker/init-db.sql`).
+- **CI job stability:** Preserve existing CI job IDs and display names in `.github/workflows/quality.yml`.
+- **No secrets in git:** Never commit `.env.local`, `.env*` files, or real credentials.
+- See [CONTRIBUTING.md](./CONTRIBUTING.md) for local setup, database migrations, and full security/E2E test suites.

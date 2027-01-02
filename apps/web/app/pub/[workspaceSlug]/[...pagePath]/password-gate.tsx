@@ -46,7 +46,12 @@ export function PasswordGate({ slug }: { slug: string }) {
       <PublicPageShell
         title={data.title}
         html={data.html}
+        headings={data.headings}
+        readingTimeMinutes={data.readingTimeMinutes}
         workspaceName={data.workspaceName}
+        updatedAt={data.updatedAt}
+        authors={data.authors}
+        breadcrumbs={data.breadcrumbs}
         navLinks={data.navLinks}
       />
     );

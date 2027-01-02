@@ -16,7 +16,8 @@ import type {
   SidebarWorkspaceSummary,
 } from '@/server/sidebar-bootstrap';
 import { spaceColor } from '@/lib/space-color';
-import { PageTree } from './page-tree';
+import { useToggleStar } from '@/lib/use-star-toggle';
+import { PageTree, buildPageHref } from './page-tree';
 import {
   Plus,
   Loader2,
@@ -38,6 +39,7 @@ import {
   Pencil,
   SlidersHorizontal,
   Trash2,
+  Star,
 } from 'lucide-react';
 import { SearchDialog, openCommandPalette } from '@/components/search-dialog';
 import {
@@ -45,7 +47,8 @@ import {
   DragOverlay,
   KeyboardCode,
   KeyboardSensor,
-  PointerSensor,
+  MouseSensor,
+  TouchSensor,
   useSensor,
   useSensors,
   type Announcements,
@@ -58,6 +61,8 @@ import {
 } from '@dnd-kit/core';
 
 const SIDEBAR_COLLAPSED_STORAGE_KEY = 'nogaps:sidebar-collapsed';
+const SIDEBAR_STARRED_COLLAPSED_STORAGE_KEY =
+  'nogaps:sidebar-starred-collapsed';
 
 const DND_SCREEN_READER_INSTRUCTIONS: ScreenReaderInstructions = {
   draggable:
@@ -125,6 +130,7 @@ function getDropTargetLabel(
 }
 
 const EMPTY_PAGES: SidebarPageItem[] = [];
+const EMPTY_STARRED_IDS: string[] = [];
 
 export function Sidebar({
   initialWorkspace,
@@ -144,6 +150,7 @@ export function Sidebar({
   const pathname = usePathname();
   const router = useRouter();
   const [collapsed, setCollapsed] = useState(false);
+  const [starredExpanded, setStarredExpanded] = useState(true);
   const [switcherOpen, setSwitcherOpen] = useState(false);
 
   /* ── Persist collapsed state across reloads ── */
@@ -152,6 +159,12 @@ export function Sidebar({
       const saved = localStorage.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY);
       if (saved === 'true') {
         setCollapsed(true);
+      }
+      const savedStarred = localStorage.getItem(
+        SIDEBAR_STARRED_COLLAPSED_STORAGE_KEY
+      );
+      if (savedStarred === 'true') {
+        setStarredExpanded(false);
       }
     } catch {
       // Ignore storage access errors
@@ -162,6 +175,18 @@ export function Sidebar({
     setCollapsed(next);
     try {
       localStorage.setItem(SIDEBAR_COLLAPSED_STORAGE_KEY, String(next));
+    } catch {
+      // Ignore storage access errors
+    }
+  }
+
+  function updateStarredExpanded(next: boolean) {
+    setStarredExpanded(next);
+    try {
+      localStorage.setItem(
+        SIDEBAR_STARRED_COLLAPSED_STORAGE_KEY,
+        String(!next)
+      );
     } catch {
       // Ignore storage access errors
     }
@@ -179,7 +204,10 @@ export function Sidebar({
   const hasMovedOverTargetRef = useRef(false);
 
   const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 8 } }),
+    useSensor(MouseSensor, { activationConstraint: { distance: 8 } }),
+    useSensor(TouchSensor, {
+      activationConstraint: { delay: 250, tolerance: 5 },
+    }),
     useSensor(KeyboardSensor, {
       coordinateGetter: treeKeyboardCoordinateGetter,
     })
@@ -253,7 +281,53 @@ export function Sidebar({
   const wsLoading = !workspace && fetchedWsLoading;
   const spaces = bootstrapData?.spaces;
   const pagesBySpaceId = bootstrapData?.pagesBySpaceId;
+  const starredPageIds = bootstrapData?.starredPageIds ?? EMPTY_STARRED_IDS;
   const spacesLoading = bootstrapLoading && !bootstrapData;
+
+  const { toggleStar } = useToggleStar(workspaceId);
+
+  const starredPageIdSet = useMemo(
+    () => new Set(starredPageIds),
+    [starredPageIds]
+  );
+
+  const starredItems = useMemo(() => {
+    if (!spaces || !pagesBySpaceId || starredPageIds.length === 0) {
+      return [];
+    }
+    const pageLookup = new Map<
+      string,
+      {
+        page: SidebarPageItem;
+        space: (typeof spaces)[number];
+      }
+    >();
+    for (const space of spaces) {
+      const spacePages = pagesBySpaceId[space.id];
+      if (!spacePages) continue;
+      for (const page of spacePages) {
+        pageLookup.set(page.id, { page, space });
+      }
+    }
+    const resolved: Array<{
+      page: SidebarPageItem;
+      space: (typeof spaces)[number];
+      href: string;
+    }> = [];
+    for (const pageId of starredPageIds) {
+      const entry = pageLookup.get(pageId);
+      if (!entry) continue;
+      resolved.push({
+        ...entry,
+        href: buildPageHref(
+          workspaceSlug,
+          entry.space.slug,
+          entry.page.filePath
+        ),
+      });
+    }
+    return resolved;
+  }, [spaces, pagesBySpaceId, starredPageIds, workspaceSlug]);
 
   const {
     data: userWorkspaces,
@@ -670,7 +744,7 @@ export function Sidebar({
               pathname === `/${workspaceSlug}/search` ? 'page' : undefined
             }
             title="Full search"
-            className="flex shrink-0 items-center justify-center transition-colors hover:border-[var(--border-mid)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--accent)]"
+            className="flex shrink-0 items-center justify-center transition-colors hover:border-[var(--border-mid)]"
             style={{
               width: 28,
               height: 28,
@@ -681,11 +755,11 @@ export function Sidebar({
                   : 'var(--bg-primary)',
               border:
                 pathname === `/${workspaceSlug}/search`
-                  ? '0.5px solid var(--accent)'
+                  ? '0.5px solid var(--accent-text)'
                   : '0.5px solid var(--border-weak)',
               color:
                 pathname === `/${workspaceSlug}/search`
-                  ? 'var(--accent)'
+                  ? 'var(--accent-text)'
                   : 'var(--text-tertiary)',
             }}
           >
@@ -695,7 +769,7 @@ export function Sidebar({
 
         {/* ── Scrollable area ── */}
         <div
-          className="flex-1 overflow-y-auto"
+          className="flex-1 overflow-y-auto [touch-action:pan-y_pinch-zoom]"
           style={{ padding: '0 8px 8px' }}
         >
           {dragError && (
@@ -764,6 +838,191 @@ export function Sidebar({
               onDragEnd={handleDragEnd}
               onDragCancel={handleDragCancel}
             >
+              {starredItems.length > 0 && (
+                <nav
+                  aria-label="Starred pages"
+                  style={{
+                    marginBottom: 8,
+                    paddingBottom: 6,
+                    borderBottom: '0.5px solid var(--border-weak)',
+                  }}
+                >
+                  <button
+                    type="button"
+                    onClick={() => updateStarredExpanded(!starredExpanded)}
+                    aria-expanded={starredExpanded}
+                    className="flex w-full items-center gap-1 rounded-md px-1.5 py-1 text-left transition-colors hover:bg-[var(--bg-primary)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--accent-text)]"
+                    style={{
+                      background: 'transparent',
+                      border: 'none',
+                      cursor: 'pointer',
+                      fontSize: 11,
+                      fontWeight: 600,
+                      letterSpacing: '0.04em',
+                      textTransform: 'uppercase',
+                      color: 'var(--text-tertiary)',
+                    }}
+                  >
+                    {starredExpanded ? (
+                      <ChevronDown
+                        className="h-3.5 w-3.5 shrink-0"
+                        aria-hidden="true"
+                      />
+                    ) : (
+                      <ChevronRight
+                        className="h-3.5 w-3.5 shrink-0"
+                        aria-hidden="true"
+                      />
+                    )}
+                    <Star
+                      className="h-3 w-3 shrink-0"
+                      style={{ color: 'var(--amber-text)' }}
+                      fill="currentColor"
+                      aria-hidden="true"
+                    />
+                    <span className="truncate">Starred</span>
+                  </button>
+
+                  {starredExpanded && (
+                    <ul
+                      style={{
+                        listStyle: 'none',
+                        margin: '2px 0 0',
+                        padding: 0,
+                      }}
+                    >
+                      {starredItems.map(({ page, space, href }) => {
+                        const isActive = pathname === href;
+                        return (
+                          <li key={page.id}>
+                            <div
+                              className="group flex items-center"
+                              style={{
+                                padding: '5px 8px 5px 10px',
+                                borderRadius: 'var(--radius-sm)',
+                                fontSize: 13,
+                                color: isActive
+                                  ? 'var(--text-primary)'
+                                  : 'var(--text-secondary)',
+                                fontWeight: isActive ? 500 : 400,
+                                background: isActive
+                                  ? 'var(--bg-primary)'
+                                  : 'transparent',
+                                transition: 'background 120ms, color 120ms',
+                              }}
+                              onMouseEnter={(e) => {
+                                if (!isActive) {
+                                  e.currentTarget.style.background =
+                                    'var(--bg-primary)';
+                                  e.currentTarget.style.color =
+                                    'var(--text-primary)';
+                                }
+                              }}
+                              onMouseLeave={(e) => {
+                                if (!isActive) {
+                                  e.currentTarget.style.background =
+                                    'transparent';
+                                  e.currentTarget.style.color =
+                                    'var(--text-secondary)';
+                                }
+                              }}
+                            >
+                              {space.icon ? (
+                                <span
+                                  aria-hidden="true"
+                                  style={{
+                                    width: 14,
+                                    height: 14,
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                    fontSize: 11,
+                                    lineHeight: 1,
+                                    flexShrink: 0,
+                                    marginRight: 6,
+                                  }}
+                                >
+                                  {space.icon}
+                                </span>
+                              ) : (
+                                <span
+                                  aria-hidden="true"
+                                  style={{
+                                    width: 8,
+                                    height: 8,
+                                    borderRadius: 2,
+                                    background: spaceColor(space.id),
+                                    flexShrink: 0,
+                                    marginRight: 8,
+                                  }}
+                                />
+                              )}
+                              <Link
+                                href={href}
+                                aria-current={isActive ? 'page' : undefined}
+                                title={`${page.title} (${space.name})`}
+                                style={{
+                                  flex: 1,
+                                  minWidth: 0,
+                                  overflow: 'hidden',
+                                  textOverflow: 'ellipsis',
+                                  whiteSpace: 'nowrap',
+                                  color: 'inherit',
+                                  textDecoration: 'none',
+                                }}
+                              >
+                                {page.title}
+                              </Link>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  toggleStar(page.id);
+                                }}
+                                aria-label={`Unstar ${page.title}`}
+                                aria-pressed={true}
+                                title="Unstar page"
+                                className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 max-md:opacity-100 touch:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--accent-text)]"
+                                style={{
+                                  width: 20,
+                                  height: 20,
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                  flexShrink: 0,
+                                  background: 'transparent',
+                                  border: 'none',
+                                  borderRadius: 'var(--radius-sm)',
+                                  padding: 0,
+                                  cursor: 'pointer',
+                                  color: 'var(--amber-text)',
+                                  transition: 'background 120ms, opacity 150ms',
+                                  marginLeft: 4,
+                                }}
+                                onMouseEnter={(e) => {
+                                  e.currentTarget.style.background =
+                                    'var(--bg-tertiary)';
+                                }}
+                                onMouseLeave={(e) => {
+                                  e.currentTarget.style.background =
+                                    'transparent';
+                                }}
+                              >
+                                <Star
+                                  style={{ width: 13, height: 13 }}
+                                  fill="currentColor"
+                                  aria-hidden="true"
+                                />
+                              </button>
+                            </div>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                </nav>
+              )}
+
               <nav aria-label="Spaces">
                 {spaces?.map((space) => (
                   <SpaceWithPages
@@ -776,6 +1035,8 @@ export function Sidebar({
                     isAdmin={isAdmin}
                     pathname={pathname}
                     pendingMovePageIds={pendingMovePageIds}
+                    starredPageIds={starredPageIdSet}
+                    onToggleStar={toggleStar}
                   />
                 ))}
               </nav>
@@ -860,6 +1121,8 @@ function SpaceWithPages({
   isAdmin,
   pathname,
   pendingMovePageIds,
+  starredPageIds,
+  onToggleStar,
 }: {
   space: {
     id: string;
@@ -876,6 +1139,8 @@ function SpaceWithPages({
   isAdmin: boolean;
   pathname: string;
   pendingMovePageIds: ReadonlySet<string>;
+  starredPageIds: ReadonlySet<string>;
+  onToggleStar: (pageId: string) => void;
 }) {
   const [expanded, setExpanded] = useState(true);
   const [hovered, setHovered] = useState(false);
@@ -1129,10 +1394,9 @@ function SpaceWithPages({
               fontWeight: isActive ? 500 : 400,
               color: 'var(--text-primary)',
               background: 'var(--bg-primary)',
-              border: '1px solid var(--accent)',
+              border: '1px solid var(--accent-text)',
               borderRadius: 'var(--radius-sm)',
               padding: '0 4px',
-              outline: 'none',
               lineHeight: 1.4,
             }}
           />
@@ -1176,7 +1440,7 @@ function SpaceWithPages({
             disabled={createPage.isPending}
             aria-label={`New page in ${space.name}`}
             title="New page"
-            className={`${createPage.isPending ? 'opacity-100' : 'opacity-0 group-hover/space:opacity-100 group-focus-within/space:opacity-100 max-md:opacity-100'} transition-opacity`}
+            className={`${createPage.isPending ? 'opacity-100' : 'opacity-0 group-hover/space:opacity-100 group-focus-within/space:opacity-100 max-md:opacity-100 touch:opacity-100'} transition-opacity`}
             style={{
               width: 20,
               height: 20,
@@ -1227,7 +1491,7 @@ function SpaceWithPages({
                 onClick={(e) => e.stopPropagation()}
                 aria-label={`Space actions for ${space.name}`}
                 title="Space actions"
-                className="opacity-0 group-hover/space:opacity-100 group-focus-within/space:opacity-100 max-md:opacity-100 transition-opacity"
+                className="opacity-0 group-hover/space:opacity-100 group-focus-within/space:opacity-100 max-md:opacity-100 touch:opacity-100 transition-opacity"
                 style={{
                   width: 20,
                   height: 20,
@@ -1385,6 +1649,8 @@ function SpaceWithPages({
             spaceId={space.id}
             canEdit={canEdit}
             pendingPageIds={pendingMovePageIds}
+            starredPageIds={starredPageIds}
+            onToggleStar={onToggleStar}
           />
         </div>
       )}
@@ -1496,7 +1762,6 @@ function CreateSpaceButton({ workspaceId }: { workspaceId: string }) {
           padding: '4px 8px',
           fontSize: 12,
           color: 'var(--text-primary)',
-          outline: 'none',
         }}
       />
       <label

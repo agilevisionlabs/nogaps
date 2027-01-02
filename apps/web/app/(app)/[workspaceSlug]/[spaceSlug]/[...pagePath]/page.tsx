@@ -17,10 +17,18 @@ import Link from 'next/link';
 import { trpc } from '@/lib/trpc';
 import { formatTrpcError } from '@/lib/format-error';
 import { useCollabUrl } from '@/components/runtime-config';
+import { useWorkspace } from '@/components/workspace-shell';
 import { useDocumentTitle } from '@/lib/use-document-title';
-import { openMobileNav, registerCustomMobileHeader } from '@/lib/mobile-nav';
+import {
+  MOBILE_NAV_DRAWER_ID,
+  openMobileNav,
+  registerCustomMobileHeader,
+  subscribeMobileNav,
+} from '@/lib/mobile-nav';
 import { registerPendingSaveFlusher } from '@/lib/pending-save-coordinator';
+import { useToggleStar } from '@/lib/use-star-toggle';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
+import * as Popover from '@radix-ui/react-popover';
 import {
   MilkdownEditor,
   type MilkdownEditorHandle,
@@ -33,9 +41,17 @@ import {
 import {
   DEFAULT_EDITOR_FORMATTING_STATE,
   areFormattingStatesEqual,
+  findTableCellSelection,
   type ActiveBlockType,
   type EditorFormattingState,
 } from '@/components/editor/formatting-state';
+import {
+  buildMarkdownImageTitle,
+  DEFAULT_MARKDOWN_IMAGE_PRESENTATION,
+  parseMarkdownImageTitle,
+  type MarkdownImageAlignment,
+  type MarkdownImageSize,
+} from '@nogaps/markdown/src/image-presentation';
 import type {
   CollabConnectionStatus,
   CollabPeer,
@@ -66,8 +82,13 @@ import {
   RefreshCw,
   AlertCircle,
   AlertTriangle,
+  Star,
 } from 'lucide-react';
-import { diffLines } from 'diff';
+import {
+  buildCollapsedDiffSegments,
+  buildDiffRows,
+  type DiffRow,
+} from '@/components/editor/revision-diff-hunks';
 import { CommentSection } from '@/components/comments/comment-section';
 import { ShareDialog } from '@/components/sharing/share-dialog';
 import type { WorkspaceRole } from '@nogaps/shared';
@@ -93,10 +114,18 @@ import {
   turnIntoTextCommand,
 } from '@milkdown/preset-commonmark';
 import {
+  addColAfterCommand,
+  addColBeforeCommand,
+  addRowAfterCommand,
+  addRowBeforeCommand,
+  deleteSelectedCellsCommand,
   insertTableCommand,
+  selectColCommand,
+  selectRowCommand,
   toggleStrikethroughCommand,
 } from '@milkdown/preset-gfm';
 import { lift } from '@milkdown/prose/commands';
+import { NodeSelection } from '@milkdown/prose/state';
 
 async function copyTextToClipboard(text: string): Promise<boolean> {
   try {
@@ -253,25 +282,7 @@ function PageViewContent() {
   const view = rawView === 'history' || rawView === 'comments' ? rawView : null;
   const isRestoredParam = searchParams.get('restored') === '1';
 
-  const {
-    data: workspace,
-    isLoading: wsLoading,
-    error: wsError,
-    refetch: refetchWorkspace,
-    isFetching: wsFetching,
-  } = trpc.workspace.getBySlug.useQuery({
-    slug: workspaceSlug,
-  });
-
-  const {
-    data: space,
-    error: spaceError,
-    refetch: refetchSpace,
-    isFetching: spaceFetching,
-  } = trpc.space.getBySlug.useQuery(
-    { workspaceId: workspace?.id ?? '', slug: spaceSlug },
-    { enabled: !!workspace?.id }
-  );
+  const workspace = useWorkspace();
 
   const filePath = `${spaceSlug}/${pagePathStr}.md`;
 
@@ -281,10 +292,10 @@ function PageViewContent() {
     error: pageError,
     refetch: refetchPage,
     isFetching: pageFetching,
-  } = trpc.page.getByPath.useQuery(
-    { workspaceId: workspace?.id ?? '', filePath },
-    { enabled: !!workspace?.id }
-  );
+  } = trpc.page.getByPath.useQuery({
+    workspaceId: workspace.id,
+    filePath,
+  });
 
   // Lift title & live path state keyed to the current route filePath so
   // navigating to another page resets them without an effect.
@@ -381,13 +392,7 @@ function PageViewContent() {
   useEffect(() => {
     if (!isPanelOpen) return;
     function handleKeyDown(e: KeyboardEvent) {
-      if (e.key !== 'Escape') return;
-      if (
-        typeof window !== 'undefined' &&
-        window.matchMedia('(min-width: 768px)').matches
-      ) {
-        return;
-      }
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
       const target = e.target as HTMLElement | null;
       if (
         target &&
@@ -397,15 +402,21 @@ function PageViewContent() {
       ) {
         return;
       }
+      if (
+        document.querySelector(
+          '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper]'
+        )
+      ) {
+        return;
+      }
       handleClosePanel();
     }
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
   }, [isPanelOpen, handleClosePanel]);
 
-  const workspaceId = workspace?.id;
+  const workspaceId = workspace.id;
   const handleDocReset = useCallback(async () => {
-    if (!workspaceId) return;
     const targetFilePath = liveFilePath ?? filePath;
     await utils.page.getByPath.invalidate({ workspaceId, filePath });
     if (targetFilePath !== filePath) {
@@ -434,34 +445,10 @@ function PageViewContent() {
     setLocalRestoredNotice(true);
   }, [utils, workspaceId, filePath, liveFilePath]);
 
-  useDocumentTitle([liveTitle ?? page?.title, page?.spaceName ?? space?.name]);
+  useDocumentTitle([liveTitle ?? page?.title, page?.spaceName]);
 
-  // 1. Terminal error states (checked before loading spin so errors never hang)
-  if (wsError) {
-    return (
-      <QueryErrorState
-        error={wsError}
-        resource="workspace"
-        onRetry={refetchWorkspace}
-        isRetrying={wsFetching}
-        actionHref="/dashboard"
-        actionLabel="Go to dashboard"
-      />
-    );
-  }
-
-  if (!wsLoading && !workspace) {
-    return (
-      <QueryErrorState
-        error={{ data: { code: 'NOT_FOUND' } }}
-        resource="workspace"
-        actionHref="/dashboard"
-        actionLabel="Go to dashboard"
-      />
-    );
-  }
-
-  if (wsLoading || (workspace && pageLoading && !pageError)) {
+  // 1. Loading & terminal error states
+  if (pageLoading && !pageError) {
     return <PageLoadingFallback />;
   }
 
@@ -472,9 +459,6 @@ function PageViewContent() {
         resource="page"
         onRetry={() => {
           void refetchPage();
-          if (spaceError) {
-            void refetchSpace();
-          }
         }}
         isRetrying={pageFetching}
         actionHref={`/${workspaceSlug}`}
@@ -483,20 +467,7 @@ function PageViewContent() {
     );
   }
 
-  if (spaceError && !page) {
-    return (
-      <QueryErrorState
-        error={spaceError}
-        resource="space"
-        onRetry={refetchSpace}
-        isRetrying={spaceFetching}
-        actionHref={`/${workspaceSlug}`}
-        actionLabel="Return to workspace"
-      />
-    );
-  }
-
-  if (!page || !workspace) {
+  if (!page) {
     return (
       <QueryErrorState
         error={{ data: { code: 'NOT_FOUND' } }}
@@ -518,7 +489,7 @@ function PageViewContent() {
     .replace(/\.md$/, '');
   const basePath = `/${workspaceSlug}/${effectiveSpaceSlug}/${effectivePagePath}`;
   const displayTitle = liveTitle ?? page.title;
-  const spaceDisplayName = page.spaceName ?? space?.name ?? spaceSlug;
+  const spaceDisplayName = page.spaceName ?? spaceSlug;
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden">
@@ -583,11 +554,11 @@ function PageViewContent() {
           />
         </div>
 
-        {/* Docked right-hand panel on desktop (>=768px), slide-over drawer on mobile (<768px) */}
+        {/* Docked right-hand panel on wide desktop (>=1280px), slide-over drawer below 1280px */}
         {isPanelOpen && (
           <>
             <div
-              className="fixed inset-0 z-30 bg-black/40 md:hidden"
+              className="fixed inset-0 z-30 bg-black/40 xl:hidden"
               aria-hidden="true"
               onClick={handleClosePanel}
             />
@@ -595,7 +566,7 @@ function PageViewContent() {
               aria-label={
                 view === 'comments' ? 'Comments panel' : 'Version history panel'
               }
-              className="fixed inset-y-0 right-0 z-40 flex w-full max-w-[420px] flex-col overflow-hidden shadow-xl md:static md:inset-auto md:z-auto md:h-full md:w-[400px] md:max-w-[420px] md:shrink-0 md:border-l md:shadow-none"
+              className="fixed inset-y-0 right-0 z-40 flex w-full max-w-[420px] flex-col overflow-hidden shadow-xl xl:static xl:inset-auto xl:z-auto xl:h-full xl:w-[400px] xl:max-w-[420px] xl:shrink-0 xl:border-l xl:shadow-none"
               style={{
                 background: 'var(--bg-primary)',
                 borderColor: 'var(--border-weak)',
@@ -675,9 +646,23 @@ const TopBar = memo(function TopBar({
   currentUserRole: WorkspaceRole;
 }) {
   const [copied, setCopied] = useState(false);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const { data: isStarred = false } = trpc.workspace.bootstrap.useQuery(
+    { workspaceId },
+    {
+      enabled: !!workspaceId,
+      select: (data) => data.starredPageIds.includes(pageId),
+    }
+  );
+  const { toggleStar } = useToggleStar(workspaceId);
 
   useEffect(() => {
-    return registerCustomMobileHeader();
+    const unregHeader = registerCustomMobileHeader();
+    const unsubNav = subscribeMobileNav(setMobileNavOpen);
+    return () => {
+      unregHeader();
+      unsubNav();
+    };
   }, []);
 
   const handleCopyLink = useCallback(async () => {
@@ -696,7 +681,9 @@ const TopBar = memo(function TopBar({
       <button
         type="button"
         aria-label="Open navigation"
-        onClick={openMobileNav}
+        aria-expanded={mobileNavOpen}
+        aria-controls={MOBILE_NAV_DRAWER_ID}
+        onClick={(e) => openMobileNav(e.currentTarget)}
         className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border md:hidden hover:bg-[var(--bg-secondary)]"
         style={{
           borderColor: 'var(--border-mid)',
@@ -793,6 +780,34 @@ const TopBar = memo(function TopBar({
 
       {/* Actions */}
       <div className="flex shrink-0 items-center gap-1.5">
+        {/* Star / Unstar */}
+        <button
+          type="button"
+          onClick={() => toggleStar(pageId)}
+          aria-label={isStarred ? 'Unstar page' : 'Star page'}
+          aria-pressed={isStarred}
+          title={isStarred ? 'Unstar page' : 'Star page'}
+          style={{
+            color: isStarred ? 'var(--amber-text)' : 'var(--text-secondary)',
+            background: isStarred ? 'var(--amber-bg)' : 'transparent',
+            border: isStarred
+              ? '0.5px solid transparent'
+              : '0.5px solid var(--border-mid)',
+            borderRadius: 'var(--radius-md)',
+            cursor: 'pointer',
+          }}
+          className="inline-flex h-7 items-center gap-1.5 whitespace-nowrap px-2.5 text-xs font-medium transition-colors hover:bg-[var(--bg-secondary)] hover:text-[var(--text-primary)]"
+        >
+          <Star
+            className="h-3.5 w-3.5"
+            fill={isStarred ? 'currentColor' : 'none'}
+            aria-hidden="true"
+          />
+          <span className="hidden sm:inline">
+            {isStarred ? 'Starred' : 'Star'}
+          </span>
+        </button>
+
         {/* Copy link */}
         <button
           type="button"
@@ -850,24 +865,30 @@ function FmtSep() {
 }
 
 function FmtBtn({
+  ref,
   children,
   title,
   ariaLabel,
   active,
   style: extraStyle,
+  className,
   onClick,
-}: {
-  children: React.ReactNode;
-  title?: string;
+  onMouseDown,
+  ...rest
+}: React.ButtonHTMLAttributes<HTMLButtonElement> & {
+  ref?: React.Ref<HTMLButtonElement>;
   ariaLabel?: string;
   active?: boolean;
-  style?: React.CSSProperties;
-  onClick?: () => void;
 }) {
   return (
     <button
+      ref={ref}
       type="button"
-      onMouseDown={(e) => e.preventDefault()}
+      {...rest}
+      onMouseDown={(e) => {
+        e.preventDefault();
+        onMouseDown?.(e);
+      }}
       onClick={onClick}
       title={title}
       aria-label={ariaLabel ?? title}
@@ -887,11 +908,14 @@ function FmtBtn({
         transition: 'background 120ms, color 120ms',
         ...extraStyle,
       }}
-      className={
+      className={[
         active
-          ? 'hover:opacity-90'
-          : 'hover:bg-[var(--bg-secondary)] hover:!text-[var(--text-primary)]'
-      }
+          ? 'hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--border-info)]'
+          : 'hover:bg-[var(--bg-secondary)] hover:!text-[var(--text-primary)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--border-info)]',
+        className,
+      ]
+        .filter(Boolean)
+        .join(' ')}
     >
       {children}
     </button>
@@ -941,6 +965,24 @@ const BLOCK_TYPE_ITEMS: Array<{
     winShortcut: 'Ctrl+Alt+3',
     run: (editor) => callCmd(editor, wrapInHeadingCommand, 3),
   },
+];
+
+const TOOLBAR_IMAGE_SIZE_OPTIONS: Array<{
+  label: string;
+  value: MarkdownImageSize;
+}> = [
+  { label: 'Small', value: 'small' },
+  { label: 'Medium', value: 'medium' },
+  { label: 'Large', value: 'large' },
+];
+
+const TOOLBAR_IMAGE_ALIGNMENT_OPTIONS: Array<{
+  label: string;
+  value: MarkdownImageAlignment;
+}> = [
+  { label: 'Left', value: 'left' },
+  { label: 'Center', value: 'center' },
+  { label: 'Right', value: 'right' },
 ];
 
 function toggleListType(
@@ -1080,21 +1122,107 @@ const FormatToolbar = memo(function FormatToolbar({
 }) {
   const [isMac, setIsMac] = useState(false);
   const [blockMenuOpen, setBlockMenuOpen] = useState(false);
+  const [tableMenuOpen, setTableMenuOpen] = useState(false);
   const [insertMenuOpen, setInsertMenuOpen] = useState(false);
   const [linkPopoverOpen, setLinkPopoverOpen] = useState(false);
-  const [linkPopoverPos, setLinkPopoverPos] = useState<{
-    top: number;
-    left: number;
-  } | null>(null);
   const [linkUrl, setLinkUrl] = useState('');
   const [linkError, setLinkError] = useState<string | null>(null);
   const restoreEditorFocusRef = useRef(false);
-  const linkTriggerWrapRef = useRef<HTMLDivElement | null>(null);
-  const linkPopoverContentRef = useRef<HTMLFormElement | null>(null);
+  const restoreTableFocusRef = useRef(false);
+  const restoreEditorFocusOnLinkRef = useRef(false);
   const linkInputRef = useRef<HTMLInputElement | null>(null);
   const lastLinkPopoverNonceRef = useRef(openLinkPopoverNonce);
+  const imageAltInputId = useId();
   const activeBlockLabel = BLOCK_TYPE_LABELS[formattingState.blockType];
   const isEditingLink = formattingState.link;
+  const selectedImage = formattingState.selectedImage;
+  const [imageAltDraft, setImageAltDraft] = useState(selectedImage?.alt ?? '');
+  const skipNextAltBlurCommitRef = useRef(false);
+
+  useEffect(() => {
+    setImageAltDraft(selectedImage?.alt ?? '');
+  }, [selectedImage?.pos, selectedImage?.alt]);
+
+  const runTableDelete = useCallback(
+    (axis: 'row' | 'col') => {
+      onCommand((editor) => {
+        editor.action((ctx) => {
+          const view = ctx.get(editorViewCtx);
+          const commands = ctx.get(commandsCtx);
+          const cellInfo = findTableCellSelection(view.state);
+          if (!cellInfo) return;
+          if (axis === 'row') {
+            commands.call(selectRowCommand.key, {
+              index: cellInfo.rowIndex,
+              pos: cellInfo.pos,
+            });
+          } else {
+            commands.call(selectColCommand.key, {
+              index: cellInfo.colIndex,
+              pos: cellInfo.pos,
+            });
+          }
+          commands.call(deleteSelectedCellsCommand.key);
+          view.focus();
+        });
+      });
+    },
+    [onCommand]
+  );
+
+  const updateSelectedImage = useCallback(
+    (updates: {
+      size?: MarkdownImageSize;
+      align?: MarkdownImageAlignment;
+      alt?: string;
+    }) => {
+      if (!selectedImage) return;
+      const targetPos = selectedImage.pos;
+      onCommand((editor) => {
+        editor.action((ctx) => {
+          const view = ctx.get(editorViewCtx);
+          const node = view.state.doc.nodeAt(targetPos);
+          if (!node || node.type.name !== 'image') return;
+
+          const nextAttrs = { ...node.attrs };
+          if (updates.size !== undefined || updates.align !== undefined) {
+            const parsed = parseMarkdownImageTitle(node.attrs.title);
+            const currentPresentation =
+              parsed.presentation ?? DEFAULT_MARKDOWN_IMAGE_PRESENTATION;
+            nextAttrs.title = buildMarkdownImageTitle(parsed.title, {
+              size: updates.size ?? currentPresentation.size,
+              align: updates.align ?? currentPresentation.align,
+            });
+          }
+          if (updates.alt !== undefined) {
+            nextAttrs.alt = updates.alt;
+          }
+
+          const tr = view.state.tr.setNodeMarkup(
+            targetPos,
+            undefined,
+            nextAttrs
+          );
+          if (
+            view.state.selection instanceof NodeSelection &&
+            view.state.selection.from === targetPos
+          ) {
+            tr.setSelection(NodeSelection.create(tr.doc, targetPos));
+          }
+          view.dispatch(tr);
+        });
+      });
+    },
+    [onCommand, selectedImage]
+  );
+
+  const commitImageAlt = useCallback(
+    (nextAlt: string) => {
+      if (!selectedImage || nextAlt === selectedImage.alt) return;
+      updateSelectedImage({ alt: nextAlt });
+    },
+    [selectedImage, updateSelectedImage]
+  );
 
   useEffect(() => {
     setIsMac(
@@ -1110,81 +1238,17 @@ const FormatToolbar = memo(function FormatToolbar({
     [isMac]
   );
 
-  const computeLinkPopoverPos = useCallback(() => {
-    const triggerEl = linkTriggerWrapRef.current;
-    if (!triggerEl) return null;
-    const rect = triggerEl.getBoundingClientRect();
-    const popoverWidth = Math.min(320, window.innerWidth - 32);
-    const left = Math.max(
-      16,
-      Math.min(rect.left, window.innerWidth - popoverWidth - 16)
-    );
-    return {
-      top: rect.bottom + 6,
-      left,
-    };
-  }, []);
-
   const openLinkPopover = useCallback(() => {
     setLinkError(null);
     setLinkUrl(formattingState.link ? (formattingState.linkHref ?? '') : '');
-    setLinkPopoverPos(computeLinkPopoverPos());
     setLinkPopoverOpen(true);
-  }, [computeLinkPopoverPos, formattingState.link, formattingState.linkHref]);
+  }, [formattingState.link, formattingState.linkHref]);
 
   useEffect(() => {
     if (openLinkPopoverNonce === lastLinkPopoverNonceRef.current) return;
     lastLinkPopoverNonceRef.current = openLinkPopoverNonce;
     openLinkPopover();
   }, [openLinkPopoverNonce, openLinkPopover]);
-
-  useEffect(() => {
-    if (!linkPopoverOpen) return;
-    setLinkPopoverPos(computeLinkPopoverPos());
-    const rafId = window.requestAnimationFrame(() => {
-      linkInputRef.current?.focus();
-      linkInputRef.current?.select();
-    });
-
-    const handleOutside = (event: MouseEvent) => {
-      const target = event.target as Node;
-      if (
-        !linkTriggerWrapRef.current?.contains(target) &&
-        !linkPopoverContentRef.current?.contains(target)
-      ) {
-        setLinkPopoverOpen(false);
-        setLinkError(null);
-      }
-    };
-    const handleEsc = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setLinkPopoverOpen(false);
-        setLinkError(null);
-        onCommand((editor) => {
-          try {
-            editor.action((ctx) => ctx.get(editorViewCtx).focus());
-          } catch {
-            // Ignore
-          }
-        });
-      }
-    };
-    const handleReposition = () => {
-      setLinkPopoverPos(computeLinkPopoverPos());
-    };
-    document.addEventListener('mousedown', handleOutside);
-    document.addEventListener('keydown', handleEsc);
-    window.addEventListener('resize', handleReposition);
-    window.addEventListener('scroll', handleReposition, true);
-    return () => {
-      window.cancelAnimationFrame(rafId);
-      document.removeEventListener('mousedown', handleOutside);
-      document.removeEventListener('keydown', handleEsc);
-      window.removeEventListener('resize', handleReposition);
-      window.removeEventListener('scroll', handleReposition, true);
-    };
-  }, [computeLinkPopoverPos, linkPopoverOpen, onCommand]);
-
   const handleLinkSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const safeHref = sanitizeLinkHref(linkUrl);
@@ -1192,6 +1256,7 @@ const FormatToolbar = memo(function FormatToolbar({
       setLinkError('Enter a valid http(s), mailto, or relative URL');
       return;
     }
+    restoreEditorFocusOnLinkRef.current = true;
     onCommand((editor) => {
       editor.action((ctx) => {
         const commands = ctx.get(commandsCtx);
@@ -1200,11 +1265,6 @@ const FormatToolbar = memo(function FormatToolbar({
           : false;
         if (!updated) {
           commands.call(toggleLinkCommand.key, { href: safeHref });
-        }
-        try {
-          ctx.get(editorViewCtx).focus();
-        } catch {
-          // Ignore
         }
       });
     });
@@ -1235,9 +1295,9 @@ const FormatToolbar = memo(function FormatToolbar({
   return (
     <div
       style={fmtBarStyle}
-      className="md:sticky md:top-[82px]"
       role="toolbar"
       aria-label="Formatting toolbar"
+      data-editor-toolbar="true"
     >
       {/* Block type dropdown */}
       <DropdownMenu.Root open={blockMenuOpen} onOpenChange={setBlockMenuOpen}>
@@ -1330,12 +1390,11 @@ const FormatToolbar = memo(function FormatToolbar({
                       : 'transparent',
                     borderRadius: 'var(--radius-sm)',
                     cursor: 'pointer',
-                    outline: 'none',
                   }}
                   className={
                     isSelected
-                      ? ''
-                      : 'data-[highlighted]:bg-[var(--bg-secondary)] data-[highlighted]:text-[var(--text-primary)]'
+                      ? 'data-[highlighted]:outline-2 data-[highlighted]:outline-[var(--accent-text)]'
+                      : 'data-[highlighted]:bg-[var(--bg-secondary)] data-[highlighted]:text-[var(--text-primary)] data-[highlighted]:outline-2 data-[highlighted]:outline-[var(--accent-text)]'
                   }
                 >
                   <span>{item.label}</span>
@@ -1493,39 +1552,56 @@ const FormatToolbar = memo(function FormatToolbar({
 
       <FmtSep />
 
-      <div ref={linkTriggerWrapRef} className="relative shrink-0">
-        <FmtBtn
-          title={tip(isEditingLink ? 'Edit link' : 'Link', '⌘K', 'Ctrl+K')}
-          ariaLabel="Link"
-          active={formattingState.link}
-          onClick={() => {
-            if (linkPopoverOpen) {
-              setLinkPopoverOpen(false);
-              setLinkError(null);
-            } else {
-              openLinkPopover();
-            }
-          }}
-        >
-          <Link2 style={{ width: 15, height: 15 }} />
-        </FmtBtn>
-        {linkPopoverOpen &&
-          linkPopoverPos &&
-          typeof document !== 'undefined' &&
-          createPortal(
-            <form
-              ref={linkPopoverContentRef}
-              onSubmit={handleLinkSubmit}
-              role="dialog"
-              aria-label={isEditingLink ? 'Edit link' : 'Insert link'}
-              className="fixed z-50 w-80 max-w-[calc(100vw-2rem)] rounded-xl border p-3.5 shadow-lg"
-              style={{
-                top: linkPopoverPos.top,
-                left: linkPopoverPos.left,
-                backgroundColor: 'var(--bg-primary)',
-                borderColor: 'var(--border-mid)',
-              }}
-            >
+      <Popover.Root
+        open={linkPopoverOpen}
+        onOpenChange={(open) => {
+          if (open) {
+            openLinkPopover();
+          } else {
+            setLinkPopoverOpen(false);
+            setLinkError(null);
+          }
+        }}
+      >
+        <Popover.Trigger asChild>
+          <FmtBtn
+            title={tip(isEditingLink ? 'Edit link' : 'Link', '⌘K', 'Ctrl+K')}
+            ariaLabel="Link"
+            active={formattingState.link}
+          >
+            <Link2 style={{ width: 15, height: 15 }} />
+          </FmtBtn>
+        </Popover.Trigger>
+        <Popover.Portal>
+          <Popover.Content
+            align="start"
+            sideOffset={6}
+            aria-label={isEditingLink ? 'Edit link' : 'Insert link'}
+            onOpenAutoFocus={(event) => {
+              event.preventDefault();
+              linkInputRef.current?.focus();
+              linkInputRef.current?.select();
+            }}
+            onCloseAutoFocus={(event) => {
+              if (restoreEditorFocusOnLinkRef.current) {
+                restoreEditorFocusOnLinkRef.current = false;
+                event.preventDefault();
+                onCommand((editor) => {
+                  try {
+                    editor.action((ctx) => ctx.get(editorViewCtx).focus());
+                  } catch {
+                    // Ignore
+                  }
+                });
+              }
+            }}
+            className="z-50 w-80 max-w-[calc(100vw-2rem)] rounded-xl border p-3.5 shadow-lg"
+            style={{
+              backgroundColor: 'var(--bg-primary)',
+              borderColor: 'var(--border-mid)',
+            }}
+          >
+            <form onSubmit={handleLinkSubmit}>
               <FormField label="Link URL" layout="compact" error={linkError}>
                 {(controlProps) => (
                   <input
@@ -1552,7 +1628,10 @@ const FormatToolbar = memo(function FormatToolbar({
                   <div className="flex items-center gap-1">
                     <button
                       type="button"
-                      onClick={handleLinkRemove}
+                      onClick={() => {
+                        restoreEditorFocusOnLinkRef.current = true;
+                        handleLinkRemove();
+                      }}
                       className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition-colors hover:bg-[var(--danger-bg-subtle)]"
                       style={{ color: 'var(--text-danger)' }}
                     >
@@ -1579,17 +1658,15 @@ const FormatToolbar = memo(function FormatToolbar({
                   <div />
                 )}
                 <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setLinkPopoverOpen(false);
-                      setLinkError(null);
-                    }}
-                    className="rounded-md px-2.5 py-1 text-xs transition-colors hover:bg-[var(--bg-secondary)]"
-                    style={{ color: 'var(--text-secondary)' }}
-                  >
-                    Cancel
-                  </button>
+                  <Popover.Close asChild>
+                    <button
+                      type="button"
+                      className="rounded-md px-2.5 py-1 text-xs transition-colors hover:bg-[var(--bg-secondary)]"
+                      style={{ color: 'var(--text-secondary)' }}
+                    >
+                      Cancel
+                    </button>
+                  </Popover.Close>
                   <button
                     type="submit"
                     className="rounded-md px-2.5 py-1 text-xs font-medium text-white transition-opacity hover:opacity-90"
@@ -1599,10 +1676,10 @@ const FormatToolbar = memo(function FormatToolbar({
                   </button>
                 </div>
               </div>
-            </form>,
-            document.body
-          )}
-      </div>
+            </form>
+          </Popover.Content>
+        </Popover.Portal>
+      </Popover.Root>
 
       {/* Insert dropdown (Table, Image, Page link) */}
       <DropdownMenu.Root open={insertMenuOpen} onOpenChange={setInsertMenuOpen}>
@@ -1737,6 +1814,320 @@ const FormatToolbar = memo(function FormatToolbar({
         </DropdownMenu.Portal>
       </DropdownMenu.Root>
 
+      {formattingState.inTable && (
+        <>
+          <FmtSep />
+          <DropdownMenu.Root
+            open={tableMenuOpen}
+            onOpenChange={setTableMenuOpen}
+          >
+            <DropdownMenu.Trigger asChild>
+              <button
+                type="button"
+                aria-label="Table options"
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 5,
+                  background: 'var(--bg-secondary)',
+                  border: 'none',
+                  fontSize: 13,
+                  fontWeight: 500,
+                  color: 'var(--text-primary)',
+                  padding: '4px 8px',
+                  borderRadius: 5,
+                  cursor: 'pointer',
+                  whiteSpace: 'nowrap',
+                  transition: 'background 120ms',
+                }}
+                className="hover:bg-[var(--bg-tertiary)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--border-info)]"
+              >
+                <span>Table</span>
+                <ChevronDown
+                  aria-hidden="true"
+                  style={{
+                    width: 14,
+                    height: 14,
+                    color: 'var(--text-secondary)',
+                    flexShrink: 0,
+                  }}
+                />
+              </button>
+            </DropdownMenu.Trigger>
+
+            <DropdownMenu.Portal>
+              <DropdownMenu.Content
+                align="start"
+                sideOffset={4}
+                onCloseAutoFocus={(event) => {
+                  if (restoreTableFocusRef.current) {
+                    restoreTableFocusRef.current = false;
+                    event.preventDefault();
+                    onCommand((editor) => {
+                      try {
+                        editor.action((ctx) => ctx.get(editorViewCtx).focus());
+                      } catch {
+                        // Ignore
+                      }
+                    });
+                  }
+                }}
+                style={{
+                  minWidth: 176,
+                  background: 'var(--bg-primary)',
+                  border: '0.5px solid var(--border-mid)',
+                  borderRadius: 'var(--radius-lg)',
+                  boxShadow:
+                    '0 4px 12px rgba(0, 0, 0, 0.08), 0 1px 3px rgba(0, 0, 0, 0.04)',
+                  padding: 4,
+                  zIndex: 50,
+                }}
+              >
+                <DropdownMenu.Item
+                  onSelect={() => {
+                    restoreTableFocusRef.current = true;
+                    onCommand((editor) => callCmd(editor, addRowBeforeCommand));
+                  }}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    fontSize: 13,
+                    padding: '6px 10px',
+                    color: 'var(--text-secondary)',
+                    borderRadius: 'var(--radius-sm)',
+                    cursor: 'pointer',
+                    outline: 'none',
+                  }}
+                  className="data-[highlighted]:bg-[var(--bg-secondary)] data-[highlighted]:text-[var(--text-primary)]"
+                >
+                  Insert row above
+                </DropdownMenu.Item>
+                <DropdownMenu.Item
+                  onSelect={() => {
+                    restoreTableFocusRef.current = true;
+                    onCommand((editor) => callCmd(editor, addRowAfterCommand));
+                  }}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    fontSize: 13,
+                    padding: '6px 10px',
+                    color: 'var(--text-secondary)',
+                    borderRadius: 'var(--radius-sm)',
+                    cursor: 'pointer',
+                    outline: 'none',
+                  }}
+                  className="data-[highlighted]:bg-[var(--bg-secondary)] data-[highlighted]:text-[var(--text-primary)]"
+                >
+                  Insert row below
+                </DropdownMenu.Item>
+                <DropdownMenu.Item
+                  onSelect={() => {
+                    restoreTableFocusRef.current = true;
+                    onCommand((editor) => callCmd(editor, addColBeforeCommand));
+                  }}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    fontSize: 13,
+                    padding: '6px 10px',
+                    color: 'var(--text-secondary)',
+                    borderRadius: 'var(--radius-sm)',
+                    cursor: 'pointer',
+                    outline: 'none',
+                  }}
+                  className="data-[highlighted]:bg-[var(--bg-secondary)] data-[highlighted]:text-[var(--text-primary)]"
+                >
+                  Insert column left
+                </DropdownMenu.Item>
+                <DropdownMenu.Item
+                  onSelect={() => {
+                    restoreTableFocusRef.current = true;
+                    onCommand((editor) => callCmd(editor, addColAfterCommand));
+                  }}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    fontSize: 13,
+                    padding: '6px 10px',
+                    color: 'var(--text-secondary)',
+                    borderRadius: 'var(--radius-sm)',
+                    cursor: 'pointer',
+                    outline: 'none',
+                  }}
+                  className="data-[highlighted]:bg-[var(--bg-secondary)] data-[highlighted]:text-[var(--text-primary)]"
+                >
+                  Insert column right
+                </DropdownMenu.Item>
+                <DropdownMenu.Separator
+                  style={{
+                    height: 1,
+                    background: 'var(--border-weak)',
+                    margin: '4px 0',
+                  }}
+                />
+                <DropdownMenu.Item
+                  onSelect={() => {
+                    restoreTableFocusRef.current = true;
+                    runTableDelete('row');
+                  }}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    fontSize: 13,
+                    padding: '6px 10px',
+                    color: 'var(--danger-text)',
+                    borderRadius: 'var(--radius-sm)',
+                    cursor: 'pointer',
+                    outline: 'none',
+                  }}
+                  className="data-[highlighted]:bg-[var(--danger-bg-subtle)]"
+                >
+                  Delete row
+                </DropdownMenu.Item>
+                <DropdownMenu.Item
+                  onSelect={() => {
+                    restoreTableFocusRef.current = true;
+                    runTableDelete('col');
+                  }}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    fontSize: 13,
+                    padding: '6px 10px',
+                    color: 'var(--danger-text)',
+                    borderRadius: 'var(--radius-sm)',
+                    cursor: 'pointer',
+                    outline: 'none',
+                  }}
+                  className="data-[highlighted]:bg-[var(--danger-bg-subtle)]"
+                >
+                  Delete column
+                </DropdownMenu.Item>
+              </DropdownMenu.Content>
+            </DropdownMenu.Portal>
+          </DropdownMenu.Root>
+        </>
+      )}
+
+      {selectedImage && (
+        <>
+          <FmtSep />
+          <div
+            role="group"
+            aria-label="Image size"
+            className="inline-flex items-center gap-0.5"
+          >
+            {TOOLBAR_IMAGE_SIZE_OPTIONS.map((option) => (
+              <FmtBtn
+                key={option.value}
+                title={`Image size: ${option.label}`}
+                ariaLabel={`Image size ${option.label}`}
+                active={selectedImage.size === option.value}
+                style={{ fontSize: 12, padding: '4px 8px' }}
+                onClick={() =>
+                  updateSelectedImage({
+                    size: option.value,
+                    ...(imageAltDraft !== selectedImage.alt
+                      ? { alt: imageAltDraft }
+                      : {}),
+                  })
+                }
+              >
+                {option.label}
+              </FmtBtn>
+            ))}
+          </div>
+
+          <FmtSep />
+          <div
+            role="group"
+            aria-label="Image alignment"
+            className="inline-flex items-center gap-0.5"
+          >
+            {TOOLBAR_IMAGE_ALIGNMENT_OPTIONS.map((option) => (
+              <FmtBtn
+                key={option.value}
+                title={`Image alignment: ${option.label}`}
+                ariaLabel={`Image alignment ${option.label}`}
+                active={selectedImage.align === option.value}
+                style={{ fontSize: 12, padding: '4px 8px' }}
+                onClick={() =>
+                  updateSelectedImage({
+                    align: option.value,
+                    ...(imageAltDraft !== selectedImage.alt
+                      ? { alt: imageAltDraft }
+                      : {}),
+                  })
+                }
+              >
+                {option.label}
+              </FmtBtn>
+            ))}
+          </div>
+
+          <FmtSep />
+          <div className="inline-flex items-center gap-1.5">
+            <label
+              htmlFor={imageAltInputId}
+              style={{
+                fontSize: 12,
+                fontWeight: 500,
+                color: 'var(--text-secondary)',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              Alt text
+            </label>
+            <input
+              id={imageAltInputId}
+              type="text"
+              value={imageAltDraft}
+              placeholder="Describe image"
+              onChange={(event) => setImageAltDraft(event.target.value)}
+              onBlur={() => {
+                if (skipNextAltBlurCommitRef.current) {
+                  skipNextAltBlurCommitRef.current = false;
+                  return;
+                }
+                commitImageAlt(imageAltDraft);
+              }}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') {
+                  event.preventDefault();
+                  skipNextAltBlurCommitRef.current = true;
+                  commitImageAlt(imageAltDraft);
+                  onCommand((editor) => {
+                    try {
+                      editor.action((ctx) => ctx.get(editorViewCtx).focus());
+                    } catch {
+                      // Ignore
+                    }
+                  });
+                } else if (event.key === 'Escape') {
+                  event.preventDefault();
+                  skipNextAltBlurCommitRef.current = true;
+                  setImageAltDraft(selectedImage.alt);
+                  onCommand((editor) => {
+                    try {
+                      editor.action((ctx) => ctx.get(editorViewCtx).focus());
+                    } catch {
+                      // Ignore
+                    }
+                  });
+                }
+              }}
+              className="w-40 rounded border px-2 py-1 text-xs focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--border-info)]"
+              style={{
+                borderColor: 'var(--border-mid)',
+                backgroundColor: 'var(--bg-primary)',
+                color: 'var(--text-primary)',
+              }}
+            />
+          </div>
+        </>
+      )}
+
       {/* Spacer */}
       <div style={{ flex: 1 }} />
     </div>
@@ -1785,7 +2176,7 @@ const ViewTabBar = memo(function ViewTabBar({
             padding: '4px 12px',
             fontSize: 13,
             fontWeight: tab.active ? 600 : 400,
-            color: tab.active ? 'var(--accent)' : 'var(--text-secondary)',
+            color: tab.active ? 'var(--accent-text)' : 'var(--text-secondary)',
             background: tab.active ? 'var(--accent-light)' : 'transparent',
             borderRadius: 999,
             textDecoration: 'none',
@@ -1887,8 +2278,8 @@ const EditorStatusIndicator = memo(function EditorStatusIndicator({
       }
       showReconnect = true;
     } else if (!isOnline || collabStatus === 'offline') {
-      dotColor = '#d85a30';
-      statusColor = '#d85a30';
+      dotColor = 'var(--text-danger)';
+      statusColor = 'var(--text-danger)';
       if (canEdit && hasUnsaved) {
         statusText = 'Offline · Local edits unsaved';
         showRetrySave = true;
@@ -1900,7 +2291,7 @@ const EditorStatusIndicator = memo(function EditorStatusIndicator({
       dotColor = '#f59e0b';
       statusColor = 'var(--text-secondary)';
       if (canEdit && saveError) {
-        statusColor = '#d85a30';
+        statusColor = 'var(--text-danger)';
         statusText =
           retryCount < 3
             ? `Connecting… · Retrying save (${retryCount}/3)`
@@ -1917,7 +2308,7 @@ const EditorStatusIndicator = memo(function EditorStatusIndicator({
       // collabStatus === 'live' and online
       dotColor = '#10b981';
       if (canEdit && saveError) {
-        statusColor = '#d85a30';
+        statusColor = 'var(--text-danger)';
         statusText =
           retryCount < 3
             ? `Live · Retrying… (${retryCount}/3)`
@@ -1936,17 +2327,17 @@ const EditorStatusIndicator = memo(function EditorStatusIndicator({
     }
   } else if (canEdit) {
     if (!isOnline && hasUnsaved) {
-      statusColor = '#d85a30';
+      statusColor = 'var(--text-danger)';
       statusText = 'Offline · Local edits unsaved';
       showRetrySave = true;
     } else if (!isOnline) {
-      statusColor = '#d85a30';
+      statusColor = 'var(--text-danger)';
       statusText = 'Offline';
     } else if (isSaving) {
       statusColor = 'var(--text-secondary)';
       statusText = 'Saving…';
     } else if (saveError) {
-      statusColor = '#d85a30';
+      statusColor = 'var(--text-danger)';
       statusText =
         retryCount < 3 ? `Retrying… (${retryCount}/3)` : 'Failed to save';
       showRetrySave = true;
@@ -1981,7 +2372,7 @@ const EditorStatusIndicator = memo(function EditorStatusIndicator({
               type="button"
               onClick={onRetrySave}
               className="text-xs font-medium hover:underline"
-              style={{ color: 'var(--accent)' }}
+              style={{ color: 'var(--accent-text)' }}
             >
               Retry save
             </button>
@@ -1991,7 +2382,7 @@ const EditorStatusIndicator = memo(function EditorStatusIndicator({
               type="button"
               onClick={onReconnect}
               className="text-xs font-medium hover:underline"
-              style={{ color: 'var(--accent)' }}
+              style={{ color: 'var(--accent-text)' }}
             >
               Reconnect
             </button>
@@ -2229,6 +2620,27 @@ function PageEditor({
 
   const currentFilePathRef = useRef(initialFilePath);
   const [currentFilePath, setCurrentFilePath] = useState(initialFilePath);
+
+  // Sync title & filePath when the active page is renamed externally (e.g. from
+  // the sidebar) while PageEditor stays mounted under the same page.id key.
+  useEffect(() => {
+    const prevSavedTitle = savedTitleRef.current;
+    if (initialTitle !== prevSavedTitle) {
+      savedTitleRef.current = initialTitle;
+      if (titleRef.current === prevSavedTitle) {
+        titleRef.current = initialTitle;
+        setTitle(initialTitle);
+        onTitleChange?.(initialTitle);
+      }
+    }
+  }, [initialTitle, onTitleChange]);
+
+  useEffect(() => {
+    if (initialFilePath !== currentFilePathRef.current) {
+      currentFilePathRef.current = initialFilePath;
+      setCurrentFilePath(initialFilePath);
+    }
+  }, [initialFilePath]);
 
   const handleOpenToolbarLink = useCallback(
     async (rawHref: string) => {
@@ -2978,7 +3390,6 @@ function PageEditor({
               lineHeight: 1.25,
               marginBottom: 10,
               border: 'none',
-              outline: 'none',
               background: 'transparent',
               color: 'var(--text-primary)',
               caretColor: canEdit ? 'var(--text-primary)' : 'transparent',
@@ -3143,12 +3554,85 @@ function PageEditor({
 
 /* ─── History ──────────────────────────────────────────────────────────── */
 
-type DiffRow = {
-  type: 'added' | 'removed' | 'unchanged';
-  oldLine: number | null;
-  newLine: number | null;
-  text: string;
-};
+function renderDiffRow(row: DiffRow, key: number | string) {
+  const bg =
+    row.type === 'added'
+      ? 'var(--diff-added-bg)'
+      : row.type === 'removed'
+        ? 'var(--diff-removed-bg)'
+        : 'transparent';
+  const marker =
+    row.type === 'added' ? '+' : row.type === 'removed' ? '-' : ' ';
+  const markerColor =
+    row.type === 'added'
+      ? 'var(--diff-added-text)'
+      : row.type === 'removed'
+        ? 'var(--diff-removed-text)'
+        : 'var(--text-tertiary)';
+  const textColor =
+    row.type === 'added'
+      ? 'var(--diff-added-text)'
+      : row.type === 'removed'
+        ? 'var(--diff-removed-text)'
+        : 'var(--text-primary)';
+  return (
+    <div
+      key={key}
+      style={{
+        display: 'grid',
+        gridTemplateColumns: '28px 28px 14px 1fr',
+        background: bg,
+        padding: '1px 8px 1px 0',
+        alignItems: 'baseline',
+      }}
+    >
+      <span
+        style={{
+          color: 'var(--text-tertiary)',
+          textAlign: 'right',
+          paddingRight: 6,
+          userSelect: 'none',
+          opacity: 0.7,
+        }}
+      >
+        {row.oldLine ?? ''}
+      </span>
+      <span
+        style={{
+          color: 'var(--text-tertiary)',
+          textAlign: 'right',
+          paddingRight: 6,
+          userSelect: 'none',
+          opacity: 0.7,
+        }}
+      >
+        {row.newLine ?? ''}
+      </span>
+      <span
+        style={{
+          color: markerColor,
+          fontWeight: 600,
+          userSelect: 'none',
+          textAlign: 'center',
+        }}
+      >
+        {marker}
+      </span>
+      <span
+        style={{
+          color: textColor,
+          whiteSpace: 'pre-wrap',
+          wordBreak: 'break-word',
+          paddingRight: 8,
+        }}
+      >
+        {row.text || '\u00a0'}
+      </span>
+    </div>
+  );
+}
+
+const EMPTY_EXPANDED_HUNKS = new Set<string>();
 
 function RevisionDiff({
   oldContent,
@@ -3157,45 +3641,27 @@ function RevisionDiff({
   oldContent: string;
   newContent: string;
 }) {
-  const rows = useMemo<DiffRow[]>(() => {
-    const parts = diffLines(oldContent, newContent);
-    const out: DiffRow[] = [];
-    let oldLineNum = 1;
-    let newLineNum = 1;
+  const diffKey = `${oldContent}\0${newContent}`;
+  const [expandedState, setExpandedState] = useState<{
+    key: string;
+    ids: Set<string>;
+  }>(() => ({ key: diffKey, ids: new Set() }));
 
-    for (const part of parts) {
-      const lines = part.value.split('\n');
-      if (lines.length > 0 && lines[lines.length - 1] === '') lines.pop();
+  const expandedHunks =
+    expandedState.key === diffKey ? expandedState.ids : EMPTY_EXPANDED_HUNKS;
 
-      for (const line of lines) {
-        if (part.added) {
-          out.push({
-            type: 'added',
-            oldLine: null,
-            newLine: newLineNum++,
-            text: line,
-          });
-        } else if (part.removed) {
-          out.push({
-            type: 'removed',
-            oldLine: oldLineNum++,
-            newLine: null,
-            text: line,
-          });
-        } else {
-          out.push({
-            type: 'unchanged',
-            oldLine: oldLineNum++,
-            newLine: newLineNum++,
-            text: line,
-          });
-        }
-      }
-    }
-    return out;
-  }, [oldContent, newContent]);
+  const rows = useMemo<DiffRow[]>(
+    () => buildDiffRows(oldContent, newContent),
+    [oldContent, newContent]
+  );
 
   const hasChanges = rows.some((r) => r.type !== 'unchanged');
+
+  const segments = useMemo(
+    () => (hasChanges ? buildCollapsedDiffSegments(rows) : []),
+    [hasChanges, rows]
+  );
+
   if (!hasChanges) {
     return (
       <div
@@ -3226,75 +3692,41 @@ function RevisionDiff({
         lineHeight: 1.5,
       }}
     >
-      {rows.map((row, i) => {
-        const bg =
-          row.type === 'added'
-            ? 'rgba(34,197,94,0.12)'
-            : row.type === 'removed'
-              ? 'rgba(239,68,68,0.12)'
-              : 'transparent';
-        const marker =
-          row.type === 'added' ? '+' : row.type === 'removed' ? '-' : ' ';
-        const markerColor =
-          row.type === 'added'
-            ? 'rgb(22,163,74)'
-            : row.type === 'removed'
-              ? 'rgb(220,38,38)'
-              : 'var(--text-tertiary)';
+      {segments.map((segment) => {
+        if (segment.kind === 'row') {
+          return renderDiffRow(segment.row, segment.rowIndex);
+        }
+        if (expandedHunks.has(segment.hunkId)) {
+          return segment.rows.map((row, offset) =>
+            renderDiffRow(row, segment.startIndex + offset)
+          );
+        }
+        const count = segment.rows.length;
         return (
-          <div
-            key={i}
+          <button
+            key={`hunk-${segment.hunkId}`}
+            type="button"
+            onClick={() =>
+              setExpandedState((prev) => {
+                const next = new Set(
+                  prev.key === diffKey ? prev.ids : EMPTY_EXPANDED_HUNKS
+                );
+                next.add(segment.hunkId);
+                return { key: diffKey, ids: next };
+              })
+            }
+            className="block w-full border-y px-3 py-1.5 text-center font-sans text-xs font-medium transition-colors hover:bg-[var(--diff-hunk-hover-bg)]"
             style={{
-              display: 'grid',
-              gridTemplateColumns: '28px 28px 14px 1fr',
-              background: bg,
-              padding: '1px 8px 1px 0',
-              alignItems: 'baseline',
+              background: 'var(--diff-hunk-bg)',
+              borderColor: 'var(--editor-border)',
+              color: 'var(--text-secondary)',
+              cursor: 'pointer',
             }}
           >
-            <span
-              style={{
-                color: 'var(--text-tertiary)',
-                textAlign: 'right',
-                paddingRight: 6,
-                userSelect: 'none',
-                opacity: 0.6,
-              }}
-            >
-              {row.oldLine ?? ''}
-            </span>
-            <span
-              style={{
-                color: 'var(--text-tertiary)',
-                textAlign: 'right',
-                paddingRight: 6,
-                userSelect: 'none',
-                opacity: 0.6,
-              }}
-            >
-              {row.newLine ?? ''}
-            </span>
-            <span
-              style={{
-                color: markerColor,
-                fontWeight: 600,
-                userSelect: 'none',
-                textAlign: 'center',
-              }}
-            >
-              {marker}
-            </span>
-            <span
-              style={{
-                color: 'var(--text-primary)',
-                whiteSpace: 'pre-wrap',
-                wordBreak: 'break-word',
-                paddingRight: 8,
-              }}
-            >
-              {row.text || '\u00a0'}
-            </span>
-          </div>
+            {count === 1
+              ? 'Show 1 unchanged line'
+              : `Show ${count} unchanged lines`}
+          </button>
         );
       })}
     </div>
@@ -3395,7 +3827,8 @@ function PageHistory({
       : defaultBaseId;
 
   const isComparingAgainstLive = effectiveBaseId === LIVE_DOCUMENT_BASE_ID;
-  const shouldTrackLiveContent = isComparingAgainstLive && viewMode === 'diff';
+  const shouldTrackLiveContent =
+    (isComparingAgainstLive && viewMode === 'diff') || selectedIndex === 0;
 
   useEffect(() => {
     if (!shouldTrackLiveContent) {
@@ -3529,6 +3962,12 @@ function PageHistory({
     return revisions.filter((r) => r.id !== selectedRevision);
   }, [revisions, selectedRevision]);
 
+  const isCurrentVersion =
+    selectedIndex === 0 &&
+    revisionContent != null &&
+    revisionContent.content.replace(/\r\n/g, '\n').trimEnd() ===
+      liveContent.replace(/\r\n/g, '\n').trimEnd();
+
   return (
     <div className="flex h-full min-h-0 flex-col">
       {/* Pinned panel header */}
@@ -3591,80 +4030,84 @@ function PageHistory({
               >
                 Versions
               </h3>
-              {revisions?.length === 0 && (
+              {!revisions || revisions.length === 0 ? (
                 <p style={{ fontSize: 13, color: 'var(--text-tertiary)' }}>
                   No history yet
                 </p>
-              )}
-              <div
-                className="max-h-52 space-y-1 overflow-y-auto rounded-lg border p-1.5"
-                style={{ borderColor: 'var(--border-weak)' }}
-              >
-                {revisions?.map((rev, idx) => (
-                  <button
-                    key={rev.id}
-                    type="button"
-                    onClick={() => {
-                      setSelectedRevisionState(rev.id);
-                      setConfirmingRestore(false);
-                    }}
-                    style={{
-                      width: '100%',
-                      textAlign: 'left',
-                      padding: '8px 10px',
-                      fontSize: 13,
-                      borderRadius: 'var(--radius-sm)',
-                      border: 'none',
-                      cursor: 'pointer',
-                      background:
-                        selectedRevision === rev.id
-                          ? 'var(--accent-light)'
-                          : 'transparent',
-                      color:
-                        selectedRevision === rev.id
-                          ? 'var(--accent)'
-                          : 'var(--text-secondary)',
-                    }}
-                    className={
-                      selectedRevision !== rev.id
-                        ? 'hover:bg-[var(--bg-secondary)]'
-                        : ''
-                    }
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span style={{ fontWeight: 500 }}>
-                        {new Date(rev.timestamp).toLocaleDateString(undefined, {
-                          month: 'short',
-                          day: 'numeric',
-                          hour: '2-digit',
-                          minute: '2-digit',
-                        })}
-                      </span>
-                      {idx === 0 && (
-                        <span
-                          className="rounded-full px-1.5 py-0.5 text-[10px] font-medium"
-                          style={{
-                            background: 'var(--bg-secondary)',
-                            color: 'var(--text-secondary)',
-                          }}
-                        >
-                          Latest
-                        </span>
-                      )}
-                    </div>
-                    <div
-                      style={{
-                        marginTop: 2,
-                        fontSize: 11,
-                        color: 'var(--text-tertiary)',
+              ) : (
+                <div
+                  className="max-h-52 space-y-1 overflow-y-auto rounded-lg border p-1.5"
+                  style={{ borderColor: 'var(--border-weak)' }}
+                >
+                  {revisions.map((rev, idx) => (
+                    <button
+                      key={rev.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedRevisionState(rev.id);
+                        setConfirmingRestore(false);
                       }}
+                      style={{
+                        width: '100%',
+                        textAlign: 'left',
+                        padding: '8px 10px',
+                        fontSize: 13,
+                        borderRadius: 'var(--radius-sm)',
+                        border: 'none',
+                        cursor: 'pointer',
+                        background:
+                          selectedRevision === rev.id
+                            ? 'var(--accent-light)'
+                            : 'transparent',
+                        color:
+                          selectedRevision === rev.id
+                            ? 'var(--accent-text)'
+                            : 'var(--text-secondary)',
+                      }}
+                      className={
+                        selectedRevision !== rev.id
+                          ? 'hover:bg-[var(--bg-secondary)]'
+                          : ''
+                      }
                     >
-                      {rev.authorName}
-                      {rev.message && ` \u2014 ${rev.message}`}
-                    </div>
-                  </button>
-                ))}
-              </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span style={{ fontWeight: 500 }}>
+                          {new Date(rev.timestamp).toLocaleDateString(
+                            undefined,
+                            {
+                              month: 'short',
+                              day: 'numeric',
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            }
+                          )}
+                        </span>
+                        {idx === 0 && (
+                          <span
+                            className="rounded-full px-1.5 py-0.5 text-[10px] font-medium"
+                            style={{
+                              background: 'var(--bg-secondary)',
+                              color: 'var(--text-secondary)',
+                            }}
+                          >
+                            Latest
+                          </span>
+                        )}
+                      </div>
+                      <div
+                        style={{
+                          marginTop: 2,
+                          fontSize: 11,
+                          color: 'var(--text-tertiary)',
+                        }}
+                      >
+                        {rev.authorName}
+                        {rev.message && ` \u2014 ${rev.message}`}
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
 
             {/* Selected revision controls & diff/preview */}
@@ -3768,7 +4211,27 @@ function PageHistory({
 
                   {canEdit && (
                     <div className="flex shrink-0 items-center gap-1.5">
-                      {confirmingRestore ? (
+                      {isCurrentVersion ? (
+                        <button
+                          type="button"
+                          disabled
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 5,
+                            padding: '5px 10px',
+                            fontSize: 12,
+                            fontWeight: 500,
+                            color: 'var(--text-tertiary)',
+                            background: 'var(--bg-secondary)',
+                            border: '1px solid var(--border-weak)',
+                            borderRadius: 'var(--radius-md)',
+                            cursor: 'not-allowed',
+                          }}
+                        >
+                          Current version
+                        </button>
+                      ) : confirmingRestore ? (
                         <>
                           <button
                             type="button"
