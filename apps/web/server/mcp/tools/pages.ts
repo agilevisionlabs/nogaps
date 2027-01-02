@@ -10,6 +10,7 @@ import {
   requireSpaceAccess,
 } from '@/server/access';
 import { notifyCollabDocReset } from '@/server/collab-reset';
+import { resolveUniquePageFilePath } from '@/server/page-slug';
 import { revalidatePublishedSlugsForPage } from '@/server/published-revalidation';
 import { applyPagePatches } from '../patch';
 import {
@@ -224,21 +225,11 @@ export function registerPageTools(server: McpServer) {
             }
 
             const baseSlug = slugifyTitle(title);
-            let filePath = `${space.gitPath}/${baseSlug}.md`;
-            const existingRows = await db
-              .select({ filePath: pages.filePath })
-              .from(pages)
-              .where(eq(pages.workspaceId, workspaceId));
-            const existingPaths = new Set(existingRows.map((r) => r.filePath));
-            if (existingPaths.has(filePath)) {
-              let counter = 2;
-              while (
-                existingPaths.has(`${space.gitPath}/${baseSlug}-${counter}.md`)
-              ) {
-                counter++;
-              }
-              filePath = `${space.gitPath}/${baseSlug}-${counter}.md`;
-            }
+            const filePath = await resolveUniquePageFilePath(db, {
+              workspaceId,
+              directory: space.gitPath,
+              baseSlug,
+            });
 
             return { ok: true as const, filePath, workspace };
           });

@@ -38,11 +38,56 @@ import {
   requireSpaceNavigationAccess,
 } from '../access';
 import { notifyCollabDocReset } from '../collab-reset';
-import { revalidatePublishedSlugsForPage } from '../published-revalidation';
+import {
+  revalidatePublishedSlugsForPage,
+  revalidatePublishedSlugsForPages,
+} from '../published-revalidation';
+import {
+  loadUsedFilePathsByPrefix,
+  pickUniquePageFilePath,
+  resolveUniquePageFilePath,
+} from '../page-slug';
 import { createWorkspaceStorageBackend } from '../storage-backend';
 import { createEventEmitter } from '../webhooks/trpc-helper';
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
+
+async function recordSlugHistoryBatch(
+  db: Database,
+  workspaceId: string,
+  entries: Array<{
+    pageId: string;
+    oldFilePath: string;
+    newFilePath: string;
+  }>
+): Promise<void> {
+  const changed = entries.filter((e) => e.oldFilePath !== e.newFilePath);
+  if (changed.length === 0) return;
+
+  const newFilePaths = [...new Set(changed.map((e) => e.newFilePath))];
+  await db
+    .delete(pageSlugHistory)
+    .where(
+      and(
+        eq(pageSlugHistory.workspaceId, workspaceId),
+        inArray(pageSlugHistory.oldFilePath, newFilePaths)
+      )
+    );
+
+  await db
+    .insert(pageSlugHistory)
+    .values(
+      changed.map((e) => ({
+        workspaceId,
+        pageId: e.pageId,
+        oldFilePath: e.oldFilePath,
+      }))
+    )
+    .onConflictDoUpdate({
+      target: [pageSlugHistory.workspaceId, pageSlugHistory.oldFilePath],
+      set: { pageId: sql`excluded.page_id` },
+    });
+}
 
 async function recordSlugHistory(
   db: Database,
@@ -51,28 +96,9 @@ async function recordSlugHistory(
   oldFilePath: string,
   newFilePath: string
 ): Promise<void> {
-  if (oldFilePath === newFilePath) return;
-
-  await db
-    .delete(pageSlugHistory)
-    .where(
-      and(
-        eq(pageSlugHistory.workspaceId, workspaceId),
-        eq(pageSlugHistory.oldFilePath, newFilePath)
-      )
-    );
-
-  await db
-    .insert(pageSlugHistory)
-    .values({
-      workspaceId,
-      pageId,
-      oldFilePath,
-    })
-    .onConflictDoUpdate({
-      target: [pageSlugHistory.workspaceId, pageSlugHistory.oldFilePath],
-      set: { pageId },
-    });
+  await recordSlugHistoryBatch(db, workspaceId, [
+    { pageId, oldFilePath, newFilePath },
+  ]);
 }
 
 function getBackend(workspace: {
@@ -645,27 +671,13 @@ export const pageRouter = router({
 
       // Generate a unique filePath — append -2, -3, etc. if slug already exists
       const baseSlug = slugify(input.title) || 'untitled';
-      let filePath = `${space.gitPath}/${baseSlug}.md`;
-      const existingPaths = await withWorkspace(
-        ctx.workspace.id,
-        async (db) => {
-          const rows = await db
-            .select({ filePath: pages.filePath })
-            .from(pages)
-            .where(eq(pages.workspaceId, ctx.workspace.id));
-          return new Set(rows.map((r) => r.filePath));
-        }
+      const filePath = await withWorkspace(ctx.workspace.id, (db) =>
+        resolveUniquePageFilePath(db, {
+          workspaceId: ctx.workspace.id,
+          directory: space.gitPath,
+          baseSlug,
+        })
       );
-
-      if (existingPaths.has(filePath)) {
-        let counter = 2;
-        while (
-          existingPaths.has(`${space.gitPath}/${baseSlug}-${counter}.md`)
-        ) {
-          counter++;
-        }
-        filePath = `${space.gitPath}/${baseSlug}-${counter}.md`;
-      }
 
       // Serialize content with frontmatter
       const serialized = serializePage(
@@ -771,52 +783,19 @@ export const pageRouter = router({
       if (titleChanged) {
         const dir = page.filePath.substring(0, page.filePath.lastIndexOf('/'));
         const baseSlug = slugify(newTitle) || 'untitled';
-        newFilePath = `${dir}/${baseSlug}.md`;
+        const candidateBasePath = `${dir}/${baseSlug}.md`;
 
-        // Deduplicate against all workspace rows (including soft-deleted rows,
-        // matching the non-partial unique index) before writing to storage.
-        if (newFilePath !== page.filePath) {
-          const [existing] = await withWorkspace(
-            ctx.workspace.id,
-            async (db) => {
-              return db
-                .select({ id: pages.id })
-                .from(pages)
-                .where(
-                  and(
-                    eq(pages.filePath, newFilePath),
-                    eq(pages.workspaceId, ctx.workspace.id)
-                  )
-                )
-                .limit(1);
-            }
+        // Deduplicate against all matching prefix rows (including soft-deleted
+        // rows, matching the non-partial unique index) in a single query before
+        // writing to storage.
+        if (candidateBasePath !== page.filePath) {
+          newFilePath = await withWorkspace(ctx.workspace.id, (db) =>
+            resolveUniquePageFilePath(db, {
+              workspaceId: ctx.workspace.id,
+              directory: dir,
+              baseSlug,
+            })
           );
-
-          if (existing) {
-            let counter = 2;
-            let candidatePath = `${dir}/${baseSlug}-${counter}.md`;
-            while (true) {
-              const [conflict] = await withWorkspace(
-                ctx.workspace.id,
-                async (db) => {
-                  return db
-                    .select({ id: pages.id })
-                    .from(pages)
-                    .where(
-                      and(
-                        eq(pages.filePath, candidatePath),
-                        eq(pages.workspaceId, ctx.workspace.id)
-                      )
-                    )
-                    .limit(1);
-                }
-              );
-              if (!conflict) break;
-              counter++;
-              candidatePath = `${dir}/${baseSlug}-${counter}.md`;
-            }
-            newFilePath = candidatePath;
-          }
         }
       }
 
@@ -1090,10 +1069,11 @@ export const pageRouter = router({
                 ? subtreeRows
                 : [{ id: page.id, filePath: page.filePath }];
 
-            const allPathRows = await db
-              .select({ filePath: pages.filePath })
-              .from(pages)
-              .where(eq(pages.workspaceId, ctx.workspace.id));
+            const usedPaths = await loadUsedFilePathsByPrefix(
+              db,
+              ctx.workspace.id,
+              `${targetSpace.gitPath}/`
+            );
 
             const movedPageIds = normalizedSubtree.map((row) => row.id);
             const attRows =
@@ -1115,7 +1095,7 @@ export const pageRouter = router({
 
             return {
               movedPages: normalizedSubtree,
-              usedPaths: new Set(allPathRows.map((r) => r.filePath)),
+              usedPaths,
               attachmentRows: attRows,
             };
           }
@@ -1123,17 +1103,12 @@ export const pageRouter = router({
 
         const pageMovePlan = movedPages.map((moved) => {
           const fileName = path.posix.basename(moved.filePath);
-          let candidate = `${targetSpace.gitPath}/${fileName}`;
-          if (usedPaths.has(candidate)) {
-            const stem = fileName.replace(/\.md$/, '');
-            let counter = 2;
-            while (
-              usedPaths.has(`${targetSpace.gitPath}/${stem}-${counter}.md`)
-            ) {
-              counter++;
-            }
-            candidate = `${targetSpace.gitPath}/${stem}-${counter}.md`;
-          }
+          const stem = fileName.replace(/\.md$/, '');
+          const candidate = pickUniquePageFilePath(
+            targetSpace.gitPath,
+            stem,
+            usedPaths
+          );
           usedPaths.add(candidate);
           return {
             id: moved.id,
@@ -1209,6 +1184,9 @@ export const pageRouter = router({
         }
 
         const rootMove = pagePlanById.get(page.id)!;
+        const descendantMoves = pageMovePlan.filter(
+          (moved) => moved.id !== page.id
+        );
         const updated = await withWorkspace(ctx.workspace.id, async (db) => {
           const [rootUpdated] = await db
             .update(pages)
@@ -1225,51 +1203,56 @@ export const pageRouter = router({
             )
             .returning();
 
-          for (const moved of pageMovePlan) {
-            if (moved.id === page.id) continue;
-            await db
-              .update(pages)
-              .set({
-                spaceId: targetSpace.id,
-                filePath: moved.newFilePath,
-              })
-              .where(
-                and(
-                  eq(pages.id, moved.id),
-                  eq(pages.workspaceId, ctx.workspace.id)
-                )
-              );
+          if (descendantMoves.length > 0) {
+            const descendantValues = sql.join(
+              descendantMoves.map(
+                (moved) => sql`(${moved.id}::uuid, ${moved.newFilePath}::text)`
+              ),
+              sql`, `
+            );
+            await db.execute(sql`
+              UPDATE pages
+              SET
+                space_id = ${targetSpace.id}::uuid,
+                file_path = v.file_path
+              FROM (VALUES ${descendantValues}) AS v(id, file_path)
+              WHERE pages.id = v.id
+                AND pages.workspace_id = ${ctx.workspace.id}::uuid
+            `);
           }
 
-          for (const moved of pageMovePlan) {
-            if (moved.oldFilePath !== moved.newFilePath) {
-              await recordSlugHistory(
-                db,
-                ctx.workspace.id,
-                moved.id,
-                moved.oldFilePath,
-                moved.newFilePath
-              );
-            }
-          }
+          await recordSlugHistoryBatch(
+            db,
+            ctx.workspace.id,
+            pageMovePlan.map((moved) => ({
+              pageId: moved.id,
+              oldFilePath: moved.oldFilePath,
+              newFilePath: moved.newFilePath,
+            }))
+          );
 
-          for (const attUpdate of attachmentDbUpdates) {
-            await db
-              .update(attachments)
-              .set({ filePath: attUpdate.newFilePath })
-              .where(
-                and(
-                  eq(attachments.id, attUpdate.id),
-                  eq(attachments.workspaceId, ctx.workspace.id)
-                )
-              );
+          if (attachmentDbUpdates.length > 0) {
+            const attachmentValues = sql.join(
+              attachmentDbUpdates.map(
+                (attUpdate) =>
+                  sql`(${attUpdate.id}::uuid, ${attUpdate.newFilePath}::text)`
+              ),
+              sql`, `
+            );
+            await db.execute(sql`
+              UPDATE attachments
+              SET file_path = v.file_path
+              FROM (VALUES ${attachmentValues}) AS v(id, file_path)
+              WHERE attachments.id = v.id
+                AND attachments.workspace_id = ${ctx.workspace.id}::uuid
+            `);
           }
 
           return rootUpdated;
         });
 
-        await Promise.all(
-          pageMovePlan.map((moved) => revalidatePublishedSlugsForPage(moved.id))
+        await revalidatePublishedSlugsForPages(
+          pageMovePlan.map((moved) => moved.id)
         );
 
         return updated;
