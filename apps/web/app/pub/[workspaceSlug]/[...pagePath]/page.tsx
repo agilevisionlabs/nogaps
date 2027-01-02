@@ -17,6 +17,7 @@ import {
 // this, the public page has no margins because Next only ships a CSS chunk
 // when the importing module is actually loaded on that route.
 import '@/components/editor/editor-styles.css';
+import '@/components/published/published-styles.css';
 
 // Origin renders at most once per URL every 60 seconds; everything else is
 // served from the Next.js origin ISR cache / CDN. Requests carrying the

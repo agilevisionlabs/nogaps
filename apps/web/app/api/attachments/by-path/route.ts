@@ -17,7 +17,7 @@ import { requirePageAccessById } from '@/server/access';
 import { createWorkspaceStorageBackend } from '@/server/storage-backend';
 import { sniffInlineRasterImage } from '@/lib/attachment-urls';
 
-const uuidSchema = z.string().uuid();
+const uuidSchema = z.uuid();
 
 // Looks up an attachment by workspace + workspace-relative file path.
 // Mirrors the [id] route's auth model — membership + per-page access, or a

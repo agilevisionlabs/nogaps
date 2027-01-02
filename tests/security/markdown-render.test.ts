@@ -3,7 +3,12 @@ import './_env';
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { renderMarkdown } from '../../packages/markdown/src/index';
+import {
+  estimateReadingTimeMinutes,
+  renderMarkdown,
+  renderMarkdownDocument,
+  slugifyHeading,
+} from '../../packages/markdown/src/index';
 import { renderMarkdownWithAttachmentShareToken } from '@/server/published-page';
 import { verifyAttachmentShareToken } from '@/server/attachment-share-token';
 
@@ -230,5 +235,70 @@ describe('Markdown frozen processor & single-pass attachment rendering', () => {
     assert.match(htmlA, /href="https:\/\/example\.com\/a"/);
     assert.equal(htmlA.includes('javascript:'), false);
     assert.match(htmlB, /href="https:\/\/example\.com\/b"/);
+  });
+
+  it('renderMarkdownDocument generates deterministic heading IDs, extracts h2/h3 outline, and preserves hljs classes through sanitization', async () => {
+    const markdown = [
+      '# Document Title',
+      '',
+      '## Issuing Access Tokens',
+      '',
+      '### Token Payload',
+      '',
+      '```typescript',
+      'const TOKEN_ENDPOINT = "https://api.acme.dev/v2/oauth/token";',
+      'export function issueToken(id: string) { return id; }',
+      '```',
+      '',
+      '## Issuing Access Tokens',
+      '',
+      '## location',
+      '',
+      '#### Deep Subheading',
+      '',
+      '<span class="evil-class hljs-fake" onclick="alert(1)">raw</span>',
+    ].join('\n');
+
+    const rendered = await renderMarkdownDocument(markdown);
+
+    assert.deepEqual(rendered.headings, [
+      { id: 'issuing-access-tokens', text: 'Issuing Access Tokens', level: 2 },
+      { id: 'token-payload', text: 'Token Payload', level: 3 },
+      {
+        id: 'issuing-access-tokens-1',
+        text: 'Issuing Access Tokens',
+        level: 2,
+      },
+      { id: 'section-location', text: 'location', level: 2 },
+    ]);
+
+    assert.match(rendered.html, /<h2 id="issuing-access-tokens">/);
+    assert.match(rendered.html, /<h3 id="token-payload">/);
+    assert.match(rendered.html, /<h2 id="issuing-access-tokens-1">/);
+    assert.match(rendered.html, /<h2 id="section-location">/);
+    assert.match(rendered.html, /<h4 id="deep-subheading">/);
+
+    // Code block retains language-* and hljs-* classes after rehypeSanitize
+    assert.match(rendered.html, /<code class="hljs language-typescript">/);
+    assert.match(rendered.html, /<span class="hljs-keyword">/);
+    assert.match(rendered.html, /<span class="hljs-string">/);
+
+    // Raw HTML and unsafe attributes/classes are still stripped
+    assert.equal(rendered.html.includes('evil-class'), false);
+    assert.equal(rendered.html.includes('onclick'), false);
+    assert.equal(rendered.readingTimeMinutes, 1);
+  });
+
+  it('slugifyHeading and estimateReadingTimeMinutes handle edge cases deterministically', () => {
+    assert.equal(
+      slugifyHeading('API Authentication & Token Rotation'),
+      'api-authentication-token-rotation'
+    );
+    assert.equal(slugifyHeading('location'), 'section-location');
+    assert.equal(slugifyHeading('   ---   '), 'section');
+
+    assert.equal(estimateReadingTimeMinutes(''), 1);
+    const longBody = Array.from({ length: 450 }, () => 'word').join(' ');
+    assert.equal(estimateReadingTimeMinutes(longBody), 3);
   });
 });

@@ -6,6 +6,8 @@ import { formatTrpcError } from '@/lib/format-error';
 import { toast } from '@/lib/toast-store';
 import { useDocumentTitle } from '@/lib/use-document-title';
 import { FormField } from '@/components/ui/form-field';
+import { ConfirmAction } from '@/components/ui/confirm-action';
+import { QueryErrorState } from '@/components/ui/query-error-state';
 import {
   AdminOnlyNotice,
   useSettingsWorkspace,
@@ -40,6 +42,8 @@ const EVENT_LABELS: Record<string, string> = {
   'member.invited': 'Member invited',
   'member.joined': 'Member joined',
   'share_link.created': 'Share link created',
+  'github.sync.succeeded': 'GitHub sync succeeded',
+  'github.sync.failed': 'GitHub sync failed',
 };
 
 const ALL_EVENTS = Object.keys(EVENT_LABELS);
@@ -263,7 +267,7 @@ function CreateEndpointForm({ workspaceId }: { workspaceId: string }) {
                   if (urlError) setUrlError(null);
                 }}
                 placeholder="https://example.com/webhooks/nogaps"
-                className="block w-full rounded-md border border-[var(--border-mid)] bg-[var(--bg-primary)] px-3 py-1.5 text-sm text-[var(--text-primary)] shadow-sm focus:border-[var(--accent)]"
+                className="block w-full rounded-md border border-[var(--border-mid)] bg-[var(--bg-primary)] px-3 py-1.5 text-sm text-[var(--text-primary)] shadow-sm focus:border-[var(--accent-text)]"
               />
             )}
           </FormField>
@@ -277,7 +281,7 @@ function CreateEndpointForm({ workspaceId }: { workspaceId: string }) {
                 onChange={(e) => setDescription(e.target.value)}
                 placeholder="e.g. Production Slack notifications"
                 maxLength={200}
-                className="block w-full rounded-md border border-[var(--border-mid)] bg-[var(--bg-primary)] px-3 py-1.5 text-sm text-[var(--text-primary)] shadow-sm focus:border-[var(--accent)]"
+                className="block w-full rounded-md border border-[var(--border-mid)] bg-[var(--bg-primary)] px-3 py-1.5 text-sm text-[var(--text-primary)] shadow-sm focus:border-[var(--accent-text)]"
               />
             )}
           </FormField>
@@ -290,7 +294,7 @@ function CreateEndpointForm({ workspaceId }: { workspaceId: string }) {
               <button
                 type="button"
                 onClick={toggleAllEvents}
-                className="text-xs font-medium text-[var(--accent)] hover:underline"
+                className="text-xs font-medium text-[var(--accent-text)] hover:underline"
               >
                 {allSelected ? 'Deselect all' : 'Select all'}
               </button>
@@ -331,14 +335,19 @@ function CreateEndpointForm({ workspaceId }: { workspaceId: string }) {
 }
 
 function EndpointsList({ workspaceId }: { workspaceId: string }) {
-  const { data: endpoints, isLoading } = trpc.webhooks.list.useQuery({
-    workspaceId,
-  });
+  const {
+    data: endpoints,
+    isLoading,
+    error,
+    refetch,
+    isFetching,
+  } = trpc.webhooks.list.useQuery(
+    {
+      workspaceId,
+    },
+    { meta: { resource: 'webhooks' } }
+  );
   const utils = trpc.useUtils();
-  const [confirmAction, setConfirmAction] = useState<{
-    endpointId: string;
-    action: 'delete' | 'rotate';
-  } | null>(null);
   const [openDeliveries, setOpenDeliveries] = useState<Record<string, boolean>>(
     {}
   );
@@ -357,14 +366,12 @@ function EndpointsList({ workspaceId }: { workspaceId: string }) {
   const deleteEndpoint = trpc.webhooks.delete.useMutation({
     meta: { suppressGlobalErrorToast: true },
     onSuccess: () => {
-      setConfirmAction(null);
       utils.webhooks.list.invalidate();
     },
   });
   const rotateSecret = trpc.webhooks.rotateSecret.useMutation({
     meta: { suppressGlobalErrorToast: true },
     onSuccess: (data, variables) => {
-      setConfirmAction(null);
       setRotatedSecrets((prev) => ({
         ...prev,
         [variables.endpointId]: data.signing_secret,
@@ -421,6 +428,18 @@ function EndpointsList({ workspaceId }: { workspaceId: string }) {
     );
   }
 
+  if (error && endpoints === undefined) {
+    return (
+      <QueryErrorState
+        error={error}
+        resource="webhooks"
+        onRetry={() => refetch()}
+        isRetrying={isFetching}
+        className="mt-6 min-h-[240px]"
+      />
+    );
+  }
+
   if (!endpoints || endpoints.length === 0) {
     return (
       <div className="mt-6 rounded-lg border border-dashed border-[var(--border-mid)] p-8 text-center">
@@ -446,7 +465,7 @@ function EndpointsList({ workspaceId }: { workspaceId: string }) {
         deleteEndpoint.error ||
         rotateSecret.error ||
         test.error) && (
-        <p role="alert" className="text-xs text-red-600 dark:text-red-400">
+        <p role="alert" className="text-xs text-[var(--error-text)]">
           {formatTrpcError(
             toggle.error ??
               deleteEndpoint.error ??
@@ -457,12 +476,6 @@ function EndpointsList({ workspaceId }: { workspaceId: string }) {
       )}
 
       {endpoints.map((ep) => {
-        const isConfirmingDelete =
-          confirmAction?.endpointId === ep.id &&
-          confirmAction.action === 'delete';
-        const isConfirmingRotate =
-          confirmAction?.endpointId === ep.id &&
-          confirmAction.action === 'rotate';
         const showDeliveries = Boolean(openDeliveries[ep.id]);
         const newSecret = rotatedSecrets[ep.id];
         const isTestingEndpoint = pendingTestEndpointIds.has(ep.id);
@@ -598,73 +611,38 @@ function EndpointsList({ workspaceId }: { workspaceId: string }) {
                 Deliveries
               </button>
 
-              {isConfirmingRotate ? (
-                <div className="inline-flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      rotateSecret.mutate({ workspaceId, endpointId: ep.id })
-                    }
-                    disabled={rotateSecret.isPending}
-                    className="rounded-md bg-[var(--accent)] px-2 py-1 text-xs font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-50"
-                  >
-                    Confirm rotate?
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setConfirmAction(null)}
-                    className="rounded-md px-2 py-1 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                  >
-                    Cancel
-                  </button>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() =>
-                    setConfirmAction({ endpointId: ep.id, action: 'rotate' })
-                  }
-                  disabled={rotateSecret.isPending}
-                  className="inline-flex items-center gap-1 rounded-md border border-[var(--border-mid)] bg-[var(--bg-secondary)] px-2 py-1 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-tertiary)] disabled:opacity-50"
-                >
-                  <KeyRound className="h-3 w-3" />
-                  Rotate secret
-                </button>
-              )}
+              <ConfirmAction
+                trigger={
+                  <>
+                    <KeyRound className="h-3 w-3" />
+                    Rotate secret
+                  </>
+                }
+                triggerClassName="inline-flex items-center gap-1 rounded-md border border-[var(--border-mid)] bg-[var(--bg-secondary)] px-2 py-1 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-tertiary)] disabled:opacity-50"
+                confirmLabel="Confirm rotate?"
+                confirmClassName="bg-[var(--accent)] hover:bg-[var(--accent-hover)]"
+                groupAriaLabel={`Confirm rotating signing secret for ${ep.url}`}
+                isPending={rotateSecret.isPending}
+                onConfirm={() =>
+                  rotateSecret.mutateAsync({ workspaceId, endpointId: ep.id })
+                }
+              />
 
-              {isConfirmingDelete ? (
-                <div className="inline-flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      deleteEndpoint.mutate({ workspaceId, endpointId: ep.id })
-                    }
-                    disabled={deleteEndpoint.isPending}
-                    className="rounded-md bg-red-600 px-2 py-1 text-xs font-medium text-white hover:bg-red-700 disabled:opacity-50"
-                  >
-                    Confirm delete?
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setConfirmAction(null)}
-                    className="rounded-md px-2 py-1 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                  >
-                    Cancel
-                  </button>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() =>
-                    setConfirmAction({ endpointId: ep.id, action: 'delete' })
-                  }
-                  disabled={deleteEndpoint.isPending}
-                  className="inline-flex items-center gap-1 rounded-md border border-red-300 px-2 py-1 text-xs font-medium text-red-600 hover:bg-red-50 disabled:opacity-50 dark:border-red-900/60 dark:text-red-400 dark:hover:bg-red-950/30"
-                >
-                  <Trash2 className="h-3 w-3" />
-                  Delete
-                </button>
-              )}
+              <ConfirmAction
+                trigger={
+                  <>
+                    <Trash2 className="h-3 w-3" />
+                    Delete
+                  </>
+                }
+                triggerClassName="inline-flex items-center gap-1 rounded-md border border-[var(--danger-border)] px-2 py-1 text-xs font-medium text-[var(--danger-text)] hover:bg-[var(--danger-bg-subtle)] disabled:opacity-50"
+                confirmLabel="Confirm delete?"
+                groupAriaLabel={`Confirm deleting webhook ${ep.url}`}
+                isPending={deleteEndpoint.isPending}
+                onConfirm={() =>
+                  deleteEndpoint.mutateAsync({ workspaceId, endpointId: ep.id })
+                }
+              />
             </div>
 
             {test.isSuccess && test.variables?.endpointId === ep.id && (
@@ -702,11 +680,16 @@ function DeliveriesPanel({
     data: deliveries,
     isLoading,
     error,
-  } = trpc.webhooks.listDeliveries.useQuery({
-    workspaceId,
-    endpointId,
-    limit: 20,
-  });
+    refetch,
+    isFetching,
+  } = trpc.webhooks.listDeliveries.useQuery(
+    {
+      workspaceId,
+      endpointId,
+      limit: 20,
+    },
+    { meta: { resource: 'webhooks' } }
+  );
 
   return (
     <div className="mt-3 rounded-md border border-[var(--border-weak)] bg-[var(--bg-secondary)] p-3">
@@ -718,10 +701,15 @@ function DeliveriesPanel({
           <Loader2 className="h-3.5 w-3.5 animate-spin" />
           Loading deliveries…
         </div>
-      ) : error ? (
-        <p className="mt-2 text-xs text-red-600 dark:text-red-400">
-          {formatTrpcError(error)}
-        </p>
+      ) : error && deliveries === undefined ? (
+        <QueryErrorState
+          variant="inline"
+          error={error}
+          resource="webhooks"
+          onRetry={() => refetch()}
+          isRetrying={isFetching}
+          className="mt-2"
+        />
       ) : !deliveries || deliveries.length === 0 ? (
         <p className="mt-2 text-xs text-[var(--text-secondary)]">
           No deliveries recorded yet.

@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 130 28" width="130" height="28">
+  <defs>
+    <clipPath id="c">
+      <rect width="24" height="24" rx="5.28"/>
+    </clipPath>
+  </defs>
+  <g transform="translate(0, 2)" clip-path="url(#c)">
+    <path d="M0 0H24V24H12V12H0Z" fill="#7f77dd"/>
+    <rect x="0" y="12" width="12" height="12" fill="#b8b3e8"/>
+  </g>
+  <rect x="0.4" y="2.4" width="23.2" height="23.2" rx="4.88" fill="none" stroke="#7f77dd" stroke-opacity="0.25" stroke-width="0.8"/>
+  <text x="34" y="20.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-weight="600" font-size="20" letter-spacing="-0.4" fill="#1a1a18">NoGaps</text>
+</svg>

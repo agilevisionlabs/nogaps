@@ -58,6 +58,94 @@ type ResultItem =
       query: string;
     };
 
+export interface MoveSpaceOption {
+  id: string;
+  name: string;
+}
+
+export interface MovePageInput {
+  id: string;
+  title: string;
+  filePath: string;
+  parentPageId: string | null;
+}
+
+export interface EligibleMovePage {
+  id: string;
+  title: string;
+  filePath: string;
+  parentPageId: string | null;
+  spaceId: string;
+  spaceName: string;
+}
+
+export function filterEligibleMovePages({
+  editableSpaces,
+  pagesBySpaceId,
+  movingPageId,
+  query,
+}: {
+  editableSpaces: ReadonlyArray<MoveSpaceOption>;
+  pagesBySpaceId:
+    Readonly<Record<string, ReadonlyArray<MovePageInput>>> | undefined;
+  movingPageId: string | null;
+  query: string;
+}): EligibleMovePage[] {
+  const allPages: EligibleMovePage[] = [];
+  const childrenByParentId = new Map<string, string[]>();
+
+  for (const space of editableSpaces) {
+    const spacePages = pagesBySpaceId?.[space.id];
+    if (!spacePages) continue;
+    for (const p of spacePages) {
+      allPages.push({
+        id: p.id,
+        title: p.title,
+        filePath: p.filePath,
+        parentPageId: p.parentPageId,
+        spaceId: space.id,
+        spaceName: space.name,
+      });
+      if (p.parentPageId) {
+        const list = childrenByParentId.get(p.parentPageId);
+        if (list) {
+          list.push(p.id);
+        } else {
+          childrenByParentId.set(p.parentPageId, [p.id]);
+        }
+      }
+    }
+  }
+
+  // Exclude the moving page and all of its descendants to prevent nesting cycles
+  const excludedPageIds = new Set<string>();
+  if (movingPageId) {
+    const queue = [movingPageId];
+    excludedPageIds.add(movingPageId);
+    for (let head = 0; head < queue.length; head++) {
+      const current = queue[head]!;
+      const children = childrenByParentId.get(current);
+      if (children) {
+        for (const childId of children) {
+          if (!excludedPageIds.has(childId)) {
+            excludedPageIds.add(childId);
+            queue.push(childId);
+          }
+        }
+      }
+    }
+  }
+
+  const q = query.trim().toLowerCase();
+  return allPages.filter((p) => {
+    if (excludedPageIds.has(p.id)) return false;
+    if (!q) return true;
+    return (
+      p.title.toLowerCase().includes(q) || p.spaceName.toLowerCase().includes(q)
+    );
+  });
+}
+
 // ─── Component ──────────────────────────────────────────────────────────────
 
 export function SearchDialog({
@@ -121,6 +209,7 @@ export function SearchDialog({
 
   useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {
+      if (e.defaultPrevented) return;
       if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
         e.preventDefault();
         setOpen((prev) => !prev);
@@ -160,26 +249,22 @@ export function SearchDialog({
     { enabled: queryValid }
   );
 
-  const { data: spaces } = trpc.space.list.useQuery(
-    { workspaceId },
-    { enabled: open && !!workspaceId }
-  );
+  const { data: bootstrapData, isLoading: isBootstrapLoading } =
+    trpc.workspace.bootstrap.useQuery(
+      { workspaceId },
+      { enabled: open && !!workspaceId }
+    );
+
+  const spaces = bootstrapData?.spaces;
+  const pagesBySpaceId = bootstrapData?.pagesBySpaceId;
 
   const editableSpaces = useMemo(
     () => (spaces ? spaces.filter((s) => s.canEdit) : []),
     [spaces]
   );
 
-  const movePageQueries = trpc.useQueries((t) =>
-    mode === 'move' && open && !!workspaceId
-      ? editableSpaces.map((space) =>
-          t.page.list({ workspaceId, spaceId: space.id })
-        )
-      : []
-  );
-
   const isMovePagesLoading =
-    mode === 'move' && movePageQueries.some((q) => q.isLoading);
+    mode === 'move' && isBootstrapLoading && !bootstrapData;
 
   const movePage = trpc.page.move.useMutation({
     onSuccess: (updated) => {
@@ -239,73 +324,17 @@ export function SearchDialog({
   const eligibleMovePages = useMemo(() => {
     if (mode !== 'move' || !open) return [];
 
-    const allPages: Array<{
-      id: string;
-      title: string;
-      filePath: string;
-      parentPageId: string | null;
-      spaceId: string;
-      spaceName: string;
-    }> = [];
-
-    const childrenByParentId = new Map<string, string[]>();
-
-    editableSpaces.forEach((space, index) => {
-      const spacePages = movePageQueries[index]?.data;
-      if (!spacePages) return;
-      for (const p of spacePages) {
-        allPages.push({
-          id: p.id,
-          title: p.title,
-          filePath: p.filePath,
-          parentPageId: p.parentPageId,
-          spaceId: space.id,
-          spaceName: space.name,
-        });
-        if (p.parentPageId) {
-          const list = childrenByParentId.get(p.parentPageId);
-          if (list) {
-            list.push(p.id);
-          } else {
-            childrenByParentId.set(p.parentPageId, [p.id]);
-          }
-        }
-      }
-    });
-
-    // Exclude the moving page and all of its descendants to prevent nesting cycles
-    const excludedPageIds = new Set<string>();
-    if (movingPageId) {
-      const queue = [movingPageId];
-      excludedPageIds.add(movingPageId);
-      while (queue.length > 0) {
-        const current = queue.shift()!;
-        const children = childrenByParentId.get(current);
-        if (children) {
-          for (const childId of children) {
-            if (!excludedPageIds.has(childId)) {
-              excludedPageIds.add(childId);
-              queue.push(childId);
-            }
-          }
-        }
-      }
-    }
-
-    const q = moveFilterQuery.toLowerCase();
-    return allPages.filter((p) => {
-      if (excludedPageIds.has(p.id)) return false;
-      if (!q) return true;
-      return (
-        p.title.toLowerCase().includes(q) ||
-        p.spaceName.toLowerCase().includes(q)
-      );
+    return filterEligibleMovePages({
+      editableSpaces,
+      pagesBySpaceId,
+      movingPageId,
+      query: moveFilterQuery,
     });
   }, [
     mode,
     open,
     editableSpaces,
-    movePageQueries,
+    pagesBySpaceId,
     movingPageId,
     moveFilterQuery,
   ]);
@@ -837,7 +866,7 @@ export function SearchDialog({
                   activeIndex === viewAllIndex
                     ? {
                         backgroundColor: 'var(--accent-light)',
-                        color: 'var(--accent)',
+                        color: 'var(--accent-text)',
                       }
                     : { color: 'var(--text-secondary)' }
                 }
@@ -847,7 +876,7 @@ export function SearchDialog({
                   style={{
                     color:
                       activeIndex === viewAllIndex
-                        ? 'var(--accent)'
+                        ? 'var(--accent-text)'
                         : 'var(--text-tertiary)',
                   }}
                 />
@@ -858,7 +887,7 @@ export function SearchDialog({
                     style={{
                       color:
                         activeIndex === viewAllIndex
-                          ? 'var(--accent)'
+                          ? 'var(--accent-text)'
                           : 'var(--text-primary)',
                     }}
                   >
@@ -870,7 +899,7 @@ export function SearchDialog({
                   style={{
                     color:
                       activeIndex === viewAllIndex
-                        ? 'var(--accent)'
+                        ? 'var(--accent-text)'
                         : 'var(--text-tertiary)',
                   }}
                 />

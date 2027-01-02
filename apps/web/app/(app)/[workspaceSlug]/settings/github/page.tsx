@@ -2,9 +2,12 @@
 
 import { useEffect, useId, useState } from 'react';
 import { trpc } from '@/lib/trpc';
-import { formatTrpcError } from '@/lib/format-error';
+import { classifyQueryError, formatTrpcError } from '@/lib/format-error';
+import { getPollingBackoffInterval } from '@/lib/query-cache-error';
 import { useDocumentTitle } from '@/lib/use-document-title';
 import { FormField } from '@/components/ui/form-field';
+import { ConfirmAction } from '@/components/ui/confirm-action';
+import { QueryErrorState } from '@/components/ui/query-error-state';
 import {
   AdminOnlyNotice,
   useSettingsWorkspace,
@@ -75,9 +78,16 @@ function UnsupportedStorageNotice() {
 
 function Body({ workspaceId }: { workspaceId: string }) {
   const utilsRoot = trpc.useUtils();
-  const { data: integration, isLoading } = trpc.githubIntegrations.get.useQuery(
+  const {
+    data: integration,
+    isLoading,
+    error,
+    refetch,
+    isFetching,
+  } = trpc.githubIntegrations.get.useQuery(
     { workspaceId },
     {
+      meta: { resource: 'github_integration' },
       refetchInterval: (q) =>
         q.state.data?.lastSyncStatus === 'running' ? 1500 : false,
     }
@@ -101,6 +111,18 @@ function Body({ workspaceId }: { workspaceId: string }) {
       <div className="mt-6 flex justify-center">
         <Loader2 className="h-5 w-5 animate-spin text-[var(--text-tertiary)]" />
       </div>
+    );
+  }
+
+  if (error && integration === undefined) {
+    return (
+      <QueryErrorState
+        error={error}
+        resource="github_integration"
+        onRetry={() => refetch()}
+        isRetrying={isFetching}
+        className="mt-6 min-h-[260px]"
+      />
     );
   }
 
@@ -168,7 +190,7 @@ function ConnectForm({ workspaceId }: { workspaceId: string }) {
               value={repoUrl}
               onChange={(e) => setRepoUrl(e.target.value)}
               placeholder="https://github.com/owner/repo  or  owner/repo"
-              className="block w-full rounded-md border border-[var(--border-mid)] bg-[var(--bg-primary)] px-3 py-1.5 text-sm text-[var(--text-primary)] shadow-sm focus:border-[var(--accent)]"
+              className="block w-full rounded-md border border-[var(--border-mid)] bg-[var(--bg-primary)] px-3 py-1.5 text-sm text-[var(--text-primary)] shadow-sm focus:border-[var(--accent-text)]"
             />
           )}
         </FormField>
@@ -190,7 +212,7 @@ function ConnectForm({ workspaceId }: { workspaceId: string }) {
               value={branch}
               onChange={(e) => setBranch(e.target.value)}
               placeholder="main"
-              className="block w-full rounded-md border border-[var(--border-mid)] bg-[var(--bg-primary)] px-3 py-1.5 text-sm text-[var(--text-primary)] shadow-sm focus:border-[var(--accent)]"
+              className="block w-full rounded-md border border-[var(--border-mid)] bg-[var(--bg-primary)] px-3 py-1.5 text-sm text-[var(--text-primary)] shadow-sm focus:border-[var(--accent-text)]"
             />
           )}
         </FormField>
@@ -228,7 +250,7 @@ function ConnectForm({ workspaceId }: { workspaceId: string }) {
               onChange={(e) => setToken(e.target.value)}
               placeholder="ghp_… or github_pat_…"
               autoComplete="off"
-              className="block w-full rounded-md border border-[var(--border-mid)] bg-[var(--bg-primary)] px-3 py-1.5 font-mono text-sm text-[var(--text-primary)] shadow-sm focus:border-[var(--accent)]"
+              className="block w-full rounded-md border border-[var(--border-mid)] bg-[var(--bg-primary)] px-3 py-1.5 font-mono text-sm text-[var(--text-primary)] shadow-sm focus:border-[var(--accent-text)]"
             />
           )}
         </FormField>
@@ -286,7 +308,6 @@ function StatusCard({
 }) {
   const utils = trpc.useUtils();
   const [showRotate, setShowRotate] = useState(false);
-  const [confirmDisconnect, setConfirmDisconnect] = useState(false);
 
   const update = trpc.githubIntegrations.update.useMutation({
     onSuccess: () => utils.githubIntegrations.get.invalidate(),
@@ -432,42 +453,35 @@ function StatusCard({
             Rotate token
           </button>
 
-          {confirmDisconnect ? (
-            <div className="flex flex-wrap items-center gap-2">
+          <ConfirmAction
+            trigger={
+              <>
+                <Trash2 className="h-3.5 w-3.5" />
+                Disconnect
+              </>
+            }
+            triggerClassName="inline-flex items-center gap-1.5 rounded-md border border-[var(--danger-border)] px-3 py-1.5 text-xs font-medium text-[var(--danger-text)] hover:bg-[var(--danger-bg-subtle)]"
+            containerClassName="flex flex-wrap items-center gap-2"
+            prompt={
               <span className="text-xs text-[var(--danger-text)]">
                 Disconnect?
               </span>
-              <button
-                type="button"
-                onClick={() => disconnect.mutate({ workspaceId })}
-                disabled={disconnect.isPending}
-                className="inline-flex items-center gap-1.5 rounded-md bg-[var(--danger)] px-3 py-1.5 text-xs font-medium text-white hover:bg-[var(--danger-hover)] disabled:opacity-50"
-              >
+            }
+            confirmLabel={
+              <>
                 {disconnect.isPending ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
                 ) : (
                   <Trash2 className="h-3.5 w-3.5" />
                 )}
                 Yes, disconnect
-              </button>
-              <button
-                type="button"
-                onClick={() => setConfirmDisconnect(false)}
-                className="rounded-md px-2 py-1 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-              >
-                Cancel
-              </button>
-            </div>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setConfirmDisconnect(true)}
-              className="inline-flex items-center gap-1.5 rounded-md border border-[var(--danger-border)] px-3 py-1.5 text-xs font-medium text-[var(--danger-text)] hover:bg-[var(--danger-bg-subtle)]"
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-              Disconnect
-            </button>
-          )}
+              </>
+            }
+            confirmClassName="inline-flex items-center gap-1.5 bg-[var(--danger)] px-3 py-1.5 hover:bg-[var(--danger-hover)]"
+            groupAriaLabel="Confirm disconnecting GitHub integration"
+            isPending={disconnect.isPending}
+            onConfirm={() => disconnect.mutateAsync({ workspaceId })}
+          />
         </div>
 
         {(update.error || syncNow.error || disconnect.error) && (
@@ -586,7 +600,7 @@ function RotateTokenForm({
         onChange={(e) => setToken(e.target.value)}
         placeholder="ghp_… or github_pat_…"
         autoComplete="off"
-        className="mt-1 block w-full rounded-md border border-[var(--border-mid)] bg-[var(--bg-primary)] px-3 py-1.5 font-mono text-sm text-[var(--text-primary)] shadow-sm focus:border-[var(--accent)]"
+        className="mt-1 block w-full rounded-md border border-[var(--border-mid)] bg-[var(--bg-primary)] px-3 py-1.5 font-mono text-sm text-[var(--text-primary)] shadow-sm focus:border-[var(--accent-text)]"
       />
       <div className="mt-2 flex flex-wrap items-center gap-2">
         <button
@@ -618,10 +632,39 @@ function RotateTokenForm({
 }
 
 function RecentRuns({ workspaceId }: { workspaceId: string }) {
-  const { data: runs } = trpc.githubIntegrations.recentRuns.useQuery(
+  const {
+    data: runs,
+    error,
+    refetch,
+    isFetching,
+  } = trpc.githubIntegrations.recentRuns.useQuery(
     { workspaceId, limit: 10 },
-    { refetchInterval: 5000 }
+    {
+      meta: { resource: 'github_integration' },
+      refetchInterval: (q) => getPollingBackoffInterval(q.state, 5000, 30_000),
+    }
   );
+
+  if (error && runs === undefined) {
+    const isTransient =
+      classifyQueryError(error, { resource: 'github_integration' }).kind ===
+      'transient';
+    return (
+      <QueryErrorState
+        variant="inline"
+        error={error}
+        resource="github_integration"
+        title={isTransient ? 'Unable to load recent syncs' : undefined}
+        message={
+          isTransient
+            ? 'A temporary connection issue prevented recent sync history from loading. Please try again.'
+            : undefined
+        }
+        onRetry={() => refetch()}
+        isRetrying={isFetching}
+      />
+    );
+  }
 
   if (!runs || runs.length === 0) return null;
 
