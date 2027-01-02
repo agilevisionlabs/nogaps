@@ -18,6 +18,9 @@ import {
   dismissLatestToast,
   dismissToast,
   getToastsSnapshot,
+  pauseToast,
+  resumeToast,
+  showToast,
   subscribeToasts,
   toast,
 } from '@/lib/toast-store';
@@ -160,6 +163,159 @@ describe('toast store', () => {
     assert.ok(notifications >= 4);
 
     unsubscribe();
+  });
+
+  it('pauses and resumes auto-dismiss timers using remaining time', (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+
+    const id = toast.info({ title: 'Synced', duration: 4000 });
+    assert.equal(getToastsSnapshot().length, 1);
+
+    // Advance 1500ms, then pause: 2500ms should remain
+    t.mock.timers.tick(1500);
+    pauseToast(id);
+
+    // Advance far past the original 4000ms while paused; toast must remain visible
+    t.mock.timers.tick(10_000);
+    assert.deepEqual(
+      getToastsSnapshot().map((item) => item.id),
+      [id]
+    );
+
+    // Pausing again while already paused is a no-op
+    pauseToast(id);
+
+    // Resume: toast should stay visible until remaining 2500ms elapses
+    resumeToast(id);
+    t.mock.timers.tick(2499);
+    assert.deepEqual(
+      getToastsSnapshot().map((item) => item.id),
+      [id]
+    );
+
+    t.mock.timers.tick(1);
+    assert.equal(getToastsSnapshot().length, 0);
+  });
+
+  it('dismisses cleanly without scheduling a stale timeout when resumed with zero remaining time', (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+
+    const id = toast.success({ title: 'Saved', duration: 1000 });
+    // Advance clock without firing timer or right up to expiration boundary
+    t.mock.timers.setTime(Date.now() + 1000);
+    pauseToast(id);
+    assert.equal(getToastsSnapshot().length, 1);
+
+    // Resuming with 0 remaining dismisses immediately
+    resumeToast(id);
+    assert.equal(getToastsSnapshot().length, 0);
+
+    // Calling resume again is a safe no-op
+    resumeToast(id);
+    assert.equal(getToastsSnapshot().length, 0);
+  });
+
+  it('keeps toasts with actions persistent by default while respecting explicit duration overrides', (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+
+    const persistentId = toast.success({
+      title: 'Page archived',
+      action: { label: 'Undo', onClick: () => {} },
+    });
+    const timedActionId = toast.info({
+      title: 'Draft saved',
+      action: { label: 'View', onClick: () => {} },
+      duration: 2000,
+    });
+
+    const initial = getToastsSnapshot();
+    assert.equal(
+      initial.find((item) => item.id === persistentId)?.duration,
+      null
+    );
+    assert.equal(
+      initial.find((item) => item.id === timedActionId)?.duration,
+      2000
+    );
+
+    t.mock.timers.tick(10_000);
+    assert.deepEqual(
+      getToastsSnapshot().map((item) => item.id),
+      [persistentId]
+    );
+  });
+
+  it('resets paused timer metadata when showToast updates an existing id', (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+
+    const id = showToast({
+      id: 'sync-toast',
+      variant: 'info',
+      title: 'Syncing...',
+      duration: 1000,
+    });
+    t.mock.timers.tick(600);
+    pauseToast(id);
+
+    // Re-show with same id and a fresh 3000ms duration: must reset paused state
+    showToast({
+      id,
+      variant: 'success',
+      title: 'Synced',
+      duration: 3000,
+    });
+
+    // Resume should be a no-op since the new toast is actively running, not paused
+    resumeToast(id);
+    t.mock.timers.tick(2999);
+    assert.equal(getToastsSnapshot().length, 1);
+
+    t.mock.timers.tick(1);
+    assert.equal(getToastsSnapshot().length, 0);
+  });
+
+  it('cleans up timers on eviction and clearToasts without firing stale dismissals', (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+
+    const evictedId = toast.info({ title: 'First', duration: 1000 });
+    toast.error({ title: 'Second' });
+    toast.error({ title: 'Third' });
+    toast.error({ title: 'Fourth' });
+
+    // First toast was evicted by MAX_VISIBLE_TOASTS
+    assert.equal(
+      getToastsSnapshot().some((item) => item.id === evictedId),
+      false
+    );
+
+    // Re-adding a toast with the same id as the evicted one with null duration
+    // must not be dismissed by the old evicted timer
+    showToast({
+      id: evictedId,
+      variant: 'error',
+      title: 'Re-added persistent',
+    });
+    t.mock.timers.tick(5000);
+    assert.equal(
+      getToastsSnapshot().some((item) => item.id === evictedId),
+      true
+    );
+
+    // clearToasts cancels all active timers
+    toast.info({ id: 'clear-target', title: 'Temporary', duration: 1000 });
+    clearToasts();
+    assert.equal(getToastsSnapshot().length, 0);
+
+    showToast({
+      id: 'clear-target',
+      variant: 'error',
+      title: 'Persistent after clear',
+    });
+    t.mock.timers.tick(5000);
+    assert.deepEqual(
+      getToastsSnapshot().map((item) => item.id),
+      ['clear-target']
+    );
   });
 });
 

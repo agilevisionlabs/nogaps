@@ -35,10 +35,17 @@ const DEFAULT_DURATIONS: Record<ToastVariant, number | null> = {
 
 type Listener = () => void;
 
+interface ToastTimerState {
+  timer: ReturnType<typeof setTimeout> | null;
+  remaining: number;
+  startedAt: number | null;
+  paused: boolean;
+}
+
 let toasts: ToastItem[] = [];
 let nextToastSeq = 1;
 const listeners = new Set<Listener>();
-const timers = new Map<string, ReturnType<typeof setTimeout>>();
+const timerStates = new Map<string, ToastTimerState>();
 
 function emit() {
   for (const listener of listeners) {
@@ -47,21 +54,64 @@ function emit() {
 }
 
 function clearTimer(id: string) {
-  const existing = timers.get(id);
-  if (existing) {
-    clearTimeout(existing);
-    timers.delete(id);
+  const state = timerStates.get(id);
+  if (state?.timer !== null && state?.timer !== undefined) {
+    clearTimeout(state.timer);
   }
+  timerStates.delete(id);
 }
 
 function scheduleDismiss(item: ToastItem) {
   clearTimer(item.id);
   if (item.duration !== null && item.duration > 0) {
+    const startedAt = Date.now();
     const timer = setTimeout(() => {
       dismissToast(item.id);
     }, item.duration);
-    timers.set(item.id, timer);
+    timerStates.set(item.id, {
+      timer,
+      remaining: item.duration,
+      startedAt,
+      paused: false,
+    });
   }
+}
+
+export function pauseToast(id: string): void {
+  const state = timerStates.get(id);
+  if (!state || state.paused) return;
+
+  if (state.timer !== null) {
+    clearTimeout(state.timer);
+    state.timer = null;
+  }
+
+  const elapsed =
+    state.startedAt !== null ? Math.max(0, Date.now() - state.startedAt) : 0;
+  state.remaining = Math.max(0, state.remaining - elapsed);
+  state.startedAt = null;
+  state.paused = true;
+}
+
+export function resumeToast(id: string): void {
+  const state = timerStates.get(id);
+  if (!state || !state.paused) return;
+
+  if (!toasts.some((item) => item.id === id)) {
+    clearTimer(id);
+    return;
+  }
+
+  if (state.remaining <= 0) {
+    dismissToast(id);
+    return;
+  }
+
+  state.paused = false;
+  state.startedAt = Date.now();
+  state.timer = setTimeout(() => {
+    dismissToast(id);
+  }, state.remaining);
 }
 
 export function subscribeToasts(listener: Listener): () => void {
@@ -80,7 +130,9 @@ export function showToast(options: ToastOptions): string {
   const duration =
     options.duration !== undefined
       ? options.duration
-      : DEFAULT_DURATIONS[options.variant];
+      : options.action
+        ? null
+        : DEFAULT_DURATIONS[options.variant];
 
   const nextItem: ToastItem = {
     id,
@@ -127,7 +179,7 @@ export function dismissLatestToast(): void {
 }
 
 export function clearToasts(): void {
-  for (const id of timers.keys()) {
+  for (const id of [...timerStates.keys()]) {
     clearTimer(id);
   }
   if (toasts.length === 0) return;
@@ -148,4 +200,6 @@ export const toast = {
   dismiss: dismissToast,
   dismissLatest: dismissLatestToast,
   clear: clearToasts,
+  pause: pauseToast,
+  resume: resumeToast,
 };
