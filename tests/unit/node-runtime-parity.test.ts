@@ -187,27 +187,226 @@ async function withFixture(
   }
 }
 
+function stripYamlComment(line: string): string {
+  return line.replace(/(^|\s)#.*$/, '');
+}
+
+function parseWorkflowJobs(workflow: string): Record<string, string> {
+  const lines = workflow.split(/\r?\n/);
+  const jobs: Record<string, string[]> = {};
+
+  let inJobs = false;
+  let jobIndent: number | null = null;
+  let currentJobId: string | null = null;
+
+  for (const line of lines) {
+    const uncommented = stripYamlComment(line);
+    const trimmed = uncommented.trim();
+
+    if (!inJobs) {
+      if (/^jobs:\s*$/.test(uncommented)) {
+        inJobs = true;
+      }
+      continue;
+    }
+
+    if (!trimmed) {
+      if (currentJobId) {
+        jobs[currentJobId]!.push(line);
+      }
+      continue;
+    }
+
+    const indent = line.length - line.trimStart().length;
+    if (indent === 0) {
+      break;
+    }
+
+    if (jobIndent === null) {
+      jobIndent = indent;
+    }
+
+    if (indent === jobIndent) {
+      const jobMatch = /^([A-Za-z0-9_-]+):\s*$/.exec(trimmed);
+      if (jobMatch) {
+        currentJobId = jobMatch[1]!;
+        jobs[currentJobId] = [];
+        continue;
+      }
+    }
+
+    if (currentJobId) {
+      jobs[currentJobId]!.push(line);
+    }
+  }
+
+  return Object.fromEntries(
+    Object.entries(jobs).map(([jobId, bodyLines]) => [
+      jobId,
+      bodyLines.join('\n'),
+    ])
+  );
+}
+
+function jobRunsPnpm(jobBody: string): boolean {
+  const lines = jobBody.split(/\r?\n/);
+  let runBlockIndent: number | null = null;
+
+  for (const line of lines) {
+    const uncommented = stripYamlComment(line);
+    const trimmed = uncommented.trim();
+
+    if (runBlockIndent !== null) {
+      if (!trimmed) continue;
+      const indent = line.length - line.trimStart().length;
+      if (indent > runBlockIndent) {
+        if (/\bpnpm\b/.test(uncommented)) {
+          return true;
+        }
+        continue;
+      }
+      runBlockIndent = null;
+    }
+
+    if (/^\s*(?:-\s*)?uses:\s*pnpm\/action-setup\b/.test(uncommented)) {
+      return true;
+    }
+
+    const runMatch = /^(\s*(?:-\s*)?)run:\s*(.*)$/.exec(uncommented);
+    if (runMatch) {
+      const runValue = runMatch[2]!.trim();
+      if (/^[|>][+-]?\d*$/.test(runValue)) {
+        runBlockIndent = line.length - line.trimStart().length;
+      } else if (/\bpnpm\b/.test(runValue)) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+}
+
+function assertQualityWorkflowNodeParity(workflow: string): string[] {
+  const jobs = parseWorkflowJobs(workflow);
+  const jobEntries = Object.entries(jobs);
+  assert.ok(
+    jobEntries.length > 0,
+    'Expected quality.yml to define at least one job under jobs:'
+  );
+
+  const checkedJobIds: string[] = [];
+
+  for (const [jobId, jobBody] of jobEntries) {
+    const uncommentedBody = jobBody
+      .split(/\r?\n/)
+      .map(stripYamlComment)
+      .join('\n');
+
+    if (/^\s*node-version:/m.test(uncommentedBody)) {
+      throw new Error(
+        `Job "${jobId}" in quality.yml hardcodes node-version instead of using node-version-file: .nvmrc`
+      );
+    }
+
+    const usesPnpm = jobRunsPnpm(jobBody);
+    const usesSetupNode = /^\s*(?:-\s*)?uses:\s*actions\/setup-node\b/m.test(
+      uncommentedBody
+    );
+
+    if (!usesPnpm && !usesSetupNode) {
+      continue;
+    }
+
+    checkedJobIds.push(jobId);
+
+    if (
+      !/^\s*node-version-file:\s*['"]?\.nvmrc['"]?\s*$/m.test(uncommentedBody)
+    ) {
+      throw new Error(
+        `Job "${jobId}" in quality.yml runs pnpm/setup-node without configuring node-version-file: .nvmrc`
+      );
+    }
+  }
+
+  assert.ok(
+    checkedJobIds.length > 0,
+    'Expected at least one job in quality.yml to run pnpm or actions/setup-node'
+  );
+
+  return checkedJobIds;
+}
+
 describe('Node.js runtime version parity', () => {
   it('keeps .nvmrc, engines.node, Dockerfiles, and @types/node aligned on HEAD', async () => {
     const major = await assertNodeRuntimeParity(process.cwd());
     assert.equal(major, 26);
   });
 
-  it('configures all six Quality workflow jobs to read node-version-file: .nvmrc', async () => {
+  it('configures every Quality workflow job that runs pnpm to read node-version-file: .nvmrc', async () => {
     const workflow = await fs.readFile(
       path.join(process.cwd(), '.github/workflows/quality.yml'),
       'utf8'
     );
-    const nvmrcRefs = workflow.match(/node-version-file:\s*\.nvmrc/g) ?? [];
-    assert.equal(
-      nvmrcRefs.length,
-      6,
-      'Expected all 6 jobs in quality.yml to use node-version-file: .nvmrc'
+    const checkedJobIds = assertQualityWorkflowNodeParity(workflow);
+    assert.ok(checkedJobIds.length > 0);
+  });
+
+  it('allows non-pnpm jobs and additional pnpm jobs in quality.yml', () => {
+    const workflow = `
+name: Quality
+jobs:
+  docker-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/build-push-action@v7
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+      - run: pnpm lint
+`;
+    assert.deepEqual(assertQualityWorkflowNodeParity(workflow), ['lint']);
+  });
+
+  it('fails when a pnpm job in quality.yml omits node-version-file: .nvmrc', () => {
+    const workflow = `
+name: Quality
+jobs:
+  unit-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          pnpm install --frozen-lockfile
+          pnpm test:security:unit
+`;
+    assert.throws(
+      () => assertQualityWorkflowNodeParity(workflow),
+      /Job "unit-tests" in quality\.yml runs pnpm\/setup-node without configuring node-version-file: \.nvmrc/
     );
-    assert.equal(
-      /^\s*node-version:/m.test(workflow),
-      false,
-      'quality.yml should not hardcode node-version'
+  });
+
+  it('fails when a job in quality.yml hardcodes node-version', () => {
+    const workflow = `
+name: Quality
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - run: pnpm build
+`;
+    assert.throws(
+      () => assertQualityWorkflowNodeParity(workflow),
+      /Job "build" in quality\.yml hardcodes node-version/
     );
   });
 
