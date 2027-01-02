@@ -11,6 +11,7 @@
 </p>
 
 <p align="center">
+  <a href="https://nogaps.ai/"><img src="https://img.shields.io/badge/docs-nogaps.ai-7f77dd.svg" alt="Documentation: nogaps.ai" /></a>
   <a href="https://github.com/agilevisionlabs/nogaps/actions/workflows/quality.yml"><img src="https://github.com/agilevisionlabs/nogaps/actions/workflows/quality.yml/badge.svg" alt="Quality" /></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-blue.svg" alt="License: AGPL-3.0" /></a>
 </p>
