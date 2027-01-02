@@ -1,31 +1,18 @@
 'use client';
 
-import { useId, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { signIn } from 'next-auth/react';
-import { AlertCircle } from 'lucide-react';
+import { AlertCircle, Mail } from 'lucide-react';
 import { FormField } from '@/components/ui/form-field';
-
-const AUTH_ERROR_MESSAGES: Record<string, string> = {
-  OAuthAccountNotLinked:
-    'An account with this email already exists. Please sign in with your magic link.',
-  OAuthSignin: 'Could not start Google sign-in. Please try again or use email.',
-  OAuthCallbackError:
-    'Google sign-in did not complete. Please try again or use email.',
-  OAuthCreateAccount: 'Could not create your account via Google sign-in.',
-  EmailSignin: 'Could not send the sign-in email. Please check your address.',
-  Verification:
-    'Your sign-in link has expired or was already used. Request a new one below.',
-  AccessDenied: 'Access was denied for this sign-in attempt.',
-  Configuration:
-    'This sign-in provider is not configured. Please sign in with email.',
-};
-
-function getSafeCallbackUrl(raw: string): string {
-  if (!raw || !raw.startsWith('/') || raw.startsWith('//')) {
-    return '/';
-  }
-  return raw;
-}
+import {
+  AUTH_ERROR_MESSAGES,
+  RESEND_COOLDOWN_SECONDS,
+  getSafeCallbackUrl,
+  isEmailAuthError,
+  resolveAuthError,
+  type LocalAuthError,
+  type PendingMethod,
+} from './login-helpers';
 
 export function LoginForm({
   googleEnabled,
@@ -37,49 +24,136 @@ export function LoginForm({
   errorCode: string | null;
 }) {
   const [email, setEmail] = useState('');
-  const [sent, setSent] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
-  const [localError, setLocalError] = useState<string | null>(null);
+  const [sentEmail, setSentEmail] = useState<string | null>(null);
+  const [pendingMethod, setPendingMethod] = useState<PendingMethod>('idle');
+  const [cooldownSeconds, setCooldownSeconds] = useState(0);
+  const [localError, setLocalError] = useState<LocalAuthError | null>(null);
   const errorBannerId = useId();
 
   const safeCallbackUrl = getSafeCallbackUrl(callbackUrl);
-  const activeError =
-    localError ??
-    (errorCode
-      ? (AUTH_ERROR_MESSAGES[errorCode] ?? 'Sign-in failed. Please try again.')
-      : null);
+  const activeError = resolveAuthError(localError, errorCode);
+  const isEmailError = isEmailAuthError(localError, errorCode);
+  const isPending = pendingMethod !== 'idle';
 
-  async function handleMagicLink(e: React.FormEvent) {
-    e.preventDefault();
+  useEffect(() => {
+    if (cooldownSeconds <= 0) return;
+    const timer = window.setTimeout(() => {
+      setCooldownSeconds((prev) => Math.max(0, prev - 1));
+    }, 1000);
+    return () => window.clearTimeout(timer);
+  }, [cooldownSeconds]);
+
+  async function requestMagicLink(rawEmail: string) {
+    if (pendingMethod !== 'idle') return;
+    const trimmedEmail = rawEmail.trim();
+    if (!trimmedEmail) return;
+
     setLocalError(null);
-    setSubmitting(true);
+    setPendingMethod('email');
     try {
-      await signIn('email', {
-        email,
+      const result = await signIn('email', {
+        email: trimmedEmail,
         callbackUrl: safeCallbackUrl,
+        redirect: false,
       });
-      setSent(true);
+
+      if (result?.error) {
+        setLocalError({
+          source: 'email',
+          message:
+            AUTH_ERROR_MESSAGES[result.error] ??
+            'Could not send sign-in link. Please try again.',
+        });
+        return;
+      }
+
+      if (result && result.ok === false) {
+        setLocalError({
+          source: 'email',
+          message: 'Could not send sign-in link. Please try again.',
+        });
+        return;
+      }
+
+      setEmail(trimmedEmail);
+      setSentEmail(trimmedEmail);
+      setCooldownSeconds(RESEND_COOLDOWN_SECONDS);
     } catch {
-      setLocalError('Could not send sign-in link. Please try again.');
+      setLocalError({
+        source: 'email',
+        message: 'Could not send sign-in link. Please try again.',
+      });
     } finally {
-      setSubmitting(false);
+      setPendingMethod('idle');
     }
   }
 
-  async function handleGoogle() {
-    setLocalError(null);
-    await signIn('google', { callbackUrl: safeCallbackUrl });
+  async function handleMagicLink(e: React.FormEvent) {
+    e.preventDefault();
+    await requestMagicLink(email);
   }
 
+  async function handleResend() {
+    if (!sentEmail || cooldownSeconds > 0) return;
+    await requestMagicLink(sentEmail);
+  }
+
+  function handleChangeEmail() {
+    if (isPending) return;
+    setSentEmail(null);
+    setLocalError(null);
+  }
+
+  async function handleGoogle() {
+    if (pendingMethod !== 'idle') return;
+    setLocalError(null);
+    setPendingMethod('google');
+    try {
+      const result = (await signIn('google', {
+        callbackUrl: safeCallbackUrl,
+      })) as { error?: string; ok?: boolean } | undefined;
+      if (result?.error) {
+        setLocalError({
+          source: 'google',
+          message:
+            AUTH_ERROR_MESSAGES[result.error] ??
+            'Could not start Google sign-in. Please try again or use email.',
+        });
+        setPendingMethod('idle');
+      } else if (result && result.ok === false) {
+        setLocalError({
+          source: 'google',
+          message:
+            'Could not start Google sign-in. Please try again or use email.',
+        });
+        setPendingMethod('idle');
+      }
+    } catch {
+      setLocalError({
+        source: 'google',
+        message:
+          'Could not start Google sign-in. Please try again or use email.',
+      });
+      setPendingMethod('idle');
+    }
+  }
+
+  const resendButtonLabel =
+    pendingMethod === 'email'
+      ? 'Sending…'
+      : cooldownSeconds > 0
+        ? `Resend magic link (${cooldownSeconds}s)`
+        : 'Resend magic link';
+
   return (
-    <main className="flex min-h-screen items-center justify-center px-4">
+    <main className="flex min-h-screen items-center justify-center px-4 py-6">
       <div
-        className="w-full max-w-sm space-y-6 p-8"
+        className="w-full max-w-[408px] space-y-6 p-8"
         style={{
           background: 'var(--bg-primary)',
           border: '0.5px solid var(--border-weak)',
           borderRadius: 'var(--radius-lg)',
-          boxShadow: '0 2px 12px rgba(0,0,0,0.06)',
+          boxShadow: '0 8px 30px rgba(0,0,0,0.06)',
         }}
       >
         <div className="text-center">
@@ -87,16 +161,16 @@ export function LoginForm({
           <img
             src="/logo-icon.svg"
             alt=""
-            style={{ width: 40, height: 40, margin: '0 auto 12px' }}
+            style={{ width: 44, height: 44, margin: '0 auto 14px' }}
           />
           <h1
-            className="text-2xl font-bold"
+            className="text-[22px] font-bold tracking-[-0.02em]"
             style={{ color: 'var(--text-primary)' }}
           >
             Sign in to NoGaps
           </h1>
           <p
-            className="mt-1 text-sm"
+            className="mt-1.5 text-sm"
             style={{ color: 'var(--text-secondary)' }}
           >
             Your team&apos;s knowledge base
@@ -114,26 +188,180 @@ export function LoginForm({
               color: 'var(--error-text)',
             }}
           >
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+            <AlertCircle
+              className="mt-0.5 h-4 w-4 shrink-0"
+              aria-hidden="true"
+            />
             <span>{activeError}</span>
           </div>
         )}
 
+        {sentEmail ? (
+          <div className="space-y-4" aria-live="polite">
+            <div
+              className="rounded-xl p-4"
+              style={{
+                background: 'var(--accent-light)',
+                border:
+                  '1px solid color-mix(in srgb, var(--accent) 22%, transparent)',
+              }}
+            >
+              <div className="flex items-start gap-3">
+                <Mail
+                  className="mt-0.5 h-[18px] w-[18px] shrink-0"
+                  aria-hidden="true"
+                  style={{ color: 'var(--accent-text)' }}
+                />
+                <div className="min-w-0">
+                  <p
+                    className="text-sm leading-snug font-semibold"
+                    style={{ color: 'var(--text-primary)' }}
+                  >
+                    Check your email
+                  </p>
+                  <p
+                    className="mt-1 text-[13.5px] leading-relaxed"
+                    style={{ color: 'var(--text-secondary)' }}
+                  >
+                    We sent a sign-in link to{' '}
+                    <span
+                      className="font-medium break-words"
+                      style={{ color: 'var(--text-primary)' }}
+                    >
+                      {sentEmail}
+                    </span>
+                    . Click the link to sign in.
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <p
+              className="text-center text-xs"
+              style={{ color: 'var(--text-secondary)' }}
+            >
+              Do not see it? Check your spam or junk folder.
+            </p>
+
+            <div className="space-y-2.5">
+              <button
+                type="button"
+                onClick={handleResend}
+                disabled={isPending || cooldownSeconds > 0}
+                className="flex h-10 w-full items-center justify-center px-4 text-sm font-medium text-white transition-opacity disabled:cursor-not-allowed disabled:opacity-60"
+                style={{
+                  background: 'var(--accent)',
+                  borderRadius: 'var(--radius-md)',
+                  border: 'none',
+                  cursor:
+                    isPending || cooldownSeconds > 0
+                      ? 'not-allowed'
+                      : 'pointer',
+                }}
+              >
+                {resendButtonLabel}
+              </button>
+
+              <button
+                type="button"
+                onClick={handleChangeEmail}
+                disabled={isPending}
+                className="flex h-9 w-full items-center justify-center px-3 text-[13.5px] font-medium transition-colors hover:opacity-80 disabled:cursor-not-allowed disabled:opacity-50"
+                style={{
+                  color: 'var(--text-secondary)',
+                  background: 'transparent',
+                  border: 'none',
+                  borderRadius: 'var(--radius-md)',
+                  cursor: isPending ? 'not-allowed' : 'pointer',
+                }}
+              >
+                Use a different email
+              </button>
+            </div>
+          </div>
+        ) : (
+          <form onSubmit={handleMagicLink} className="space-y-3">
+            <FormField
+              label="Email address"
+              required
+              invalid={isEmailError}
+              describedBy={isEmailError ? errorBannerId : undefined}
+            >
+              {(controlProps) => (
+                <input
+                  {...controlProps}
+                  type="email"
+                  autoComplete="email"
+                  placeholder="you@company.com"
+                  value={email}
+                  disabled={isPending}
+                  onChange={(e) => setEmail(e.target.value)}
+                  className="w-full px-3 py-2 text-sm disabled:cursor-not-allowed disabled:opacity-60"
+                  style={{
+                    border: '0.5px solid var(--border-mid)',
+                    borderRadius: 'var(--radius-md)',
+                    background: 'var(--bg-primary)',
+                    color: 'var(--text-primary)',
+                  }}
+                />
+              )}
+            </FormField>
+            <button
+              type="submit"
+              disabled={isPending}
+              className="flex h-10 w-full items-center justify-center px-4 text-sm font-medium text-white transition-opacity disabled:cursor-not-allowed disabled:opacity-60"
+              style={{
+                background: 'var(--accent)',
+                borderRadius: 'var(--radius-md)',
+                border: 'none',
+                cursor: isPending ? 'not-allowed' : 'pointer',
+              }}
+            >
+              {pendingMethod === 'email' ? 'Sending…' : 'Send magic link'}
+            </button>
+          </form>
+        )}
+
         {googleEnabled && (
           <>
+            <div className="relative">
+              <div className="absolute inset-0 flex items-center">
+                <div
+                  className="w-full"
+                  style={{ borderTop: '0.5px solid var(--border-weak)' }}
+                />
+              </div>
+              <div className="relative flex justify-center text-xs">
+                <span
+                  className="px-3 font-medium tracking-wider uppercase"
+                  style={{
+                    background: 'var(--bg-primary)',
+                    color: 'var(--text-tertiary)',
+                  }}
+                >
+                  or
+                </span>
+              </div>
+            </div>
+
             <button
               type="button"
               onClick={handleGoogle}
-              className="flex w-full items-center justify-center gap-2 px-4 py-2 text-sm font-medium"
+              disabled={isPending}
+              className="flex h-10 w-full items-center justify-center gap-2.5 px-4 text-sm font-medium transition-opacity disabled:cursor-not-allowed disabled:opacity-60"
               style={{
                 border: '0.5px solid var(--border-mid)',
                 borderRadius: 'var(--radius-md)',
                 background: 'var(--bg-primary)',
-                color: 'var(--text-secondary)',
-                cursor: 'pointer',
+                color: 'var(--text-primary)',
+                cursor: isPending ? 'not-allowed' : 'pointer',
               }}
             >
-              <svg className="h-5 w-5" viewBox="0 0 24 24" aria-hidden="true">
+              <svg
+                className="h-[18px] w-[18px]"
+                viewBox="0 0 24 24"
+                aria-hidden="true"
+              >
                 <path
                   d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92a5.06 5.06 0 01-2.2 3.32v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.1z"
                   fill="#4285F4"
@@ -151,83 +379,11 @@ export function LoginForm({
                   fill="#EA4335"
                 />
               </svg>
-              Continue with Google
+              {pendingMethod === 'google'
+                ? 'Redirecting to Google…'
+                : 'Continue with Google'}
             </button>
-
-            <div className="relative">
-              <div className="absolute inset-0 flex items-center">
-                <div
-                  className="w-full"
-                  style={{ borderTop: '0.5px solid var(--border-weak)' }}
-                />
-              </div>
-              <div className="relative flex justify-center text-sm">
-                <span
-                  className="px-2"
-                  style={{
-                    background: 'var(--bg-primary)',
-                    color: 'var(--text-tertiary)',
-                  }}
-                >
-                  or
-                </span>
-              </div>
-            </div>
           </>
-        )}
-
-        {sent ? (
-          <div
-            className="p-4 text-center text-sm"
-            style={{
-              borderRadius: 'var(--radius-md)',
-              background: 'var(--teal-bg)',
-              color: 'var(--teal-text)',
-            }}
-          >
-            Check your email for a sign-in link.
-          </div>
-        ) : (
-          <form onSubmit={handleMagicLink} className="space-y-3">
-            <FormField
-              label="Email address"
-              required
-              invalid={Boolean(activeError)}
-              describedBy={activeError ? errorBannerId : undefined}
-            >
-              {(controlProps) => (
-                <input
-                  {...controlProps}
-                  type="email"
-                  autoComplete="email"
-                  placeholder="you@company.com"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  className="w-full px-3 py-2 text-sm"
-                  style={{
-                    border: '0.5px solid var(--border-mid)',
-                    borderRadius: 'var(--radius-md)',
-                    background: 'var(--bg-primary)',
-                    color: 'var(--text-primary)',
-                    outline: 'none',
-                  }}
-                />
-              )}
-            </FormField>
-            <button
-              type="submit"
-              disabled={submitting}
-              className="w-full px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
-              style={{
-                background: 'var(--accent)',
-                borderRadius: 'var(--radius-md)',
-                border: 'none',
-                cursor: 'pointer',
-              }}
-            >
-              {submitting ? 'Sending…' : 'Send magic link'}
-            </button>
-          </form>
         )}
       </div>
     </main>
