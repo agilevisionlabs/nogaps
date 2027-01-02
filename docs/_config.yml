@@ -7,6 +7,11 @@ permalink: pretty
 remote_theme: just-the-docs/just-the-docs@v0.10.1
 plugins:
   - jekyll-remote-theme
+  - jekyll-relative-links
+
+relative_links:
+  enabled: true
+  collections: true
 
 logo: '/assets/logo-horizontal.svg'
 search_enabled: true

@@ -1,3 +1,10 @@
+---
+title: MCP Server
+parent: Developers
+nav_order: 2
+description: Built-in Model Context Protocol (MCP) server reference for connecting AI agents to a NoGaps workspace over Streamable HTTP.
+---
+
 # MCP Server Reference
 
 NoGaps includes a built-in [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) server so AI agents such as Claude Code, Cursor, and Claude Desktop can search, inspect, read, create, patch, and delete pages in a workspace.

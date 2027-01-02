@@ -1,3 +1,10 @@
+---
+title: Permissions and Roles
+parent: User Guides
+nav_order: 6
+description: Workspace roles, open and private spaces, recursive page-permission inheritance, and guest restrictions in NoGaps.
+---
+
 # Permissions and Roles
 
 NoGaps enforces multi-tenant access control across workspaces, spaces, and individual pages. This guide explains the four workspace roles, how effective permissions are calculated across open and private spaces, how page permissions inherit down a page tree, and what restrictions apply to guests.

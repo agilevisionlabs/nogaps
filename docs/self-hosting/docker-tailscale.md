@@ -1,3 +1,10 @@
+---
+title: Docker Compose + Tailscale
+parent: Self-Hosting
+nav_order: 1
+description: Step-by-step guide to deploying NoGaps on a single VPS using Docker Compose and Tailscale with zero public ports.
+---
+
 # Self-Hosting NoGaps with Docker Compose and Tailscale
 
 This guide walks through deploying NoGaps on a single VPS using the production Docker Compose stack (`docker/docker-compose.vps.yml`). NoGaps runs behind a [Tailscale](https://tailscale.com/) sidecar with **zero public ports** exposed to the internet and automatic HTTPS inside your tailnet.
@@ -232,7 +239,7 @@ NoGaps supports two workspace storage backends:
 Verify the exact volume names on your host before running backup commands:
 
 ```bash
-docker volume ls --filter name=nogaps --format '{{.Name}}'
+docker volume ls -q --filter name=nogaps
 # Or list all volumes created by the Compose project:
 docker compose -f docker/docker-compose.vps.yml --env-file docker/.env.vps config --volumes
 ```

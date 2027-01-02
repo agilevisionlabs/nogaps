@@ -1,5 +1,7 @@
 ---
 title: Spaces and Navigation
+parent: User Guides
+nav_order: 2
 description: Organize content with open and private spaces, drag-and-drop page tree reordering, and the Cmd+K / Ctrl+K command palette.
 ---
 

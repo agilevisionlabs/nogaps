@@ -27,6 +27,17 @@ Task-oriented guides walking through everyday workflows for reading, writing, or
 - **[Permissions and Roles](/guides/permissions-and-roles/)** — Understand workspace roles, open and private spaces, hierarchical page permissions, and guest access rules.
 - **[Publishing and Sharing](/guides/publishing-and-sharing/)** — Grant workspace access, create expiring password-protected share links, and publish pages to the public web.
 
+## Self-Hosting & Configuration
+
+- **[Self-Hosting Overview](/self-hosting/)** — Quick start for deploying NoGaps on a private VPS with zero public ports.
+- **[Docker Compose + Tailscale Guide](/self-hosting/docker-tailscale/)** — Step-by-step Tailscale sidecar setup, email providers (Console, SMTP, AWS SES), Google OAuth, Git vs. S3 storage, backups, and upgrades.
+- **[Configuration Reference](/self-hosting/configuration/)** — Complete reference of every runtime and deployment environment variable.
+
+## Developer Integrations
+
+- **[REST API v1](/developers/rest-api/)** — Manage pages, spaces, comments, members, search, API keys, and webhooks over `/api/v1/*`.
+- **[MCP Server](/developers/mcp-server/)** — Connect AI agents (Claude Code, Cursor, Claude Desktop) to your workspace over Streamable HTTP (`/api/mcp`).
+
 ## Features
 
 - **Markdown-first WYSIWYG editor** — Built on [Milkdown](https://milkdown.dev/) (ProseMirror, CommonMark + GFM), with Markdown shortcuts, interactive tables, Mermaid diagrams, slash commands, and portable page/attachment links.

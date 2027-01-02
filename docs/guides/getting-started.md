@@ -1,5 +1,7 @@
 ---
 title: Getting Started
+parent: User Guides
+nav_order: 1
 description: Sign in to NoGaps, select or create a workspace on the dashboard, and create your first page.
 ---
 

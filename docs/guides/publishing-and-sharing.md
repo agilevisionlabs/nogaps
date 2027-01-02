@@ -1,3 +1,10 @@
+---
+title: Publishing and Sharing
+parent: User Guides
+nav_order: 7
+description: Workspace member grants, email invites, expiring password-protected share links, and public web publishing in NoGaps.
+---
+
 # Publishing and Sharing
 
 NoGaps provides three ways to share a page depending on your audience:

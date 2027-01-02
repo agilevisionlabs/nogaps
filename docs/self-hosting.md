@@ -1,11 +1,17 @@
 ---
 title: Self-Hosting
-nav_order: 3
+nav_order: 4
+has_children: true
 ---
 
 # Self-Hosting (Docker Compose + Tailscale)
 
 NoGaps ships with a zero-public-port production Compose stack (`docker/docker-compose.vps.yml`) that exposes the app privately inside your Tailscale tailnet with automatic HTTPS.
+
+For detailed setup instructions and every environment variable, see:
+
+- **[Docker Compose + Tailscale Guide](/self-hosting/docker-tailscale/)** — Tailscale prerequisites, email setup (Console, SMTP, AWS SES), Google OAuth, Git vs. S3 storage, backups, and upgrades.
+- **[Configuration Reference](/self-hosting/configuration/)** — Complete reference of every runtime and deployment environment variable.
 
 ## Deployment Steps
 

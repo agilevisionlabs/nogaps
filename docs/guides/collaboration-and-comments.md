@@ -1,5 +1,7 @@
 ---
 title: Collaboration and Comments
+parent: User Guides
+nav_order: 4
 description: Edit pages together in real time with Yjs and discuss drafts using docked or inline threaded comments.
 ---
 

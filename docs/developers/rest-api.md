@@ -1,3 +1,10 @@
+---
+title: REST API v1
+parent: Developers
+nav_order: 1
+description: Workspace-scoped REST API v1 reference for managing pages, spaces, comments, members, search, API keys, and webhooks.
+---
+
 # REST API v1 Reference
 
 NoGaps exposes a workspace-scoped REST API under `/api/v1/*` for managing pages, spaces, comments, workspace members, search, API keys, and webhooks.

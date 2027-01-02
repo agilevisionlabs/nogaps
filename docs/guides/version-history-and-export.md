@@ -1,5 +1,7 @@
 ---
 title: Version History and Export
+parent: User Guides
+nav_order: 5
 description: Compare page revisions with diff and preview modes, restore older versions, and export workspaces or spaces as ZIP archives.
 ---
 

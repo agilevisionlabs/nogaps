@@ -1,5 +1,7 @@
 ---
 title: Editor and Markdown
+parent: User Guides
+nav_order: 3
 description: Write rich documents with 11 slash commands, internal page links, image uploads and layout controls, 16 code block languages, Mermaid diagrams, and interactive tables.
 ---
 
