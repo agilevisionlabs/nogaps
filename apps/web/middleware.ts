@@ -118,6 +118,7 @@ export default function middleware(req: NextRequest) {
     pathname.startsWith('/pub/') ||
     pathname.startsWith('/login') ||
     pathname.startsWith('/verify') ||
+    pathname === '/api/health' ||
     pathname.startsWith('/api/auth') ||
     pathname.startsWith('/api/trpc') ||
     pathname.startsWith('/api/attachments/') ||

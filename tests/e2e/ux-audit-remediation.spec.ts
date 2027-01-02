@@ -467,7 +467,11 @@ test.describe('UX Audit Remediation E2E Suite (F-01 through F-30)', () => {
         .getByRole('tablist', { name: 'Document view' })
         .getByRole('tab', { name: 'History' })
         .click();
-      await expect(ownerPage.getByText('Versions')).toBeVisible();
+      const historyPanel = ownerPage.getByRole('complementary', {
+        name: 'Version history panel',
+      });
+      await expect(historyPanel).toBeVisible();
+      await expect(historyPanel.getByText('Versions')).toBeVisible();
 
       // Click the oldest (v1) revision ("E2E seed page: Live Collab Doc")
       const revisionBtns = ownerPage
