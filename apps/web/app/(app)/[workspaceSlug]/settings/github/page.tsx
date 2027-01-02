@@ -9,6 +9,7 @@ import { useDocumentTitle } from '@/lib/use-document-title';
 import { FormField } from '@/components/ui/form-field';
 import { ConfirmAction } from '@/components/ui/confirm-action';
 import { QueryErrorState } from '@/components/ui/query-error-state';
+import { SettingsRowsSkeleton } from '@/components/ui/route-skeletons';
 import {
   AdminOnlyNotice,
   useSettingsWorkspace,
@@ -114,11 +115,7 @@ function Body({ workspaceId }: { workspaceId: string }) {
   ]);
 
   if (isLoading) {
-    return (
-      <div className="mt-6 flex justify-center">
-        <Loader2 className="h-5 w-5 animate-spin text-[var(--text-tertiary)]" />
-      </div>
-    );
+    return <SettingsRowsSkeleton rows={2} />;
   }
 
   if (error && integration === undefined) {

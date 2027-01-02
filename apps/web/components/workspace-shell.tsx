@@ -19,7 +19,7 @@ import {
   closeMobileNav,
   consumeMobileNavTrigger,
   subscribeMobileNav,
-  subscribeCustomMobileHeader,
+  hasDocumentMobileHeader,
   bindMobileNavDesktopClose,
 } from '@/lib/mobile-nav';
 import type { SidebarWorkspaceSummary } from '@/server/sidebar-bootstrap';
@@ -47,15 +47,20 @@ export function useWorkspace(): SidebarWorkspaceSummary {
 export function WorkspaceShell({
   workspaceSlug,
   workspace,
+  initialSidebarCollapsed = false,
   children,
 }: {
   workspaceSlug: string;
   workspace: SidebarWorkspaceSummary;
+  initialSidebarCollapsed?: boolean;
   children: React.ReactNode;
 }) {
   const pathname = usePathname();
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [hasCustomMobileHeader, setHasCustomMobileHeader] = useState(false);
+  const showFallbackMobileHeader = !hasDocumentMobileHeader(
+    pathname,
+    workspaceSlug
+  );
   const mobileOpenRef = useRef(false);
   const prevPathnameRef = useRef(pathname);
   const suppressCloseFocusRestoreRef = useRef(false);
@@ -68,13 +73,11 @@ export function WorkspaceShell({
       }
       setMobileOpen(open);
     });
-    const unsubHeader = subscribeCustomMobileHeader(setHasCustomMobileHeader);
     const unsubDesktopClose = bindMobileNavDesktopClose(() => {
       suppressCloseFocusRestoreRef.current = true;
     });
     return () => {
       unsubNav();
-      unsubHeader();
       unsubDesktopClose();
     };
   }, []);
@@ -95,7 +98,10 @@ export function WorkspaceShell({
       <div className="flex h-screen min-w-0 overflow-hidden">
         {/* Desktop sidebar (>=768px) */}
         <div className="hidden md:flex h-full shrink-0">
-          <Sidebar initialWorkspace={workspace} />
+          <Sidebar
+            initialWorkspace={workspace}
+            initialCollapsed={initialSidebarCollapsed}
+          />
         </div>
 
         {/* Mobile slide-over drawer (<768px) */}
@@ -158,7 +164,7 @@ export function WorkspaceShell({
 
         {/* Main content column */}
         <div className="flex flex-1 min-w-0 flex-col overflow-hidden bg-[var(--bg-primary)]">
-          {!hasCustomMobileHeader && (
+          {showFallbackMobileHeader && (
             <header
               className="flex h-11 shrink-0 items-center gap-2.5 px-3 md:hidden"
               style={{

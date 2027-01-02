@@ -12,6 +12,7 @@ import { Plus, Briefcase, ArrowRight, Loader2, Mail } from 'lucide-react';
 import { AccountMenu } from '@/components/account-menu';
 import { FormField } from '@/components/ui/form-field';
 import { QueryErrorState } from '@/components/ui/query-error-state';
+import { DashboardContentSkeleton } from '@/components/ui/route-skeletons';
 
 function CreateParamSync({ onOpenCreate }: { onOpenCreate: () => void }) {
   const searchParams = useSearchParams();
@@ -102,12 +103,7 @@ export default function DashboardPage() {
       </header>
 
       {isInitialLoading ? (
-        <div className="flex flex-1 items-center justify-center">
-          <Loader2
-            className="h-6 w-6 animate-spin"
-            style={{ color: 'var(--text-tertiary)' }}
-          />
-        </div>
+        <DashboardContentSkeleton />
       ) : (
         <main className="mx-auto w-full max-w-2xl flex-1 px-4 py-12 sm:px-6">
           <Suspense fallback={null}>

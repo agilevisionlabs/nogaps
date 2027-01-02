@@ -24,7 +24,6 @@ import { useDocumentTitle } from '@/lib/use-document-title';
 import {
   MOBILE_NAV_DRAWER_ID,
   openMobileNav,
-  registerCustomMobileHeader,
   subscribeMobileNav,
 } from '@/lib/mobile-nav';
 import { registerPendingSaveFlusher } from '@/lib/pending-save-coordinator';
@@ -63,6 +62,7 @@ import { resolveFromPage, stripPageLinkQuery } from '@/lib/portable-paths';
 import { FormField } from '@/components/ui/form-field';
 import { ErrorBoundary } from '@/components/ui/error-boundary';
 import { QueryErrorState } from '@/components/ui/query-error-state';
+import { DocumentSkeleton } from '@/components/ui/route-skeletons';
 import {
   Loader2,
   RotateCcw,
@@ -225,14 +225,69 @@ const statusBarStyle: React.CSSProperties = {
 
 /* ─── Main page component ──────────────────────────────────────────────── */
 
-function PageLoadingFallback() {
+function PageLoadingFallback({
+  workspaceName,
+  spaceName,
+}: {
+  workspaceName?: string;
+  spaceName?: string;
+} = {}) {
   return (
-    <div className="flex h-full min-h-[240px] items-center justify-center">
-      <Loader2
-        className="h-6 w-6 animate-spin"
-        style={{ color: 'var(--text-tertiary)' }}
-      />
-    </div>
+    <DocumentSkeleton
+      showMobileTopBar
+      workspaceName={workspaceName}
+      spaceName={spaceName}
+    />
+  );
+}
+
+function DocumentMobileFallbackHeader({
+  workspaceSlug,
+  workspaceName,
+}: {
+  workspaceSlug: string;
+  workspaceName: string;
+}) {
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+
+  useEffect(() => subscribeMobileNav(setMobileNavOpen), []);
+
+  return (
+    <header
+      className="flex h-11 shrink-0 items-center gap-2.5 px-3 md:hidden"
+      style={{
+        borderBottom: '0.5px solid var(--border-weak)',
+        background: 'var(--bg-primary)',
+      }}
+    >
+      <button
+        type="button"
+        aria-label="Open navigation"
+        aria-expanded={mobileNavOpen}
+        aria-controls={MOBILE_NAV_DRAWER_ID}
+        onClick={(e) => openMobileNav(e.currentTarget)}
+        className="flex h-8 w-8 items-center justify-center rounded-md"
+        style={{
+          color: 'var(--text-secondary)',
+          background: 'transparent',
+        }}
+      >
+        <Menu className="h-4 w-4" />
+      </button>
+      <Link
+        href={`/${workspaceSlug}`}
+        className="flex min-w-0 items-center gap-2 text-sm font-medium"
+        style={{ color: 'var(--text-primary)' }}
+      >
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src="/logo-icon.svg"
+          alt=""
+          style={{ width: 20, height: 20, flexShrink: 0 }}
+        />
+        <span className="truncate">{workspaceName}</span>
+      </Link>
+    </header>
   );
 }
 
@@ -441,37 +496,63 @@ function PageViewContent() {
 
   // 1. Loading & terminal error states
   if (pageLoading && !pageError) {
-    return <PageLoadingFallback />;
+    return (
+      <PageLoadingFallback
+        workspaceName={workspace.name}
+        spaceName={spaceSlug}
+      />
+    );
   }
 
   if (pageError) {
     return (
-      <QueryErrorState
-        error={pageError}
-        resource="page"
-        onRetry={() => {
-          void refetchPage();
-        }}
-        isRetrying={pageFetching}
-        actionHref={`/${workspaceSlug}`}
-        actionLabel="Return to workspace"
-      />
+      <div className="flex h-full min-h-0 flex-col">
+        <DocumentMobileFallbackHeader
+          workspaceSlug={workspaceSlug}
+          workspaceName={workspace.name}
+        />
+        <div className="flex-1">
+          <QueryErrorState
+            error={pageError}
+            resource="page"
+            onRetry={() => {
+              void refetchPage();
+            }}
+            isRetrying={pageFetching}
+            actionHref={`/${workspaceSlug}`}
+            actionLabel="Return to workspace"
+          />
+        </div>
+      </div>
     );
   }
 
   if (!page) {
     return (
-      <QueryErrorState
-        error={{ data: { code: 'NOT_FOUND' } }}
-        resource="page"
-        actionHref={`/${workspaceSlug}`}
-        actionLabel="Return to workspace"
-      />
+      <div className="flex h-full min-h-0 flex-col">
+        <DocumentMobileFallbackHeader
+          workspaceSlug={workspaceSlug}
+          workspaceName={workspace.name}
+        />
+        <div className="flex-1">
+          <QueryErrorState
+            error={{ data: { code: 'NOT_FOUND' } }}
+            resource="page"
+            actionHref={`/${workspaceSlug}`}
+            actionLabel="Return to workspace"
+          />
+        </div>
+      </div>
     );
   }
 
   if (needsCanonicalRedirect) {
-    return <PageLoadingFallback />;
+    return (
+      <PageLoadingFallback
+        workspaceName={workspace.name}
+        spaceName={page.spaceName ?? spaceSlug}
+      />
+    );
   }
 
   const effectiveFilePath = liveFilePath ?? page.filePath;
@@ -651,14 +732,7 @@ const TopBar = memo(function TopBar({
   );
   const { toggleStar } = useToggleStar(workspaceId);
 
-  useEffect(() => {
-    const unregHeader = registerCustomMobileHeader();
-    const unsubNav = subscribeMobileNav(setMobileNavOpen);
-    return () => {
-      unregHeader();
-      unsubNav();
-    };
-  }, []);
+  useEffect(() => subscribeMobileNav(setMobileNavOpen), []);
 
   const handleCopyLink = useCallback(async () => {
     // Read pathname directly so a slug rename via history.replaceState is reflected

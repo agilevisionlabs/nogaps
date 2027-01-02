@@ -19,6 +19,7 @@ import { useDocumentTitle } from '@/lib/use-document-title';
 import { FormField } from '@/components/ui/form-field';
 import { ConfirmAction } from '@/components/ui/confirm-action';
 import { QueryErrorState } from '@/components/ui/query-error-state';
+import { SettingsRowsSkeleton } from '@/components/ui/route-skeletons';
 import {
   AdminOnlyNotice,
   useSettingsWorkspace,
@@ -201,9 +202,7 @@ function MembersSection({
       )}
 
       {isLoading ? (
-        <div className="mt-4">
-          <Loader2 className="h-4 w-4 animate-spin text-[var(--text-tertiary)]" />
-        </div>
+        <SettingsRowsSkeleton rows={3} />
       ) : membersError && members === undefined ? (
         <QueryErrorState
           variant="inline"

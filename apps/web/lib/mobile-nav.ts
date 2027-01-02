@@ -1,6 +1,35 @@
 export const MOBILE_NAV_DRAWER_ID = 'mobile-workspace-nav';
 export const DESKTOP_NAV_MEDIA_QUERY = '(min-width: 768px)';
 
+const RESERVED_WORKSPACE_SEGMENTS = new Set(['search', 'settings']);
+
+/**
+ * Returns true for document routes (`/[workspaceSlug]/[spaceSlug]/[...pagePath]`)
+ * that render their own 44px `TopBar` / `DocumentSkeleton` mobile header, so
+ * `WorkspaceShell` can deterministically omit its fallback mobile header from
+ * the initial server render with zero post-mount vertical shift.
+ */
+export function hasDocumentMobileHeader(
+  pathname: string | null | undefined,
+  workspaceSlug: string
+): boolean {
+  if (!pathname || !workspaceSlug) return false;
+  const cleanPath = pathname.split(/[?#]/, 1)[0] ?? '';
+  const segments = cleanPath.split('/').filter(Boolean);
+  if (segments.length < 3) return false;
+
+  let firstSegment = segments[0]!;
+  try {
+    firstSegment = decodeURIComponent(firstSegment);
+  } catch {
+    // Keep raw segment if malformed
+  }
+  if (firstSegment !== workspaceSlug) return false;
+
+  const secondSegment = segments[1]!;
+  return !RESERVED_WORKSPACE_SEGMENTS.has(secondSegment);
+}
+
 export interface MediaQueryListLike {
   matches: boolean;
   addEventListener: (
@@ -19,19 +48,9 @@ let mobileNavOpen = false;
 let mobileNavTrigger: HTMLElement | null = null;
 const mobileNavListeners = new Set<BoolListener>();
 
-let customMobileHeaderCount = 0;
-const customMobileHeaderListeners = new Set<BoolListener>();
-
 function notifyMobileNav() {
   for (const listener of mobileNavListeners) {
     listener(mobileNavOpen);
-  }
-}
-
-function notifyCustomMobileHeader() {
-  const active = customMobileHeaderCount > 0;
-  for (const listener of customMobileHeaderListeners) {
-    listener(active);
   }
 }
 
@@ -66,32 +85,6 @@ export function subscribeMobileNav(listener: BoolListener): () => void {
   listener(mobileNavOpen);
   return () => {
     mobileNavListeners.delete(listener);
-  };
-}
-
-export function registerCustomMobileHeader(): () => void {
-  customMobileHeaderCount += 1;
-  if (customMobileHeaderCount === 1) {
-    notifyCustomMobileHeader();
-  }
-  let unregistered = false;
-  return () => {
-    if (unregistered) return;
-    unregistered = true;
-    customMobileHeaderCount = Math.max(0, customMobileHeaderCount - 1);
-    if (customMobileHeaderCount === 0) {
-      notifyCustomMobileHeader();
-    }
-  };
-}
-
-export function subscribeCustomMobileHeader(
-  listener: BoolListener
-): () => void {
-  customMobileHeaderListeners.add(listener);
-  listener(customMobileHeaderCount > 0);
-  return () => {
-    customMobileHeaderListeners.delete(listener);
   };
 }
 

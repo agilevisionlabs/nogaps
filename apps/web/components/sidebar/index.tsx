@@ -11,6 +11,12 @@ import { flushPendingPageSaves } from '@/lib/pending-save-coordinator';
 import { formatTrpcError } from '@/lib/format-error';
 import { AccountMenu } from '@/components/account-menu';
 import { QueryErrorState } from '@/components/ui/query-error-state';
+import { SidebarSpacesSkeleton } from '@/components/ui/route-skeletons';
+import {
+  hasSidebarCollapsedCookie,
+  readSidebarCollapsedStorage,
+  writeSidebarCollapsedPreference,
+} from '@/lib/sidebar-preferences';
 import { toast } from '@/lib/toast-store';
 import type {
   SidebarPageItem,
@@ -61,7 +67,6 @@ import {
   useDroppable,
 } from '@dnd-kit/core';
 
-const SIDEBAR_COLLAPSED_STORAGE_KEY = 'nogaps:sidebar-collapsed';
 const SIDEBAR_STARRED_COLLAPSED_STORAGE_KEY =
   'nogaps:sidebar-starred-collapsed';
 
@@ -135,10 +140,12 @@ const EMPTY_STARRED_IDS: string[] = [];
 
 export function Sidebar({
   initialWorkspace,
+  initialCollapsed = false,
   forceExpanded = false,
   renderSearchDialog = true,
 }: {
   initialWorkspace?: SidebarWorkspaceSummary;
+  initialCollapsed?: boolean;
   forceExpanded?: boolean;
   renderSearchDialog?: boolean;
 } = {}) {
@@ -150,16 +157,23 @@ export function Sidebar({
   const { workspaceSlug } = params;
   const pathname = usePathname();
   const router = useRouter();
-  const [collapsed, setCollapsed] = useState(false);
+  const [collapsed, setCollapsed] = useState(initialCollapsed);
   const [starredExpanded, setStarredExpanded] = useState(true);
   const [switcherOpen, setSwitcherOpen] = useState(false);
 
-  /* ── Persist collapsed state across reloads ── */
+  /* ── Persist collapsed state across reloads (cookie + localStorage sync) ── */
   useEffect(() => {
     try {
-      const saved = localStorage.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY);
-      if (saved === 'true') {
-        setCollapsed(true);
+      // Migrate legacy localStorage preference into the SSR cookie once if no cookie exists yet
+      if (
+        typeof document !== 'undefined' &&
+        !hasSidebarCollapsedCookie(document.cookie)
+      ) {
+        const saved = readSidebarCollapsedStorage();
+        if (saved !== null) {
+          setCollapsed(saved);
+          writeSidebarCollapsedPreference(saved);
+        }
       }
       const savedStarred = localStorage.getItem(
         SIDEBAR_STARRED_COLLAPSED_STORAGE_KEY
@@ -174,11 +188,7 @@ export function Sidebar({
 
   function updateCollapsed(next: boolean) {
     setCollapsed(next);
-    try {
-      localStorage.setItem(SIDEBAR_COLLAPSED_STORAGE_KEY, String(next));
-    } catch {
-      // Ignore storage access errors
-    }
+    writeSidebarCollapsedPreference(next);
   }
 
   function updateStarredExpanded(next: boolean) {
@@ -835,12 +845,7 @@ export function Sidebar({
               />
             </div>
           ) : spacesLoading ? (
-            <div className="flex justify-center py-4">
-              <Loader2
-                className="h-4 w-4 animate-spin"
-                style={{ color: 'var(--text-tertiary)' }}
-              />
-            </div>
+            <SidebarSpacesSkeleton />
           ) : (
             <DndContext
               sensors={sensors}

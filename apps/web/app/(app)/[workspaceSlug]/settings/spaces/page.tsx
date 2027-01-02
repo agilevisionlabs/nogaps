@@ -21,6 +21,10 @@ import { useDocumentTitle } from '@/lib/use-document-title';
 import { ConfirmAction } from '@/components/ui/confirm-action';
 import { QueryErrorState } from '@/components/ui/query-error-state';
 import {
+  SettingsContentSkeleton,
+  SettingsRowsSkeleton,
+} from '@/components/ui/route-skeletons';
+import {
   AdminOnlyNotice,
   useSettingsWorkspace,
 } from '../_components/settings-context';
@@ -72,13 +76,7 @@ export default function SpacesSettingsPage() {
   }
 
   return (
-    <Suspense
-      fallback={
-        <div className="flex py-12 justify-center">
-          <Loader2 className="h-5 w-5 animate-spin text-[var(--text-tertiary)]" />
-        </div>
-      }
-    >
+    <Suspense fallback={<SettingsContentSkeleton />}>
       <SpacesSettingsContent workspaceId={workspace.id} />
     </Suspense>
   );
@@ -174,9 +172,7 @@ function SpacesSettingsContent({ workspaceId }: { workspaceId: string }) {
       )}
 
       {isLoading ? (
-        <div className="mt-8 flex justify-center">
-          <Loader2 className="h-5 w-5 animate-spin text-[var(--text-tertiary)]" />
-        </div>
+        <SettingsRowsSkeleton rows={3} />
       ) : spacesError && spaces === undefined ? (
         <QueryErrorState
           error={spacesError}
