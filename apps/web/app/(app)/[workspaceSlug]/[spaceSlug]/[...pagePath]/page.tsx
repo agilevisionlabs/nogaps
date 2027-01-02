@@ -19,10 +19,16 @@ import { formatTrpcError } from '@/lib/format-error';
 import { useCollabUrl } from '@/components/runtime-config';
 import { useWorkspace } from '@/components/workspace-shell';
 import { useDocumentTitle } from '@/lib/use-document-title';
-import { openMobileNav, registerCustomMobileHeader } from '@/lib/mobile-nav';
+import {
+  MOBILE_NAV_DRAWER_ID,
+  openMobileNav,
+  registerCustomMobileHeader,
+  subscribeMobileNav,
+} from '@/lib/mobile-nav';
 import { registerPendingSaveFlusher } from '@/lib/pending-save-coordinator';
 import { useToggleStar } from '@/lib/use-star-toggle';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
+import * as Popover from '@radix-ui/react-popover';
 import {
   MilkdownEditor,
   type MilkdownEditorHandle,
@@ -619,6 +625,7 @@ const TopBar = memo(function TopBar({
   currentUserRole: WorkspaceRole;
 }) {
   const [copied, setCopied] = useState(false);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const { data: isStarred = false } = trpc.workspace.bootstrap.useQuery(
     { workspaceId },
     {
@@ -629,7 +636,12 @@ const TopBar = memo(function TopBar({
   const { toggleStar } = useToggleStar(workspaceId);
 
   useEffect(() => {
-    return registerCustomMobileHeader();
+    const unregHeader = registerCustomMobileHeader();
+    const unsubNav = subscribeMobileNav(setMobileNavOpen);
+    return () => {
+      unregHeader();
+      unsubNav();
+    };
   }, []);
 
   const handleCopyLink = useCallback(async () => {
@@ -648,7 +660,9 @@ const TopBar = memo(function TopBar({
       <button
         type="button"
         aria-label="Open navigation"
-        onClick={openMobileNav}
+        aria-expanded={mobileNavOpen}
+        aria-controls={MOBILE_NAV_DRAWER_ID}
+        onClick={(e) => openMobileNav(e.currentTarget)}
         className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border md:hidden hover:bg-[var(--bg-secondary)]"
         style={{
           borderColor: 'var(--border-mid)',
@@ -830,24 +844,30 @@ function FmtSep() {
 }
 
 function FmtBtn({
+  ref,
   children,
   title,
   ariaLabel,
   active,
   style: extraStyle,
+  className,
   onClick,
-}: {
-  children: React.ReactNode;
-  title?: string;
+  onMouseDown,
+  ...rest
+}: React.ButtonHTMLAttributes<HTMLButtonElement> & {
+  ref?: React.Ref<HTMLButtonElement>;
   ariaLabel?: string;
   active?: boolean;
-  style?: React.CSSProperties;
-  onClick?: () => void;
 }) {
   return (
     <button
+      ref={ref}
       type="button"
-      onMouseDown={(e) => e.preventDefault()}
+      {...rest}
+      onMouseDown={(e) => {
+        e.preventDefault();
+        onMouseDown?.(e);
+      }}
       onClick={onClick}
       title={title}
       aria-label={ariaLabel ?? title}
@@ -867,11 +887,14 @@ function FmtBtn({
         transition: 'background 120ms, color 120ms',
         ...extraStyle,
       }}
-      className={
+      className={[
         active
           ? 'hover:opacity-90'
-          : 'hover:bg-[var(--bg-secondary)] hover:!text-[var(--text-primary)]'
-      }
+          : 'hover:bg-[var(--bg-secondary)] hover:!text-[var(--text-primary)]',
+        className,
+      ]
+        .filter(Boolean)
+        .join(' ')}
     >
       {children}
     </button>
@@ -1062,15 +1085,10 @@ const FormatToolbar = memo(function FormatToolbar({
   const [blockMenuOpen, setBlockMenuOpen] = useState(false);
   const [insertMenuOpen, setInsertMenuOpen] = useState(false);
   const [linkPopoverOpen, setLinkPopoverOpen] = useState(false);
-  const [linkPopoverPos, setLinkPopoverPos] = useState<{
-    top: number;
-    left: number;
-  } | null>(null);
   const [linkUrl, setLinkUrl] = useState('');
   const [linkError, setLinkError] = useState<string | null>(null);
   const restoreEditorFocusRef = useRef(false);
-  const linkTriggerWrapRef = useRef<HTMLDivElement | null>(null);
-  const linkPopoverContentRef = useRef<HTMLFormElement | null>(null);
+  const restoreEditorFocusOnLinkRef = useRef(false);
   const linkInputRef = useRef<HTMLInputElement | null>(null);
   const lastLinkPopoverNonceRef = useRef(openLinkPopoverNonce);
   const activeBlockLabel = BLOCK_TYPE_LABELS[formattingState.blockType];
@@ -1090,81 +1108,17 @@ const FormatToolbar = memo(function FormatToolbar({
     [isMac]
   );
 
-  const computeLinkPopoverPos = useCallback(() => {
-    const triggerEl = linkTriggerWrapRef.current;
-    if (!triggerEl) return null;
-    const rect = triggerEl.getBoundingClientRect();
-    const popoverWidth = Math.min(320, window.innerWidth - 32);
-    const left = Math.max(
-      16,
-      Math.min(rect.left, window.innerWidth - popoverWidth - 16)
-    );
-    return {
-      top: rect.bottom + 6,
-      left,
-    };
-  }, []);
-
   const openLinkPopover = useCallback(() => {
     setLinkError(null);
     setLinkUrl(formattingState.link ? (formattingState.linkHref ?? '') : '');
-    setLinkPopoverPos(computeLinkPopoverPos());
     setLinkPopoverOpen(true);
-  }, [computeLinkPopoverPos, formattingState.link, formattingState.linkHref]);
+  }, [formattingState.link, formattingState.linkHref]);
 
   useEffect(() => {
     if (openLinkPopoverNonce === lastLinkPopoverNonceRef.current) return;
     lastLinkPopoverNonceRef.current = openLinkPopoverNonce;
     openLinkPopover();
   }, [openLinkPopoverNonce, openLinkPopover]);
-
-  useEffect(() => {
-    if (!linkPopoverOpen) return;
-    setLinkPopoverPos(computeLinkPopoverPos());
-    const rafId = window.requestAnimationFrame(() => {
-      linkInputRef.current?.focus();
-      linkInputRef.current?.select();
-    });
-
-    const handleOutside = (event: MouseEvent) => {
-      const target = event.target as Node;
-      if (
-        !linkTriggerWrapRef.current?.contains(target) &&
-        !linkPopoverContentRef.current?.contains(target)
-      ) {
-        setLinkPopoverOpen(false);
-        setLinkError(null);
-      }
-    };
-    const handleEsc = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setLinkPopoverOpen(false);
-        setLinkError(null);
-        onCommand((editor) => {
-          try {
-            editor.action((ctx) => ctx.get(editorViewCtx).focus());
-          } catch {
-            // Ignore
-          }
-        });
-      }
-    };
-    const handleReposition = () => {
-      setLinkPopoverPos(computeLinkPopoverPos());
-    };
-    document.addEventListener('mousedown', handleOutside);
-    document.addEventListener('keydown', handleEsc);
-    window.addEventListener('resize', handleReposition);
-    window.addEventListener('scroll', handleReposition, true);
-    return () => {
-      window.cancelAnimationFrame(rafId);
-      document.removeEventListener('mousedown', handleOutside);
-      document.removeEventListener('keydown', handleEsc);
-      window.removeEventListener('resize', handleReposition);
-      window.removeEventListener('scroll', handleReposition, true);
-    };
-  }, [computeLinkPopoverPos, linkPopoverOpen, onCommand]);
-
   const handleLinkSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const safeHref = sanitizeLinkHref(linkUrl);
@@ -1172,6 +1126,7 @@ const FormatToolbar = memo(function FormatToolbar({
       setLinkError('Enter a valid http(s), mailto, or relative URL');
       return;
     }
+    restoreEditorFocusOnLinkRef.current = true;
     onCommand((editor) => {
       editor.action((ctx) => {
         const commands = ctx.get(commandsCtx);
@@ -1180,11 +1135,6 @@ const FormatToolbar = memo(function FormatToolbar({
           : false;
         if (!updated) {
           commands.call(toggleLinkCommand.key, { href: safeHref });
-        }
-        try {
-          ctx.get(editorViewCtx).focus();
-        } catch {
-          // Ignore
         }
       });
     });
@@ -1310,12 +1260,11 @@ const FormatToolbar = memo(function FormatToolbar({
                       : 'transparent',
                     borderRadius: 'var(--radius-sm)',
                     cursor: 'pointer',
-                    outline: 'none',
                   }}
                   className={
                     isSelected
-                      ? ''
-                      : 'data-[highlighted]:bg-[var(--bg-secondary)] data-[highlighted]:text-[var(--text-primary)]'
+                      ? 'data-[highlighted]:outline-2 data-[highlighted]:outline-[var(--accent-text)]'
+                      : 'data-[highlighted]:bg-[var(--bg-secondary)] data-[highlighted]:text-[var(--text-primary)] data-[highlighted]:outline-2 data-[highlighted]:outline-[var(--accent-text)]'
                   }
                 >
                   <span>{item.label}</span>
@@ -1473,39 +1422,56 @@ const FormatToolbar = memo(function FormatToolbar({
 
       <FmtSep />
 
-      <div ref={linkTriggerWrapRef} className="relative shrink-0">
-        <FmtBtn
-          title={tip(isEditingLink ? 'Edit link' : 'Link', '⌘K', 'Ctrl+K')}
-          ariaLabel="Link"
-          active={formattingState.link}
-          onClick={() => {
-            if (linkPopoverOpen) {
-              setLinkPopoverOpen(false);
-              setLinkError(null);
-            } else {
-              openLinkPopover();
-            }
-          }}
-        >
-          <Link2 style={{ width: 15, height: 15 }} />
-        </FmtBtn>
-        {linkPopoverOpen &&
-          linkPopoverPos &&
-          typeof document !== 'undefined' &&
-          createPortal(
-            <form
-              ref={linkPopoverContentRef}
-              onSubmit={handleLinkSubmit}
-              role="dialog"
-              aria-label={isEditingLink ? 'Edit link' : 'Insert link'}
-              className="fixed z-50 w-80 max-w-[calc(100vw-2rem)] rounded-xl border p-3.5 shadow-lg"
-              style={{
-                top: linkPopoverPos.top,
-                left: linkPopoverPos.left,
-                backgroundColor: 'var(--bg-primary)',
-                borderColor: 'var(--border-mid)',
-              }}
-            >
+      <Popover.Root
+        open={linkPopoverOpen}
+        onOpenChange={(open) => {
+          if (open) {
+            openLinkPopover();
+          } else {
+            setLinkPopoverOpen(false);
+            setLinkError(null);
+          }
+        }}
+      >
+        <Popover.Trigger asChild>
+          <FmtBtn
+            title={tip(isEditingLink ? 'Edit link' : 'Link', '⌘K', 'Ctrl+K')}
+            ariaLabel="Link"
+            active={formattingState.link}
+          >
+            <Link2 style={{ width: 15, height: 15 }} />
+          </FmtBtn>
+        </Popover.Trigger>
+        <Popover.Portal>
+          <Popover.Content
+            align="start"
+            sideOffset={6}
+            aria-label={isEditingLink ? 'Edit link' : 'Insert link'}
+            onOpenAutoFocus={(event) => {
+              event.preventDefault();
+              linkInputRef.current?.focus();
+              linkInputRef.current?.select();
+            }}
+            onCloseAutoFocus={(event) => {
+              if (restoreEditorFocusOnLinkRef.current) {
+                restoreEditorFocusOnLinkRef.current = false;
+                event.preventDefault();
+                onCommand((editor) => {
+                  try {
+                    editor.action((ctx) => ctx.get(editorViewCtx).focus());
+                  } catch {
+                    // Ignore
+                  }
+                });
+              }
+            }}
+            className="z-50 w-80 max-w-[calc(100vw-2rem)] rounded-xl border p-3.5 shadow-lg"
+            style={{
+              backgroundColor: 'var(--bg-primary)',
+              borderColor: 'var(--border-mid)',
+            }}
+          >
+            <form onSubmit={handleLinkSubmit}>
               <FormField label="Link URL" layout="compact" error={linkError}>
                 {(controlProps) => (
                   <input
@@ -1532,7 +1498,10 @@ const FormatToolbar = memo(function FormatToolbar({
                   <div className="flex items-center gap-1">
                     <button
                       type="button"
-                      onClick={handleLinkRemove}
+                      onClick={() => {
+                        restoreEditorFocusOnLinkRef.current = true;
+                        handleLinkRemove();
+                      }}
                       className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition-colors hover:bg-[var(--danger-bg-subtle)]"
                       style={{ color: 'var(--text-danger)' }}
                     >
@@ -1559,17 +1528,15 @@ const FormatToolbar = memo(function FormatToolbar({
                   <div />
                 )}
                 <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setLinkPopoverOpen(false);
-                      setLinkError(null);
-                    }}
-                    className="rounded-md px-2.5 py-1 text-xs transition-colors hover:bg-[var(--bg-secondary)]"
-                    style={{ color: 'var(--text-secondary)' }}
-                  >
-                    Cancel
-                  </button>
+                  <Popover.Close asChild>
+                    <button
+                      type="button"
+                      className="rounded-md px-2.5 py-1 text-xs transition-colors hover:bg-[var(--bg-secondary)]"
+                      style={{ color: 'var(--text-secondary)' }}
+                    >
+                      Cancel
+                    </button>
+                  </Popover.Close>
                   <button
                     type="submit"
                     className="rounded-md px-2.5 py-1 text-xs font-medium text-white transition-opacity hover:opacity-90"
@@ -1579,10 +1546,10 @@ const FormatToolbar = memo(function FormatToolbar({
                   </button>
                 </div>
               </div>
-            </form>,
-            document.body
-          )}
-      </div>
+            </form>
+          </Popover.Content>
+        </Popover.Portal>
+      </Popover.Root>
 
       {/* Insert dropdown (Table, Image, Page link) */}
       <DropdownMenu.Root open={insertMenuOpen} onOpenChange={setInsertMenuOpen}>
@@ -1765,7 +1732,7 @@ const ViewTabBar = memo(function ViewTabBar({
             padding: '4px 12px',
             fontSize: 13,
             fontWeight: tab.active ? 600 : 400,
-            color: tab.active ? 'var(--accent)' : 'var(--text-secondary)',
+            color: tab.active ? 'var(--accent-text)' : 'var(--text-secondary)',
             background: tab.active ? 'var(--accent-light)' : 'transparent',
             borderRadius: 999,
             textDecoration: 'none',
@@ -1867,8 +1834,8 @@ const EditorStatusIndicator = memo(function EditorStatusIndicator({
       }
       showReconnect = true;
     } else if (!isOnline || collabStatus === 'offline') {
-      dotColor = '#d85a30';
-      statusColor = '#d85a30';
+      dotColor = 'var(--text-danger)';
+      statusColor = 'var(--text-danger)';
       if (canEdit && hasUnsaved) {
         statusText = 'Offline · Local edits unsaved';
         showRetrySave = true;
@@ -1880,7 +1847,7 @@ const EditorStatusIndicator = memo(function EditorStatusIndicator({
       dotColor = '#f59e0b';
       statusColor = 'var(--text-secondary)';
       if (canEdit && saveError) {
-        statusColor = '#d85a30';
+        statusColor = 'var(--text-danger)';
         statusText =
           retryCount < 3
             ? `Connecting… · Retrying save (${retryCount}/3)`
@@ -1897,7 +1864,7 @@ const EditorStatusIndicator = memo(function EditorStatusIndicator({
       // collabStatus === 'live' and online
       dotColor = '#10b981';
       if (canEdit && saveError) {
-        statusColor = '#d85a30';
+        statusColor = 'var(--text-danger)';
         statusText =
           retryCount < 3
             ? `Live · Retrying… (${retryCount}/3)`
@@ -1916,17 +1883,17 @@ const EditorStatusIndicator = memo(function EditorStatusIndicator({
     }
   } else if (canEdit) {
     if (!isOnline && hasUnsaved) {
-      statusColor = '#d85a30';
+      statusColor = 'var(--text-danger)';
       statusText = 'Offline · Local edits unsaved';
       showRetrySave = true;
     } else if (!isOnline) {
-      statusColor = '#d85a30';
+      statusColor = 'var(--text-danger)';
       statusText = 'Offline';
     } else if (isSaving) {
       statusColor = 'var(--text-secondary)';
       statusText = 'Saving…';
     } else if (saveError) {
-      statusColor = '#d85a30';
+      statusColor = 'var(--text-danger)';
       statusText =
         retryCount < 3 ? `Retrying… (${retryCount}/3)` : 'Failed to save';
       showRetrySave = true;
@@ -1961,7 +1928,7 @@ const EditorStatusIndicator = memo(function EditorStatusIndicator({
               type="button"
               onClick={onRetrySave}
               className="text-xs font-medium hover:underline"
-              style={{ color: 'var(--accent)' }}
+              style={{ color: 'var(--accent-text)' }}
             >
               Retry save
             </button>
@@ -1971,7 +1938,7 @@ const EditorStatusIndicator = memo(function EditorStatusIndicator({
               type="button"
               onClick={onReconnect}
               className="text-xs font-medium hover:underline"
-              style={{ color: 'var(--accent)' }}
+              style={{ color: 'var(--accent-text)' }}
             >
               Reconnect
             </button>
@@ -2979,7 +2946,6 @@ function PageEditor({
               lineHeight: 1.25,
               marginBottom: 10,
               border: 'none',
-              outline: 'none',
               background: 'transparent',
               color: 'var(--text-primary)',
               caretColor: canEdit ? 'var(--text-primary)' : 'transparent',
@@ -3623,7 +3589,7 @@ function PageHistory({
                           : 'transparent',
                       color:
                         selectedRevision === rev.id
-                          ? 'var(--accent)'
+                          ? 'var(--accent-text)'
                           : 'var(--text-secondary)',
                     }}
                     className={

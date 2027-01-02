@@ -19,7 +19,7 @@ const VARIANT_STYLES: Record<
 > = {
   error: {
     accentBorder: 'border-l-red-600 dark:border-l-red-500',
-    iconColor: 'text-red-600 dark:text-red-400',
+    iconColor: 'text-[var(--text-danger)]',
   },
   success: {
     accentBorder: 'border-l-emerald-600 dark:border-l-emerald-500',
@@ -30,8 +30,8 @@ const VARIANT_STYLES: Record<
     iconColor: 'text-[var(--text-info)]',
   },
   loading: {
-    accentBorder: 'border-l-[var(--accent)]',
-    iconColor: 'text-[var(--accent)]',
+    accentBorder: 'border-l-[var(--accent-text)]',
+    iconColor: 'text-[var(--accent-text)]',
   },
 };
 

@@ -740,7 +740,7 @@ export function Sidebar({
               pathname === `/${workspaceSlug}/search` ? 'page' : undefined
             }
             title="Full search"
-            className="flex shrink-0 items-center justify-center transition-colors hover:border-[var(--border-mid)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--accent)]"
+            className="flex shrink-0 items-center justify-center transition-colors hover:border-[var(--border-mid)]"
             style={{
               width: 28,
               height: 28,
@@ -751,11 +751,11 @@ export function Sidebar({
                   : 'var(--bg-primary)',
               border:
                 pathname === `/${workspaceSlug}/search`
-                  ? '0.5px solid var(--accent)'
+                  ? '0.5px solid var(--accent-text)'
                   : '0.5px solid var(--border-weak)',
               color:
                 pathname === `/${workspaceSlug}/search`
-                  ? 'var(--accent)'
+                  ? 'var(--accent-text)'
                   : 'var(--text-tertiary)',
             }}
           >
@@ -1390,10 +1390,9 @@ function SpaceWithPages({
               fontWeight: isActive ? 500 : 400,
               color: 'var(--text-primary)',
               background: 'var(--bg-primary)',
-              border: '1px solid var(--accent)',
+              border: '1px solid var(--accent-text)',
               borderRadius: 'var(--radius-sm)',
               padding: '0 4px',
-              outline: 'none',
               lineHeight: 1.4,
             }}
           />
@@ -1759,7 +1758,6 @@ function CreateSpaceButton({ workspaceId }: { workspaceId: string }) {
           padding: '4px 8px',
           fontSize: 12,
           color: 'var(--text-primary)',
-          outline: 'none',
         }}
       />
       <label

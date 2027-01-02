@@ -674,7 +674,7 @@ const PageTreeNode = memo(function PageTreeNode({
               ? 'var(--bg-primary)'
               : 'transparent',
           borderLeft: isOver
-            ? '2px solid var(--accent)'
+            ? '2px solid var(--accent-text)'
             : '2px solid transparent',
           transition: 'background 120ms, color 120ms',
           cursor: 'default',
@@ -706,7 +706,7 @@ const PageTreeNode = memo(function PageTreeNode({
             }}
             aria-label={`Drag ${page.title} to move`}
             title="Drag to move"
-            className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 max-md:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--accent)]"
+            className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 max-md:opacity-100"
             style={{
               width: 16,
               height: 18,
@@ -799,7 +799,6 @@ const PageTreeNode = memo(function PageTreeNode({
               border: '1px solid var(--border-mid)',
               borderRadius: 'var(--radius-sm)',
               padding: '0 4px',
-              outline: 'none',
               lineHeight: 'inherit',
             }}
           />
@@ -965,6 +964,7 @@ const PageTreeNode = memo(function PageTreeNode({
                     setRenameValue(page.title);
                     setRenaming(true);
                   }}
+                  className="data-[highlighted]:bg-[var(--bg-secondary)] data-[highlighted]:outline-2 data-[highlighted]:outline-[var(--accent-text)]"
                   style={{
                     fontSize: 13,
                     padding: '6px 12px',
@@ -973,14 +973,6 @@ const PageTreeNode = memo(function PageTreeNode({
                     cursor: isItemPending ? 'not-allowed' : 'pointer',
                     opacity: isItemPending ? 0.5 : 1,
                     outline: 'none',
-                  }}
-                  onMouseEnter={(e) => {
-                    if (!isItemPending) {
-                      e.currentTarget.style.background = 'var(--bg-secondary)';
-                    }
-                  }}
-                  onMouseLeave={(e) => {
-                    e.currentTarget.style.background = 'transparent';
                   }}
                 >
                   Rename
@@ -992,6 +984,7 @@ const PageTreeNode = memo(function PageTreeNode({
                     if (isCreatingChild) return;
                     void handleCreateChildPage();
                   }}
+                  className="data-[highlighted]:bg-[var(--bg-secondary)] data-[highlighted]:outline-2 data-[highlighted]:outline-[var(--accent-text)]"
                   style={{
                     fontSize: 13,
                     padding: '6px 12px',
@@ -999,15 +992,6 @@ const PageTreeNode = memo(function PageTreeNode({
                     borderRadius: 'var(--radius-sm)',
                     cursor: isCreatingChild ? 'not-allowed' : 'pointer',
                     opacity: isCreatingChild ? 0.5 : 1,
-                    outline: 'none',
-                  }}
-                  onMouseEnter={(e) => {
-                    if (!isCreatingChild) {
-                      e.currentTarget.style.background = 'var(--bg-secondary)';
-                    }
-                  }}
-                  onMouseLeave={(e) => {
-                    e.currentTarget.style.background = 'transparent';
                   }}
                 >
                   {isCreatingChild
@@ -1028,19 +1012,13 @@ const PageTreeNode = memo(function PageTreeNode({
                       },
                     });
                   }}
+                  className="data-[highlighted]:bg-[var(--bg-secondary)] data-[highlighted]:outline-2 data-[highlighted]:outline-[var(--accent-text)]"
                   style={{
                     fontSize: 13,
                     padding: '6px 12px',
                     color: 'var(--text-secondary)',
                     borderRadius: 'var(--radius-sm)',
                     cursor: 'pointer',
-                    outline: 'none',
-                  }}
-                  onMouseEnter={(e) => {
-                    e.currentTarget.style.background = 'var(--bg-secondary)';
-                  }}
-                  onMouseLeave={(e) => {
-                    e.currentTarget.style.background = 'transparent';
                   }}
                 >
                   Move&hellip;
@@ -1057,6 +1035,7 @@ const PageTreeNode = memo(function PageTreeNode({
                         parentPageId: null,
                       });
                     }}
+                    className="data-[highlighted]:bg-[var(--bg-secondary)] data-[highlighted]:outline-2 data-[highlighted]:outline-[var(--accent-text)]"
                     style={{
                       fontSize: 13,
                       padding: '6px 12px',
@@ -1064,16 +1043,6 @@ const PageTreeNode = memo(function PageTreeNode({
                       borderRadius: 'var(--radius-sm)',
                       cursor: isMoving ? 'not-allowed' : 'pointer',
                       opacity: isMoving ? 0.5 : 1,
-                      outline: 'none',
-                    }}
-                    onMouseEnter={(e) => {
-                      if (!isMoving) {
-                        e.currentTarget.style.background =
-                          'var(--bg-secondary)';
-                      }
-                    }}
-                    onMouseLeave={(e) => {
-                      e.currentTarget.style.background = 'transparent';
                     }}
                   >
                     {isMoving ? 'Moving to root...' : 'Move to root'}
@@ -1095,6 +1064,7 @@ const PageTreeNode = memo(function PageTreeNode({
                     deletePage.reset();
                     setDeleteDialogOpen(true);
                   }}
+                  className="data-[highlighted]:bg-[var(--danger-bg-subtle)] data-[highlighted]:outline-2 data-[highlighted]:outline-[var(--accent-text)]"
                   style={{
                     fontSize: 13,
                     padding: '6px 12px',
@@ -1102,16 +1072,6 @@ const PageTreeNode = memo(function PageTreeNode({
                     borderRadius: 'var(--radius-sm)',
                     cursor: isDeleting ? 'not-allowed' : 'pointer',
                     opacity: isDeleting ? 0.5 : 1,
-                    outline: 'none',
-                  }}
-                  onMouseEnter={(e) => {
-                    if (!isDeleting) {
-                      e.currentTarget.style.background =
-                        'var(--danger-bg-subtle)';
-                    }
-                  }}
-                  onMouseLeave={(e) => {
-                    e.currentTarget.style.background = 'transparent';
                   }}
                 >
                   Delete
@@ -1177,7 +1137,7 @@ const PageTreeNode = memo(function PageTreeNode({
                   ref={cancelDeleteRef}
                   type="button"
                   disabled={deletePage.isPending}
-                  className="rounded-md border border-[var(--border-mid)] bg-[var(--bg-primary)] px-4 py-2 text-sm font-medium text-[var(--text-primary)] hover:bg-[var(--bg-secondary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] disabled:opacity-50"
+                  className="rounded-md border border-[var(--border-mid)] bg-[var(--bg-primary)] px-4 py-2 text-sm font-medium text-[var(--text-primary)] hover:bg-[var(--bg-secondary)] disabled:opacity-50"
                 >
                   Cancel
                 </button>

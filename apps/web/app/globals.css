@@ -37,19 +37,19 @@
   --danger-hover: #b91c1c;
   --danger-bg: #fef2f2;
   --danger-bg-subtle: rgba(220, 38, 38, 0.08);
-  --danger-border: rgba(220, 38, 38, 0.28);
+  --danger-border: rgba(220, 38, 38, 0.78);
   --danger-text: #b91c1c;
 
   --error-bg: #fef2f2;
-  --error-border: rgba(220, 38, 38, 0.3);
+  --error-border: rgba(220, 38, 38, 0.78);
   --error-text: #b42318;
 
   --success-bg: var(--teal-bg);
-  --success-border: rgba(8, 80, 65, 0.24);
-  --success-text: #15803d;
+  --success-border: rgba(8, 80, 65, 0.62);
+  --success-text: var(--teal-text);
 
   --warning-bg: var(--amber-bg);
-  --warning-border: #fcd34d;
+  --warning-border: #a16207;
   --warning-text: var(--amber-text);
 
   /* Editor / doc surface — neutral, independent of warm chrome */
@@ -57,8 +57,11 @@
   --editor-surface: #ffffff;
   --editor-muted: #f4f4f5;
   --editor-muted-strong: #e7e7e8;
+  /* Decorative hairline divider (hr, table cells, static code/diff containers) */
   --editor-border: rgba(0, 0, 0, 0.08);
-  --editor-quote-border: rgba(0, 0, 0, 0.18);
+  /* Interactive editor controls & popup boundaries (>= 3.0:1, SC 1.4.11) */
+  --editor-control-border: rgba(0, 0, 0, 0.45);
+  --editor-quote-border: rgba(0, 0, 0, 0.43);
   --editor-text: #1f1f1d;
   --editor-text-strong: #0f0f0e;
   --editor-text-muted: #6b6b64;
@@ -94,30 +97,33 @@
 
     /* Semantic status tokens */
     --danger: #dc2626;
-    --danger-hover: #ef4444;
+    --danger-hover: #b91c1c;
     --danger-bg: rgba(239, 68, 68, 0.14);
     --danger-bg-subtle: rgba(248, 113, 113, 0.12);
-    --danger-border: rgba(248, 113, 113, 0.35);
+    --danger-border: rgba(248, 113, 113, 0.72);
     --danger-text: #f87171;
 
     --error-bg: rgba(239, 68, 68, 0.14);
-    --error-border: rgba(248, 113, 113, 0.35);
+    --error-border: rgba(248, 113, 113, 0.72);
     --error-text: #fca5a5;
 
     --success-bg: var(--teal-bg);
-    --success-border: rgba(93, 202, 165, 0.35);
+    --success-border: rgba(93, 202, 165, 0.65);
     --success-text: #4ade80;
 
     --warning-bg: var(--amber-bg);
-    --warning-border: rgba(250, 199, 117, 0.35);
+    --warning-border: rgba(250, 199, 117, 0.6);
     --warning-text: var(--amber-text);
 
     --editor-bg: #1c1c1a;
     --editor-surface: #1c1c1a;
     --editor-muted: #242422;
     --editor-muted-strong: #2d2d2b;
+    /* Decorative hairline divider (hr, table cells, static code/diff containers) */
     --editor-border: rgba(255, 255, 255, 0.1);
-    --editor-quote-border: rgba(255, 255, 255, 0.22);
+    /* Interactive editor controls & popup boundaries (>= 3.0:1, SC 1.4.11) */
+    --editor-control-border: rgba(255, 255, 255, 0.44);
+    --editor-quote-border: rgba(255, 255, 255, 0.42);
     --editor-text: #ededea;
     --editor-text-strong: #ffffff;
     --editor-text-muted: #a8a8a0;
