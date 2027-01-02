@@ -10,7 +10,7 @@ import {
   customType,
   foreignKey,
 } from 'drizzle-orm/pg-core';
-import { relations, sql } from 'drizzle-orm';
+import { getTableColumns, relations, sql } from 'drizzle-orm';
 import { users } from './users';
 import { workspaces } from './workspaces';
 
@@ -123,6 +123,24 @@ export const pages = pgTable(
   ]
 );
 
+const {
+  contentPlain: _contentPlain,
+  contentTsv: _contentTsv,
+  ...pageMetadataColumns
+} = getTableColumns(pages);
+
+/**
+ * Shared projection of `pages` columns excluding `contentPlain` and `contentTsv`.
+ * Derived from `getTableColumns(pages)` so the runtime projection and `PageMetadata`
+ * type cannot drift when columns are added to `pages`.
+ */
+export const PAGE_METADATA_COLUMNS = pageMetadataColumns;
+
+export type PageMetadata = Omit<
+  typeof pages.$inferSelect,
+  'contentPlain' | 'contentTsv'
+>;
+
 export const pagesRelations = relations(pages, ({ one, many }) => ({
   workspace: one(workspaces, {
     fields: [pages.workspaceId],
@@ -144,6 +162,64 @@ export const pagesRelations = relations(pages, ({ one, many }) => ({
   }),
   revisions: many(revisions),
   slugHistory: many(pageSlugHistory),
+  stars: many(userStars),
+}));
+
+// ─── User Stars (RLS) ───────────────────────────────────────────────────────
+
+export const userStars = pgTable(
+  'user_stars',
+  {
+    id: uuid('id')
+      .primaryKey()
+      .default(sql`gen_random_uuid()`),
+    workspaceId: uuid('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    pageId: uuid('page_id')
+      .notNull()
+      .references(() => pages.id, { onDelete: 'cascade' }),
+    sortOrder: integer('sort_order').notNull().default(0),
+    createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' })
+      .notNull()
+      .default(sql`now()`),
+  },
+  (table) => [
+    uniqueIndex('user_stars_workspace_user_page_idx').on(
+      table.workspaceId,
+      table.userId,
+      table.pageId
+    ),
+    index('user_stars_workspace_user_sort_idx').on(
+      table.workspaceId,
+      table.userId,
+      table.sortOrder,
+      table.createdAt
+    ),
+    foreignKey({
+      name: 'user_stars_workspace_page_fk',
+      columns: [table.workspaceId, table.pageId],
+      foreignColumns: [pages.workspaceId, pages.id],
+    }).onDelete('cascade'),
+  ]
+);
+
+export const userStarsRelations = relations(userStars, ({ one }) => ({
+  workspace: one(workspaces, {
+    fields: [userStars.workspaceId],
+    references: [workspaces.id],
+  }),
+  user: one(users, {
+    fields: [userStars.userId],
+    references: [users.id],
+  }),
+  page: one(pages, {
+    fields: [userStars.pageId],
+    references: [pages.id],
+  }),
 }));
 
 // ─── Page Slug History ──────────────────────────────────────────────────────

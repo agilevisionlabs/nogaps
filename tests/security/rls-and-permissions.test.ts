@@ -250,7 +250,7 @@ describe('R1 Permissions & PostgreSQL RLS Security Regression Suite', () => {
       userId: ownerB.id,
       name: 'B Key',
     });
-    const whB = await createWebhookEndpoint(adminDb, {
+    const whB = await createWebhookEndpoint({
       workspaceId: wsB.id,
       url: 'https://example.com/webhook-b',
       events: ['page.created'],
@@ -305,7 +305,7 @@ describe('R1 Permissions & PostgreSQL RLS Security Regression Suite', () => {
       assert.equal(await revokeApiKey(db, wsA.id, keyB.id), false);
       assert.deepEqual(await listWebhookEndpoints(db, wsA.id), []);
       assert.equal(
-        await updateWebhookEndpoint(db, wsA.id, whB.id, { enabled: false }),
+        await updateWebhookEndpoint(wsA.id, whB.id, { enabled: false }),
         false
       );
       assert.equal(await deleteWebhookEndpoint(db, wsA.id, whB.id), false);
