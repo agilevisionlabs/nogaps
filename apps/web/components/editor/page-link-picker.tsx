@@ -12,6 +12,44 @@ import { useOverlayDismiss } from './use-overlay-dismiss';
 const DEFAULT_PICKER_WIDTH = 320;
 const DEFAULT_PICKER_HEIGHT = 280;
 
+export interface KeyedHighlightState {
+  key: string;
+  index: number;
+}
+
+export function buildPageLinkHighlightKey(
+  query: string,
+  itemCount: number
+): string {
+  return `${query}\u0000${itemCount}`;
+}
+
+export function derivePageLinkHighlight(
+  state: KeyedHighlightState,
+  key: string
+): number {
+  return state.key === key ? state.index : 0;
+}
+
+export function stepPageLinkHighlight(
+  state: KeyedHighlightState,
+  key: string,
+  itemCount: number,
+  direction: 'next' | 'prev'
+): KeyedHighlightState {
+  const current = derivePageLinkHighlight(state, key);
+  if (itemCount <= 0) {
+    return { key, index: 0 };
+  }
+  return {
+    key,
+    index:
+      direction === 'next'
+        ? (current + 1) % itemCount
+        : (current - 1 + itemCount) % itemCount,
+  };
+}
+
 export interface PageLinkPickerProps {
   workspaceId: string;
   fromFilePath: string;
@@ -31,7 +69,10 @@ export function PageLinkPicker({
   onClose,
 }: PageLinkPickerProps) {
   const [query, setQuery] = useState('');
-  const [highlight, setHighlight] = useState(0);
+  const [highlightState, setHighlightState] = useState<{
+    key: string;
+    index: number;
+  }>({ key: '', index: 0 });
   const containerRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
@@ -68,11 +109,9 @@ export function PageLinkPicker({
     inputRef.current?.focus();
   }, []);
 
-  useEffect(() => {
-    setHighlight(0);
-  }, [query, results?.length]);
-
   const items = results ?? [];
+  const highlightKey = buildPageLinkHighlightKey(query, items.length);
+  const highlight = derivePageLinkHighlight(highlightState, highlightKey);
 
   useEffect(() => {
     if (items.length === 0) return;
@@ -106,13 +145,15 @@ export function PageLinkPicker({
   function handleKey(e: React.KeyboardEvent<HTMLInputElement>) {
     if (e.key === 'ArrowDown') {
       e.preventDefault();
-      setHighlight((i) => (items.length === 0 ? 0 : (i + 1) % items.length));
+      setHighlightState((prev) =>
+        stepPageLinkHighlight(prev, highlightKey, items.length, 'next')
+      );
       return;
     }
     if (e.key === 'ArrowUp') {
       e.preventDefault();
-      setHighlight((i) =>
-        items.length === 0 ? 0 : (i - 1 + items.length) % items.length
+      setHighlightState((prev) =>
+        stepPageLinkHighlight(prev, highlightKey, items.length, 'prev')
       );
       return;
     }
@@ -220,7 +261,9 @@ export function PageLinkPicker({
                   e.preventDefault();
                   commit(idx);
                 }}
-                onMouseEnter={() => setHighlight(idx)}
+                onMouseEnter={() =>
+                  setHighlightState({ key: highlightKey, index: idx })
+                }
                 style={{
                   width: '100%',
                   display: 'flex',

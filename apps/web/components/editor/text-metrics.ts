@@ -44,3 +44,22 @@ export function wordCount(text: string): number {
 export function charCount(text: string): number {
   return text.length;
 }
+
+export interface TaggedDocumentCounts {
+  sourceInitialText: string;
+  words: number;
+  chars: number;
+}
+
+export function resolveDocumentStatsCounts(
+  initialText: string,
+  liveCounts: TaggedDocumentCounts | null
+): { words: number; chars: number } {
+  if (liveCounts && liveCounts.sourceInitialText === initialText) {
+    return { words: liveCounts.words, chars: liveCounts.chars };
+  }
+  return {
+    words: wordCount(initialText),
+    chars: charCount(initialText),
+  };
+}

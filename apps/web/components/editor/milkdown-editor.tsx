@@ -88,7 +88,9 @@ import { PageLinkPicker } from './page-link-picker';
 import { createCodeBlockNodeView } from './code-block-node-view';
 import { TableHoverControls } from './table-hover-controls';
 import {
+  clampSlashIndex,
   computeAnchoredOverlayPosition,
+  stepSlashIndex,
   type OverlayPlacement,
   type OverlayRect,
   type OverlaySize,
@@ -505,6 +507,7 @@ function MilkdownEditorInner({
   const onCollabReconnectReadyRef = useRef(onCollabReconnectReady);
   const onDocResetRef = useRef(onDocReset);
   const pendingInsertPosRef = useRef<number | null>(null);
+  const slashQueryRef = useRef('');
   const selectedSlashIndexRef = useRef(0);
   const filteredSlashCommandsRef = useRef<SlashCommandDefinition[]>([]);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -579,10 +582,6 @@ function MilkdownEditorInner({
   useEffect(() => {
     onDocResetRef.current = onDocReset;
   }, [onDocReset]);
-
-  useEffect(() => {
-    selectedSlashIndexRef.current = selectedSlashIndex;
-  }, [selectedSlashIndex]);
 
   const latestCreatedEditorRef = useRef<Editor | null>(null);
   const activeEditorRef = useRef<Editor | null>(null);
@@ -692,19 +691,18 @@ function MilkdownEditorInner({
     [hasImageUpload, slashQuery]
   );
 
+  const activeSlashIndex = clampSlashIndex(
+    selectedSlashIndex,
+    filteredSlashCommands.length
+  );
+
+  useEffect(() => {
+    selectedSlashIndexRef.current = activeSlashIndex;
+  }, [activeSlashIndex]);
+
   useEffect(() => {
     filteredSlashCommandsRef.current = filteredSlashCommands;
   }, [filteredSlashCommands]);
-
-  useEffect(() => {
-    setSelectedSlashIndex(0);
-  }, [slashQuery]);
-
-  useEffect(() => {
-    if (selectedSlashIndex >= filteredSlashCommands.length) {
-      setSelectedSlashIndex(0);
-    }
-  }, [filteredSlashCommands.length, selectedSlashIndex]);
 
   const insertUploadedImagesRef = useRef<
     (files: readonly File[], insertPos?: number | null) => Promise<void>
@@ -1001,12 +999,18 @@ function MilkdownEditorInner({
     return Boolean(activeEl.closest('[data-editor-toolbar="true"]'));
   }, [imageToolbarElement]);
 
-  const [floatingAltDraft, setFloatingAltDraft] = useState('');
+  const selectedImageAltKey = selectedImage
+    ? `${selectedImage.pos}:${selectedImage.alt}`
+    : null;
+  const [floatingAltDraftState, setFloatingAltDraftState] = useState<{
+    key: string | null;
+    value: string;
+  } | null>(null);
+  const floatingAltDraft =
+    floatingAltDraftState?.key === selectedImageAltKey
+      ? floatingAltDraftState.value
+      : (selectedImage?.alt ?? '');
   const skipNextFloatingAltBlurCommitRef = useRef(false);
-
-  useEffect(() => {
-    setFloatingAltDraft(selectedImage?.alt ?? '');
-  }, [selectedImage?.pos, selectedImage?.alt]);
 
   const applySelectedImagePresentation = useCallback(
     (updates: Partial<MarkdownImagePresentation>) => {
@@ -1440,9 +1444,11 @@ function MilkdownEditorInner({
                 );
                 const nextQuery = slashMatch?.query ?? '';
 
-                setSlashQuery((currentQuery) =>
-                  currentQuery === nextQuery ? currentQuery : nextQuery
-                );
+                if (slashQueryRef.current !== nextQuery) {
+                  slashQueryRef.current = nextQuery;
+                  setSlashQuery(nextQuery);
+                  setSelectedSlashIndex(0);
+                }
 
                 if (!slashMatch) {
                   return false;
@@ -1609,17 +1615,16 @@ function MilkdownEditorInner({
 
                   if (event.key === 'ArrowDown') {
                     event.preventDefault();
-                    setSelectedSlashIndex(
-                      (currentIndex) => (currentIndex + 1) % commands.length
+                    setSelectedSlashIndex((currentIndex) =>
+                      stepSlashIndex(currentIndex, commands.length, 'next')
                     );
                     return true;
                   }
 
                   if (event.key === 'ArrowUp') {
                     event.preventDefault();
-                    setSelectedSlashIndex(
-                      (currentIndex) =>
-                        (currentIndex - 1 + commands.length) % commands.length
+                    setSelectedSlashIndex((currentIndex) =>
+                      stepSlashIndex(currentIndex, commands.length, 'prev')
                     );
                     return true;
                   }
@@ -1637,7 +1642,9 @@ function MilkdownEditorInner({
                   if (event.key === 'Escape') {
                     event.preventDefault();
                     slashProvider.hide();
+                    slashQueryRef.current = '';
                     setSlashQuery('');
+                    setSelectedSlashIndex(0);
                     return true;
                   }
 
@@ -2115,9 +2122,9 @@ function MilkdownEditorInner({
                   key={command.id}
                   type="button"
                   role="option"
-                  aria-selected={selectedSlashIndex === index}
+                  aria-selected={activeSlashIndex === index}
                   className="milkdown-slash-menu-item"
-                  data-active={selectedSlashIndex === index ? 'true' : 'false'}
+                  data-active={activeSlashIndex === index ? 'true' : 'false'}
                   onMouseDown={(event) => {
                     event.preventDefault();
                     setSelectedSlashIndex(index);
@@ -2225,7 +2232,12 @@ function MilkdownEditorInner({
                   className="milkdown-image-toolbar-alt-input"
                   value={floatingAltDraft}
                   placeholder="Describe image"
-                  onChange={(event) => setFloatingAltDraft(event.target.value)}
+                  onChange={(event) =>
+                    setFloatingAltDraftState({
+                      key: selectedImageAltKey,
+                      value: event.target.value,
+                    })
+                  }
                   onBlur={() => {
                     if (skipNextFloatingAltBlurCommitRef.current) {
                       skipNextFloatingAltBlurCommitRef.current = false;
@@ -2242,7 +2254,7 @@ function MilkdownEditorInner({
                     } else if (event.key === 'Escape') {
                       event.preventDefault();
                       skipNextFloatingAltBlurCommitRef.current = true;
-                      setFloatingAltDraft(selectedImage.alt);
+                      setFloatingAltDraftState(null);
                       focusEditorView();
                     }
                   }}

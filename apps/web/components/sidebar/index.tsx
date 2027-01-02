@@ -1,6 +1,12 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import Link from 'next/link';
 import { useParams, usePathname, useRouter } from 'next/navigation';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
@@ -64,6 +70,96 @@ import {
 const SIDEBAR_COLLAPSED_STORAGE_KEY = 'nogaps:sidebar-collapsed';
 const SIDEBAR_STARRED_COLLAPSED_STORAGE_KEY =
   'nogaps:sidebar-starred-collapsed';
+
+const sidebarStorageListeners = new Set<() => void>();
+const sidebarStorageFallback: {
+  collapsed: boolean | null;
+  starredExpanded: boolean | null;
+} = {
+  collapsed: null,
+  starredExpanded: null,
+};
+
+export function subscribeSidebarStorage(listener: () => void): () => void {
+  sidebarStorageListeners.add(listener);
+  if (typeof window === 'undefined') {
+    return () => {
+      sidebarStorageListeners.delete(listener);
+    };
+  }
+  const handleStorage = (event: StorageEvent) => {
+    if (
+      event.key === null ||
+      event.key === SIDEBAR_COLLAPSED_STORAGE_KEY ||
+      event.key === SIDEBAR_STARRED_COLLAPSED_STORAGE_KEY
+    ) {
+      sidebarStorageFallback.collapsed = null;
+      sidebarStorageFallback.starredExpanded = null;
+      listener();
+    }
+  };
+  window.addEventListener('storage', handleStorage);
+  return () => {
+    sidebarStorageListeners.delete(listener);
+    window.removeEventListener('storage', handleStorage);
+  };
+}
+
+function emitSidebarStorageChange() {
+  for (const listener of sidebarStorageListeners) {
+    listener();
+  }
+}
+
+export function getSidebarCollapsedSnapshot(): boolean {
+  try {
+    const saved = localStorage.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY);
+    if (saved === 'true') return true;
+    if (saved === 'false') return false;
+  } catch {
+    // Ignore storage access errors
+  }
+  return sidebarStorageFallback.collapsed ?? false;
+}
+
+export function getSidebarCollapsedServerSnapshot(): boolean {
+  return false;
+}
+
+export function getSidebarStarredExpandedSnapshot(): boolean {
+  try {
+    const saved = localStorage.getItem(SIDEBAR_STARRED_COLLAPSED_STORAGE_KEY);
+    if (saved === 'true') return false;
+    if (saved === 'false') return true;
+  } catch {
+    // Ignore storage access errors
+  }
+  return sidebarStorageFallback.starredExpanded ?? true;
+}
+
+export function getSidebarStarredExpandedServerSnapshot(): boolean {
+  return true;
+}
+
+export function writeSidebarCollapsed(next: boolean) {
+  sidebarStorageFallback.collapsed = next;
+  try {
+    localStorage.setItem(SIDEBAR_COLLAPSED_STORAGE_KEY, String(next));
+  } catch {
+    // Ignore storage access errors
+  }
+  emitSidebarStorageChange();
+}
+
+export function writeSidebarStarredExpanded(next: boolean) {
+  sidebarStorageFallback.starredExpanded = next;
+  try {
+    localStorage.setItem(SIDEBAR_STARRED_COLLAPSED_STORAGE_KEY, String(!next));
+  } catch {
+    // Ignore storage access errors
+  }
+  emitSidebarStorageChange();
+}
 
 const DND_SCREEN_READER_INSTRUCTIONS: ScreenReaderInstructions = {
   draggable:
@@ -150,47 +246,25 @@ export function Sidebar({
   const { workspaceSlug } = params;
   const pathname = usePathname();
   const router = useRouter();
-  const [collapsed, setCollapsed] = useState(false);
-  const [starredExpanded, setStarredExpanded] = useState(true);
+  const collapsed = useSyncExternalStore(
+    subscribeSidebarStorage,
+    getSidebarCollapsedSnapshot,
+    getSidebarCollapsedServerSnapshot
+  );
+  const starredExpanded = useSyncExternalStore(
+    subscribeSidebarStorage,
+    getSidebarStarredExpandedSnapshot,
+    getSidebarStarredExpandedServerSnapshot
+  );
   const [switcherOpen, setSwitcherOpen] = useState(false);
 
   /* ── Persist collapsed state across reloads ── */
-  useEffect(() => {
-    try {
-      const saved = localStorage.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY);
-      if (saved === 'true') {
-        setCollapsed(true);
-      }
-      const savedStarred = localStorage.getItem(
-        SIDEBAR_STARRED_COLLAPSED_STORAGE_KEY
-      );
-      if (savedStarred === 'true') {
-        setStarredExpanded(false);
-      }
-    } catch {
-      // Ignore storage access errors
-    }
-  }, []);
-
   function updateCollapsed(next: boolean) {
-    setCollapsed(next);
-    try {
-      localStorage.setItem(SIDEBAR_COLLAPSED_STORAGE_KEY, String(next));
-    } catch {
-      // Ignore storage access errors
-    }
+    writeSidebarCollapsed(next);
   }
 
   function updateStarredExpanded(next: boolean) {
-    setStarredExpanded(next);
-    try {
-      localStorage.setItem(
-        SIDEBAR_STARRED_COLLAPSED_STORAGE_KEY,
-        String(!next)
-      );
-    } catch {
-      // Ignore storage access errors
-    }
+    writeSidebarStarredExpanded(next);
   }
 
   /* ── DnD state ── */

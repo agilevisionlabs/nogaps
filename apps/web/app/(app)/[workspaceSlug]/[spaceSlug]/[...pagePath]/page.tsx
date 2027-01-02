@@ -9,6 +9,7 @@ import {
   useRef,
   useCallback,
   useMemo,
+  useSyncExternalStore,
   type RefObject,
 } from 'react';
 import { createPortal } from 'react-dom';
@@ -35,7 +36,12 @@ import {
   MilkdownEditor,
   type MilkdownEditorHandle,
 } from '@/components/editor/milkdown-editor';
-import { charCount, wordCount } from '@/components/editor/text-metrics';
+import {
+  charCount,
+  resolveDocumentStatsCounts,
+  wordCount,
+  type TaggedDocumentCounts,
+} from '@/components/editor/text-metrics';
 import {
   subscribeLiveContentUpdates,
   type LiveContentSource,
@@ -1100,6 +1106,18 @@ function removeActiveLink(editor: Editor) {
   });
 }
 
+const subscribeNoop = () => () => {};
+
+function getIsMacSnapshot(): boolean {
+  return /Mac|iPhone|iPad|iPod/i.test(
+    navigator.platform || navigator.userAgent
+  );
+}
+
+function getIsMacServerSnapshot(): boolean {
+  return false;
+}
+
 const FormatToolbar = memo(function FormatToolbar({
   formattingState,
   onCommand,
@@ -1115,7 +1133,11 @@ const FormatToolbar = memo(function FormatToolbar({
   onInsertPageLink: () => void;
   openLinkPopoverNonce: number;
 }) {
-  const [isMac, setIsMac] = useState(false);
+  const isMac = useSyncExternalStore(
+    subscribeNoop,
+    getIsMacSnapshot,
+    getIsMacServerSnapshot
+  );
   const [blockMenuOpen, setBlockMenuOpen] = useState(false);
   const [tableMenuOpen, setTableMenuOpen] = useState(false);
   const [insertMenuOpen, setInsertMenuOpen] = useState(false);
@@ -1131,12 +1153,18 @@ const FormatToolbar = memo(function FormatToolbar({
   const activeBlockLabel = BLOCK_TYPE_LABELS[formattingState.blockType];
   const isEditingLink = formattingState.link;
   const selectedImage = formattingState.selectedImage;
-  const [imageAltDraft, setImageAltDraft] = useState(selectedImage?.alt ?? '');
+  const selectedImageAltKey = selectedImage
+    ? `${selectedImage.pos}:${selectedImage.alt}`
+    : null;
+  const [imageAltDraftState, setImageAltDraftState] = useState<{
+    key: string | null;
+    value: string;
+  } | null>(null);
+  const imageAltDraft =
+    imageAltDraftState?.key === selectedImageAltKey
+      ? imageAltDraftState.value
+      : (selectedImage?.alt ?? '');
   const skipNextAltBlurCommitRef = useRef(false);
-
-  useEffect(() => {
-    setImageAltDraft(selectedImage?.alt ?? '');
-  }, [selectedImage?.pos, selectedImage?.alt]);
 
   const runTableDelete = useCallback(
     (axis: 'row' | 'col') => {
@@ -1218,12 +1246,6 @@ const FormatToolbar = memo(function FormatToolbar({
     },
     [selectedImage, updateSelectedImage]
   );
-
-  useEffect(() => {
-    setIsMac(
-      /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent)
-    );
-  }, []);
 
   const tip = useCallback(
     (label: string, macShortcut?: string, winShortcut?: string) => {
@@ -2079,7 +2101,12 @@ const FormatToolbar = memo(function FormatToolbar({
               type="text"
               value={imageAltDraft}
               placeholder="Describe image"
-              onChange={(event) => setImageAltDraft(event.target.value)}
+              onChange={(event) =>
+                setImageAltDraftState({
+                  key: selectedImageAltKey,
+                  value: event.target.value,
+                })
+              }
               onBlur={() => {
                 if (skipNextAltBlurCommitRef.current) {
                   skipNextAltBlurCommitRef.current = false;
@@ -2102,7 +2129,7 @@ const FormatToolbar = memo(function FormatToolbar({
                 } else if (event.key === 'Escape') {
                   event.preventDefault();
                   skipNextAltBlurCommitRef.current = true;
-                  setImageAltDraft(selectedImage.alt);
+                  setImageAltDraftState(null);
                   onCommand((editor) => {
                     try {
                       editor.action((ctx) => ctx.get(editorViewCtx).focus());
@@ -2401,17 +2428,14 @@ const DocumentStats = memo(function DocumentStats({
   getText: () => string;
   debounceMs?: number;
 }) {
-  const [counts, setCounts] = useState(() => ({
-    words: wordCount(initialText),
-    chars: charCount(initialText),
-  }));
+  const [liveCounts, setLiveCounts] = useState<TaggedDocumentCounts | null>(
+    null
+  );
 
-  useEffect(() => {
-    setCounts({
-      words: wordCount(initialText),
-      chars: charCount(initialText),
-    });
-  }, [initialText]);
+  const counts = useMemo(
+    () => resolveDocumentStatsCounts(initialText, liveCounts),
+    [liveCounts, initialText]
+  );
 
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | null = null;
@@ -2422,10 +2446,17 @@ const DocumentStats = memo(function DocumentStats({
         const text = getText();
         const nextWords = wordCount(text);
         const nextChars = charCount(text);
-        setCounts((prev) =>
-          prev.words === nextWords && prev.chars === nextChars
+        setLiveCounts((prev) =>
+          prev &&
+          prev.sourceInitialText === initialText &&
+          prev.words === nextWords &&
+          prev.chars === nextChars
             ? prev
-            : { words: nextWords, chars: nextChars }
+            : {
+                sourceInitialText: initialText,
+                words: nextWords,
+                chars: nextChars,
+              }
         );
       }, debounceMs);
     });
@@ -2433,7 +2464,7 @@ const DocumentStats = memo(function DocumentStats({
       unsubscribe();
       if (timer !== null) clearTimeout(timer);
     };
-  }, [subscribe, getText, debounceMs]);
+  }, [subscribe, getText, debounceMs, initialText]);
 
   return (
     <>
