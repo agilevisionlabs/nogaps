@@ -1,7 +1,7 @@
 import { and, eq, isNull, sql } from 'drizzle-orm';
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
-import { pages } from '@nogaps/db';
+import { pages, PAGE_METADATA_COLUMNS } from '@nogaps/db';
 import { stripMarkdownForExcerpt } from '@nogaps/markdown';
 
 import {
@@ -10,6 +10,7 @@ import {
   requireSpaceAccess,
 } from '@/server/access';
 import { notifyCollabDocReset } from '@/server/collab-reset';
+import { resolveUniquePageFilePath } from '@/server/page-slug';
 import { revalidatePublishedSlugsForPage } from '@/server/published-revalidation';
 import { applyPagePatches } from '../patch';
 import {
@@ -219,21 +220,11 @@ export function registerPageTools(server: McpServer) {
             }
 
             const baseSlug = slugifyTitle(title);
-            let filePath = `${space.gitPath}/${baseSlug}.md`;
-            const existingRows = await db
-              .select({ filePath: pages.filePath })
-              .from(pages)
-              .where(eq(pages.workspaceId, workspaceId));
-            const existingPaths = new Set(existingRows.map((r) => r.filePath));
-            if (existingPaths.has(filePath)) {
-              let counter = 2;
-              while (
-                existingPaths.has(`${space.gitPath}/${baseSlug}-${counter}.md`)
-              ) {
-                counter++;
-              }
-              filePath = `${space.gitPath}/${baseSlug}-${counter}.md`;
-            }
+            const filePath = await resolveUniquePageFilePath(db, {
+              workspaceId,
+              directory: space.gitPath,
+              baseSlug,
+            });
 
             return { ok: true as const, filePath, workspace };
           });
@@ -273,7 +264,7 @@ export function registerPageTools(server: McpServer) {
                 contentTsv: sql`to_tsvector('english', ${title} || ' ' || ${content})`,
                 contentPlain: stripMarkdownForExcerpt(content),
               })
-              .returning();
+              .returning(PAGE_METADATA_COLUMNS);
             return row;
           });
 
@@ -383,7 +374,7 @@ export function registerPageTools(server: McpServer) {
                 contentPlain: stripMarkdownForExcerpt(newContent),
               })
               .where(and(eq(pages.id, id), eq(pages.workspaceId, workspaceId)))
-              .returning();
+              .returning(PAGE_METADATA_COLUMNS);
             return row;
           });
 
@@ -520,7 +511,7 @@ export function registerPageTools(server: McpServer) {
                 contentPlain: stripMarkdownForExcerpt(patched.content),
               })
               .where(and(eq(pages.id, id), eq(pages.workspaceId, workspaceId)))
-              .returning();
+              .returning(PAGE_METADATA_COLUMNS);
             return row;
           });
 

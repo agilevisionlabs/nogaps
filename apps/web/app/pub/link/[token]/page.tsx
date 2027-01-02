@@ -9,6 +9,7 @@ import { PublicStatusScreen } from '@/components/public/public-status-screen';
 import { ShareLinkClient } from './share-link-client';
 
 import '@/components/editor/editor-styles.css';
+import '@/components/published/published-styles.css';
 
 type Params = Promise<{ token: string }>;
 
@@ -88,8 +89,12 @@ export default async function ShareLinkPage({ params }: { params: Params }) {
           ? {
               title: result.title,
               html: result.html,
+              headings: result.headings,
+              readingTimeMinutes: result.readingTimeMinutes,
               workspaceName: result.workspaceName,
               allowIndexing: result.allowIndexing,
+              updatedAt: result.updatedAt,
+              authors: result.authors,
             }
           : null
       }

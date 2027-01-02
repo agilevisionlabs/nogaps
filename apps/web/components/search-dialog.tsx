@@ -866,7 +866,7 @@ export function SearchDialog({
                   activeIndex === viewAllIndex
                     ? {
                         backgroundColor: 'var(--accent-light)',
-                        color: 'var(--accent)',
+                        color: 'var(--accent-text)',
                       }
                     : { color: 'var(--text-secondary)' }
                 }
@@ -876,7 +876,7 @@ export function SearchDialog({
                   style={{
                     color:
                       activeIndex === viewAllIndex
-                        ? 'var(--accent)'
+                        ? 'var(--accent-text)'
                         : 'var(--text-tertiary)',
                   }}
                 />
@@ -887,7 +887,7 @@ export function SearchDialog({
                     style={{
                       color:
                         activeIndex === viewAllIndex
-                          ? 'var(--accent)'
+                          ? 'var(--accent-text)'
                           : 'var(--text-primary)',
                     }}
                   >
@@ -899,7 +899,7 @@ export function SearchDialog({
                   style={{
                     color:
                       activeIndex === viewAllIndex
-                        ? 'var(--accent)'
+                        ? 'var(--accent-text)'
                         : 'var(--text-tertiary)',
                   }}
                 />

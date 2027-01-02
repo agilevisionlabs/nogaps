@@ -1,18 +1,48 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import {
+  createContext,
+  createElement,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 import { usePathname } from 'next/navigation';
 import Link from 'next/link';
 import * as Dialog from '@radix-ui/react-dialog';
 import { Menu, X } from 'lucide-react';
 import { Sidebar } from '@/components/sidebar';
 import {
+  MOBILE_NAV_DRAWER_ID,
   openMobileNav,
   closeMobileNav,
+  consumeMobileNavTrigger,
   subscribeMobileNav,
   subscribeCustomMobileHeader,
+  bindMobileNavDesktopClose,
 } from '@/lib/mobile-nav';
 import type { SidebarWorkspaceSummary } from '@/server/sidebar-bootstrap';
+
+const WorkspaceContext = createContext<SidebarWorkspaceSummary | null>(null);
+
+export function WorkspaceProvider({
+  value,
+  children,
+}: {
+  value: SidebarWorkspaceSummary;
+  children: React.ReactNode;
+}) {
+  return createElement(WorkspaceContext.Provider, { value }, children);
+}
+
+export function useWorkspace(): SidebarWorkspaceSummary {
+  const ctx = useContext(WorkspaceContext);
+  if (!ctx) {
+    throw new Error('useWorkspace must be used within WorkspaceShell');
+  }
+  return ctx;
+}
 
 export function WorkspaceShell({
   workspaceSlug,
@@ -26,50 +56,42 @@ export function WorkspaceShell({
   const pathname = usePathname();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [hasCustomMobileHeader, setHasCustomMobileHeader] = useState(false);
-  const defaultTriggerRef = useRef<HTMLButtonElement>(null);
+  const mobileOpenRef = useRef(false);
+  const prevPathnameRef = useRef(pathname);
+  const suppressCloseFocusRestoreRef = useRef(false);
 
   useEffect(() => {
-    const unsubNav = subscribeMobileNav(setMobileOpen);
+    const unsubNav = subscribeMobileNav((open) => {
+      mobileOpenRef.current = open;
+      if (open) {
+        suppressCloseFocusRestoreRef.current = false;
+      }
+      setMobileOpen(open);
+    });
     const unsubHeader = subscribeCustomMobileHeader(setHasCustomMobileHeader);
+    const unsubDesktopClose = bindMobileNavDesktopClose(() => {
+      suppressCloseFocusRestoreRef.current = true;
+    });
     return () => {
       unsubNav();
       unsubHeader();
+      unsubDesktopClose();
     };
   }, []);
 
-  // Auto-close mobile drawer on route change
+  // Auto-close mobile drawer on route change without restoring focus to the old trigger
   useEffect(() => {
-    closeMobileNav();
-  }, [pathname]);
-
-  // Close mobile drawer when viewport widens to desktop (>=768px)
-  useEffect(() => {
-    if (!mobileOpen) return;
-    const mq = window.matchMedia('(min-width: 768px)');
-    if (mq.matches) {
-      closeMobileNav();
-      return;
-    }
-    const handleChange = (e: MediaQueryListEvent) => {
-      if (e.matches) {
+    if (prevPathnameRef.current !== pathname) {
+      prevPathnameRef.current = pathname;
+      if (mobileOpenRef.current) {
+        suppressCloseFocusRestoreRef.current = true;
         closeMobileNav();
       }
-    };
-    mq.addEventListener('change', handleChange);
-    return () => mq.removeEventListener('change', handleChange);
-  }, [mobileOpen]);
+    }
+  }, [pathname]);
 
   return (
-    <Dialog.Root
-      open={mobileOpen}
-      onOpenChange={(open) => {
-        if (open) {
-          openMobileNav();
-        } else {
-          closeMobileNav();
-        }
-      }}
-    >
+    <WorkspaceProvider value={workspace}>
       <div className="flex h-screen min-w-0 overflow-hidden">
         {/* Desktop sidebar (>=768px) */}
         <div className="hidden md:flex h-full shrink-0">
@@ -77,45 +99,62 @@ export function WorkspaceShell({
         </div>
 
         {/* Mobile slide-over drawer (<768px) */}
-        <Dialog.Portal>
-          <Dialog.Overlay className="fixed inset-0 z-30 bg-black/40 md:hidden" />
-          <Dialog.Content
-            aria-describedby={undefined}
-            onCloseAutoFocus={(event) => {
-              event.preventDefault();
-              const trigger =
-                defaultTriggerRef.current ??
-                document.querySelector<HTMLElement>(
-                  'button[aria-label="Open navigation"]'
-                );
-              trigger?.focus();
-            }}
-            className="fixed inset-y-0 left-0 z-40 flex w-[260px] max-w-[85vw] outline-none md:hidden"
-            style={{ background: 'var(--bg-secondary)' }}
-          >
-            <Dialog.Title className="sr-only">
-              Workspace navigation
-            </Dialog.Title>
-            <Sidebar
-              initialWorkspace={workspace}
-              forceExpanded
-              renderSearchDialog={false}
-            />
-            <Dialog.Close asChild>
-              <button
-                type="button"
-                aria-label="Close navigation"
-                className="absolute right-2 top-3 flex h-7 w-7 items-center justify-center rounded-md"
-                style={{
-                  color: 'var(--text-tertiary)',
-                  background: 'transparent',
-                }}
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </Dialog.Close>
-          </Dialog.Content>
-        </Dialog.Portal>
+        <Dialog.Root
+          open={mobileOpen}
+          onOpenChange={(open) => {
+            if (open) {
+              openMobileNav();
+            } else {
+              closeMobileNav();
+            }
+          }}
+        >
+          <Dialog.Portal>
+            <Dialog.Overlay className="fixed inset-0 z-30 bg-black/40 md:hidden" />
+            <Dialog.Content
+              id={MOBILE_NAV_DRAWER_ID}
+              className="fixed inset-y-0 left-0 z-40 flex w-[260px] max-w-[85vw] md:hidden"
+              style={{ background: 'var(--bg-secondary)' }}
+              onCloseAutoFocus={(event) => {
+                const trigger = consumeMobileNavTrigger();
+                if (suppressCloseFocusRestoreRef.current) {
+                  suppressCloseFocusRestoreRef.current = false;
+                  event.preventDefault();
+                  return;
+                }
+                if (trigger && trigger.isConnected) {
+                  event.preventDefault();
+                  trigger.focus();
+                }
+              }}
+            >
+              <Dialog.Title className="sr-only">
+                Workspace navigation
+              </Dialog.Title>
+              <Dialog.Description className="sr-only">
+                Browse workspace spaces and pages
+              </Dialog.Description>
+              <Sidebar
+                initialWorkspace={workspace}
+                forceExpanded
+                renderSearchDialog={false}
+              />
+              <Dialog.Close asChild>
+                <button
+                  type="button"
+                  aria-label="Close navigation"
+                  className="absolute right-2 top-3 flex h-7 w-7 items-center justify-center rounded-md"
+                  style={{
+                    color: 'var(--text-tertiary)',
+                    background: 'transparent',
+                  }}
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </Dialog.Close>
+            </Dialog.Content>
+          </Dialog.Portal>
+        </Dialog.Root>
 
         {/* Main content column */}
         <div className="flex flex-1 min-w-0 flex-col overflow-hidden bg-[var(--bg-primary)]">
@@ -127,20 +166,20 @@ export function WorkspaceShell({
                 background: 'var(--bg-primary)',
               }}
             >
-              <Dialog.Trigger asChild>
-                <button
-                  ref={defaultTriggerRef}
-                  type="button"
-                  aria-label="Open navigation"
-                  className="flex h-8 w-8 items-center justify-center rounded-md"
-                  style={{
-                    color: 'var(--text-secondary)',
-                    background: 'transparent',
-                  }}
-                >
-                  <Menu className="h-4 w-4" />
-                </button>
-              </Dialog.Trigger>
+              <button
+                type="button"
+                aria-label="Open navigation"
+                aria-expanded={mobileOpen}
+                aria-controls={MOBILE_NAV_DRAWER_ID}
+                onClick={(e) => openMobileNav(e.currentTarget)}
+                className="flex h-8 w-8 items-center justify-center rounded-md"
+                style={{
+                  color: 'var(--text-secondary)',
+                  background: 'transparent',
+                }}
+              >
+                <Menu className="h-4 w-4" />
+              </button>
               <Link
                 href={`/${workspaceSlug}`}
                 className="flex min-w-0 items-center gap-2 text-sm font-medium"
@@ -163,6 +202,6 @@ export function WorkspaceShell({
           </main>
         </div>
       </div>
-    </Dialog.Root>
+    </WorkspaceProvider>
   );
 }
