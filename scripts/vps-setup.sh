@@ -61,7 +61,7 @@ INTEGRATION_ENCRYPTION_KEY=${ENC_KEY_VAL}
 
 # Email transport: console | smtp | ses
 EMAIL_PROVIDER=console
-AUTH_EMAIL_FROM=NoGaps <login@nogaps.local>
+AUTH_EMAIL_FROM=NoGaps <login@nogaps.app>
 SMTP_URL=
 SMTP_HOST=
 SMTP_PORT=587
