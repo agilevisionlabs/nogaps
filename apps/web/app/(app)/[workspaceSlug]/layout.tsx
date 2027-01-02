@@ -47,7 +47,9 @@ export default async function WorkspaceLayout({
     id: authorized.workspace.id,
     name: authorized.workspace.name,
     slug: authorized.workspace.slug,
+    storageBackend: authorized.workspace.storageBackend,
     role: authorized.role,
+    currentUserId: userId,
     currentUser: {
       id: userId,
       name: session.user?.name ?? null,

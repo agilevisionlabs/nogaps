@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {
   DEFAULT_EDITOR_FORMATTING_STATE,
   areFormattingStatesEqual,
+  findTableCellSelection,
   readEditorFormattingState,
   type EditorFormattingState,
 } from '../../apps/web/components/editor/formatting-state';
@@ -42,9 +43,12 @@ function makeMarkType(name: string): MockMarkType {
 
 function createMockEditorState(options: {
   ancestors?: MockNode[];
+  ancestorIndices?: number[];
   empty?: boolean;
   from?: number;
   to?: number;
+  pos?: number;
+  selectionNode?: MockNode;
   cursorMarks?: MockMarkInput[];
   storedMarks?: MockMarkInput[] | null;
   rangeMarks?: MockMarkInput[];
@@ -62,6 +66,7 @@ function createMockEditorState(options: {
   }
 
   const ancestors = options.ancestors ?? [{ type: { name: 'paragraph' } }];
+  const ancestorIndices = options.ancestorIndices ?? [];
   const cursorMarks = (options.cursorMarks ?? []).map(toMockMark);
   const storedMarks =
     options.storedMarks === undefined || options.storedMarks === null
@@ -77,11 +82,16 @@ function createMockEditorState(options: {
       empty: options.empty ?? true,
       from: options.from ?? 1,
       to: options.to ?? (options.empty === false ? 5 : 1),
+      node: options.selectionNode,
       $from: {
+        pos: options.pos ?? options.from ?? 1,
         depth: ancestors.length,
         node(depth: number) {
           // ProseMirror depth 1 is outermost, depth === ancestors.length is innermost
           return ancestors[depth - 1];
+        },
+        index(depth: number) {
+          return ancestorIndices[depth] ?? 0;
         },
         marks() {
           return cursorMarks;
@@ -256,6 +266,7 @@ describe('editor formatting-state helpers', () => {
       false
     );
     assert.equal(areFormattingStatesEqual(a, { ...b, blockType: 'h1' }), false);
+    assert.equal(areFormattingStatesEqual(a, { ...b, blockType: 'h2' }), false);
     assert.equal(
       areFormattingStatesEqual(a, { ...b, inline_code: true }),
       false
@@ -264,5 +275,118 @@ describe('editor formatting-state helpers', () => {
       areFormattingStatesEqual(a, { ...b, linkHref: './runbook.md' }),
       false
     );
+    assert.equal(areFormattingStatesEqual(a, { ...b, inTable: true }), false);
+    assert.equal(
+      areFormattingStatesEqual(a, {
+        ...b,
+        selectedImage: {
+          pos: 10,
+          size: 'medium',
+          align: 'center',
+          alt: 'Architecture diagram',
+        },
+      }),
+      false
+    );
+    assert.equal(
+      areFormattingStatesEqual(
+        {
+          ...a,
+          selectedImage: {
+            pos: 10,
+            size: 'medium',
+            align: 'center',
+            alt: 'Diagram',
+          },
+        },
+        {
+          ...b,
+          selectedImage: {
+            pos: 10,
+            size: 'medium',
+            align: 'center',
+            alt: 'Diagram',
+          },
+        }
+      ),
+      true
+    );
+  });
+
+  it('detects table cell and table header context and extracts cell coordinates', () => {
+    const bodyCellState = createMockEditorState({
+      ancestors: [
+        { type: { name: 'table' } },
+        { type: { name: 'table_row' } },
+        { type: { name: 'table_cell' } },
+        { type: { name: 'paragraph' } },
+      ],
+      ancestorIndices: [0, 2, 1],
+      pos: 24,
+    });
+    assert.equal(readEditorFormattingState(bodyCellState).inTable, true);
+    assert.deepEqual(findTableCellSelection(bodyCellState), {
+      rowIndex: 2,
+      colIndex: 1,
+      pos: 24,
+    });
+
+    const headerCellState = createMockEditorState({
+      ancestors: [
+        { type: { name: 'table' } },
+        { type: { name: 'table_header_row' } },
+        { type: { name: 'table_header' } },
+        { type: { name: 'paragraph' } },
+      ],
+      ancestorIndices: [0, 0, 2],
+      pos: 12,
+    });
+    assert.equal(readEditorFormattingState(headerCellState).inTable, true);
+    assert.deepEqual(findTableCellSelection(headerCellState), {
+      rowIndex: 0,
+      colIndex: 2,
+      pos: 12,
+    });
+
+    const outsideTableState = createMockEditorState({});
+    assert.equal(readEditorFormattingState(outsideTableState).inTable, false);
+    assert.equal(findTableCellSelection(outsideTableState), null);
+  });
+
+  it('detects selected image node position, presentation metadata, and alt text', () => {
+    const imageState = createMockEditorState({
+      from: 42,
+      selectionNode: {
+        type: { name: 'image' },
+        attrs: {
+          alt: 'System architecture',
+          title: 'nogaps:size=medium;align=center|Caption',
+        },
+      },
+    });
+    const result = readEditorFormattingState(imageState);
+    assert.deepEqual(result.selectedImage, {
+      pos: 42,
+      size: 'medium',
+      align: 'center',
+      alt: 'System architecture',
+    });
+
+    const plainImageState = createMockEditorState({
+      from: 15,
+      selectionNode: {
+        type: { name: 'image' },
+        attrs: {
+          alt: '',
+          title: '',
+        },
+      },
+    });
+    assert.deepEqual(readEditorFormattingState(plainImageState).selectedImage, {
+      pos: 15,
+      size: 'medium',
+      align: 'center',
+      alt: '',
+    });
   });
 });
