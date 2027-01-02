@@ -475,9 +475,9 @@
   color: white;
   border: 2px solid var(--editor-bg, #fff);
   border-radius: 50%;
-  width: 20px;
-  height: 20px;
-  font-size: 14px;
+  width: 24px;
+  height: 24px;
+  font-size: 15px;
   line-height: 1;
   cursor: pointer;
   font-family: inherit;
@@ -496,6 +496,11 @@
 .milkdown-table-add-handle:hover {
   background: rgb(79, 82, 221);
   transform: scale(1.08);
+}
+
+.milkdown-table-add-handle:focus-visible {
+  outline: 2px solid var(--border-info, rgb(99, 102, 241));
+  outline-offset: 2px;
 }
 
 /* Divider highlight shown alongside the "+" handle */
@@ -519,9 +524,9 @@
   color: var(--editor-text-tertiary, rgba(0, 0, 0, 0.55));
   border: 1px solid var(--editor-border);
   border-radius: 4px;
-  width: 20px;
-  height: 20px;
-  font-size: 12px;
+  width: 24px;
+  height: 24px;
+  font-size: 13px;
   line-height: 1;
   cursor: pointer;
   font-family: inherit;
@@ -546,6 +551,13 @@
   background: rgb(99, 102, 241);
   color: white;
   border-color: rgb(99, 102, 241);
+}
+
+.milkdown-table-row-handle:focus-visible,
+.milkdown-table-col-handle:focus-visible {
+  opacity: 1;
+  outline: 2px solid var(--border-info, rgb(99, 102, 241));
+  outline-offset: 2px;
 }
 
 .milkdown-table-menu-popup {
@@ -574,6 +586,12 @@
 
 .milkdown-table-menu-item:hover {
   background: var(--editor-muted);
+}
+
+.milkdown-table-menu-item:focus-visible {
+  background: var(--editor-muted);
+  outline: 2px solid var(--border-info, rgb(99, 102, 241));
+  outline-offset: -2px;
 }
 
 .milkdown-table-menu-item-danger {
@@ -873,8 +891,10 @@
 
 .milkdown-image-toolbar-panel {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+  max-width: calc(100vw - 24px);
   padding: 8px;
   border-radius: calc(var(--radius-md) + 2px);
   border: 0.5px solid var(--border-mid);
@@ -913,6 +933,40 @@
 .milkdown-image-toolbar-button[data-active='true'] {
   background: var(--bg-secondary);
   color: var(--text-primary);
+}
+
+.milkdown-image-toolbar-button:focus-visible {
+  outline: 2px solid var(--border-info, rgb(99, 102, 241));
+  outline-offset: 2px;
+}
+
+.milkdown-image-toolbar-alt {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.milkdown-image-toolbar-alt-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.milkdown-image-toolbar-alt-input {
+  width: 168px;
+  padding: 5px 8px;
+  border: 1px solid var(--border-mid);
+  border-radius: var(--radius-sm);
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-family: inherit;
+}
+
+.milkdown-image-toolbar-alt-input:focus-visible {
+  outline: 2px solid var(--border-info, rgb(99, 102, 241));
+  outline-offset: 1px;
 }
 
 /* ── Read-only state ──────────────────────────────────────── */

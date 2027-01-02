@@ -27,9 +27,17 @@ import { charCount, wordCount } from '@/components/editor/text-metrics';
 import {
   DEFAULT_EDITOR_FORMATTING_STATE,
   areFormattingStatesEqual,
+  findTableCellSelection,
   type ActiveBlockType,
   type EditorFormattingState,
 } from '@/components/editor/formatting-state';
+import {
+  buildMarkdownImageTitle,
+  DEFAULT_MARKDOWN_IMAGE_PRESENTATION,
+  parseMarkdownImageTitle,
+  type MarkdownImageAlignment,
+  type MarkdownImageSize,
+} from '@nogaps/markdown/src/image-presentation';
 import type {
   CollabConnectionStatus,
   CollabPeer,
@@ -75,8 +83,18 @@ import {
   toggleLinkCommand,
   turnIntoTextCommand,
 } from '@milkdown/preset-commonmark';
-import { toggleStrikethroughCommand } from '@milkdown/preset-gfm';
+import {
+  addColAfterCommand,
+  addColBeforeCommand,
+  addRowAfterCommand,
+  addRowBeforeCommand,
+  deleteSelectedCellsCommand,
+  selectColCommand,
+  selectRowCommand,
+  toggleStrikethroughCommand,
+} from '@milkdown/preset-gfm';
 import { lift } from '@milkdown/prose/commands';
+import { NodeSelection } from '@milkdown/prose/state';
 
 async function copyTextToClipboard(text: string): Promise<boolean> {
   try {
@@ -896,8 +914,8 @@ function FmtBtn({
       }}
       className={
         active
-          ? 'hover:opacity-90'
-          : 'hover:bg-[var(--bg-secondary)] hover:!text-[var(--text-primary)]'
+          ? 'hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--border-info)]'
+          : 'hover:bg-[var(--bg-secondary)] hover:!text-[var(--text-primary)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--border-info)]'
       }
     >
       {children}
@@ -934,6 +952,24 @@ const BLOCK_TYPE_ITEMS: Array<{
   },
 ];
 
+const TOOLBAR_IMAGE_SIZE_OPTIONS: Array<{
+  label: string;
+  value: MarkdownImageSize;
+}> = [
+  { label: 'Small', value: 'small' },
+  { label: 'Medium', value: 'medium' },
+  { label: 'Large', value: 'large' },
+];
+
+const TOOLBAR_IMAGE_ALIGNMENT_OPTIONS: Array<{
+  label: string;
+  value: MarkdownImageAlignment;
+}> = [
+  { label: 'Left', value: 'left' },
+  { label: 'Center', value: 'center' },
+  { label: 'Right', value: 'right' },
+];
+
 const FormatToolbar = memo(function FormatToolbar({
   formattingState,
   onCommand,
@@ -942,13 +978,85 @@ const FormatToolbar = memo(function FormatToolbar({
   onCommand: (fn: (editor: Editor) => void) => void;
 }) {
   const [blockMenuOpen, setBlockMenuOpen] = useState(false);
+  const [tableMenuOpen, setTableMenuOpen] = useState(false);
   const [linkPopoverOpen, setLinkPopoverOpen] = useState(false);
   const [linkUrl, setLinkUrl] = useState('');
   const [linkError, setLinkError] = useState<string | null>(null);
   const restoreEditorFocusRef = useRef(false);
+  const restoreTableFocusRef = useRef(false);
   const linkPopoverRef = useRef<HTMLDivElement | null>(null);
   const linkInputRef = useRef<HTMLInputElement | null>(null);
+  const imageAltInputId = useId();
   const activeBlockLabel = BLOCK_TYPE_LABELS[formattingState.blockType];
+  const selectedImage = formattingState.selectedImage;
+
+  const runTableDelete = useCallback(
+    (axis: 'row' | 'col') => {
+      onCommand((editor) => {
+        editor.action((ctx) => {
+          const view = ctx.get(editorViewCtx);
+          const commands = ctx.get(commandsCtx);
+          const cellInfo = findTableCellSelection(view.state);
+          if (!cellInfo) return;
+          if (axis === 'row') {
+            commands.call(selectRowCommand.key, {
+              index: cellInfo.rowIndex,
+              pos: cellInfo.pos,
+            });
+          } else {
+            commands.call(selectColCommand.key, {
+              index: cellInfo.colIndex,
+              pos: cellInfo.pos,
+            });
+          }
+          commands.call(deleteSelectedCellsCommand.key);
+          view.focus();
+        });
+      });
+    },
+    [onCommand]
+  );
+
+  const updateSelectedImage = useCallback(
+    (updates: {
+      size?: MarkdownImageSize;
+      align?: MarkdownImageAlignment;
+      alt?: string;
+    }) => {
+      if (!selectedImage) return;
+      const targetPos = selectedImage.pos;
+      onCommand((editor) => {
+        editor.action((ctx) => {
+          const view = ctx.get(editorViewCtx);
+          const node = view.state.doc.nodeAt(targetPos);
+          if (!node || node.type.name !== 'image') return;
+
+          const nextAttrs = { ...node.attrs };
+          if (updates.size !== undefined || updates.align !== undefined) {
+            const parsed = parseMarkdownImageTitle(node.attrs.title);
+            const currentPresentation =
+              parsed.presentation ?? DEFAULT_MARKDOWN_IMAGE_PRESENTATION;
+            nextAttrs.title = buildMarkdownImageTitle(parsed.title, {
+              size: updates.size ?? currentPresentation.size,
+              align: updates.align ?? currentPresentation.align,
+            });
+          }
+          if (updates.alt !== undefined) {
+            nextAttrs.alt = updates.alt;
+          }
+
+          const tr = view.state.tr.setNodeMarkup(
+            targetPos,
+            undefined,
+            nextAttrs
+          );
+          tr.setSelection(NodeSelection.create(tr.doc, targetPos));
+          view.dispatch(tr);
+        });
+      });
+    },
+    [onCommand, selectedImage]
+  );
 
   useEffect(() => {
     if (!linkPopoverOpen) return;
@@ -1003,6 +1111,7 @@ const FormatToolbar = memo(function FormatToolbar({
       className="md:sticky md:top-[82px]"
       role="toolbar"
       aria-label="Formatting toolbar"
+      data-editor-toolbar="true"
     >
       {/* Block type dropdown */}
       <DropdownMenu.Root open={blockMenuOpen} onOpenChange={setBlockMenuOpen}>
@@ -1281,6 +1390,288 @@ const FormatToolbar = memo(function FormatToolbar({
           </form>
         )}
       </div>
+
+      {formattingState.inTable && (
+        <>
+          <FmtSep />
+          <DropdownMenu.Root
+            open={tableMenuOpen}
+            onOpenChange={setTableMenuOpen}
+          >
+            <DropdownMenu.Trigger asChild>
+              <button
+                type="button"
+                aria-label="Table options"
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 5,
+                  background: 'var(--bg-secondary)',
+                  border: 'none',
+                  fontSize: 13,
+                  fontWeight: 500,
+                  color: 'var(--text-primary)',
+                  padding: '4px 8px',
+                  borderRadius: 5,
+                  cursor: 'pointer',
+                  whiteSpace: 'nowrap',
+                  transition: 'background 120ms',
+                }}
+                className="hover:bg-[var(--bg-tertiary)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--border-info)]"
+              >
+                <span>Table</span>
+                <ChevronDown
+                  aria-hidden="true"
+                  style={{
+                    width: 14,
+                    height: 14,
+                    color: 'var(--text-secondary)',
+                    flexShrink: 0,
+                  }}
+                />
+              </button>
+            </DropdownMenu.Trigger>
+
+            <DropdownMenu.Portal>
+              <DropdownMenu.Content
+                align="start"
+                sideOffset={4}
+                onCloseAutoFocus={(event) => {
+                  if (restoreTableFocusRef.current) {
+                    restoreTableFocusRef.current = false;
+                    event.preventDefault();
+                    onCommand((editor) => {
+                      try {
+                        editor.action((ctx) => ctx.get(editorViewCtx).focus());
+                      } catch {
+                        // Ignore
+                      }
+                    });
+                  }
+                }}
+                style={{
+                  minWidth: 176,
+                  background: 'var(--bg-primary)',
+                  border: '0.5px solid var(--border-mid)',
+                  borderRadius: 'var(--radius-lg)',
+                  boxShadow:
+                    '0 4px 12px rgba(0, 0, 0, 0.08), 0 1px 3px rgba(0, 0, 0, 0.04)',
+                  padding: 4,
+                  zIndex: 50,
+                }}
+              >
+                <DropdownMenu.Item
+                  onSelect={() => {
+                    restoreTableFocusRef.current = true;
+                    onCommand((editor) => callCmd(editor, addRowBeforeCommand));
+                  }}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    fontSize: 13,
+                    padding: '6px 10px',
+                    color: 'var(--text-secondary)',
+                    borderRadius: 'var(--radius-sm)',
+                    cursor: 'pointer',
+                    outline: 'none',
+                  }}
+                  className="data-[highlighted]:bg-[var(--bg-secondary)] data-[highlighted]:text-[var(--text-primary)]"
+                >
+                  Insert row above
+                </DropdownMenu.Item>
+                <DropdownMenu.Item
+                  onSelect={() => {
+                    restoreTableFocusRef.current = true;
+                    onCommand((editor) => callCmd(editor, addRowAfterCommand));
+                  }}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    fontSize: 13,
+                    padding: '6px 10px',
+                    color: 'var(--text-secondary)',
+                    borderRadius: 'var(--radius-sm)',
+                    cursor: 'pointer',
+                    outline: 'none',
+                  }}
+                  className="data-[highlighted]:bg-[var(--bg-secondary)] data-[highlighted]:text-[var(--text-primary)]"
+                >
+                  Insert row below
+                </DropdownMenu.Item>
+                <DropdownMenu.Item
+                  onSelect={() => {
+                    restoreTableFocusRef.current = true;
+                    onCommand((editor) => callCmd(editor, addColBeforeCommand));
+                  }}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    fontSize: 13,
+                    padding: '6px 10px',
+                    color: 'var(--text-secondary)',
+                    borderRadius: 'var(--radius-sm)',
+                    cursor: 'pointer',
+                    outline: 'none',
+                  }}
+                  className="data-[highlighted]:bg-[var(--bg-secondary)] data-[highlighted]:text-[var(--text-primary)]"
+                >
+                  Insert column left
+                </DropdownMenu.Item>
+                <DropdownMenu.Item
+                  onSelect={() => {
+                    restoreTableFocusRef.current = true;
+                    onCommand((editor) => callCmd(editor, addColAfterCommand));
+                  }}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    fontSize: 13,
+                    padding: '6px 10px',
+                    color: 'var(--text-secondary)',
+                    borderRadius: 'var(--radius-sm)',
+                    cursor: 'pointer',
+                    outline: 'none',
+                  }}
+                  className="data-[highlighted]:bg-[var(--bg-secondary)] data-[highlighted]:text-[var(--text-primary)]"
+                >
+                  Insert column right
+                </DropdownMenu.Item>
+                <DropdownMenu.Separator
+                  style={{
+                    height: 1,
+                    background: 'var(--border-weak)',
+                    margin: '4px 0',
+                  }}
+                />
+                <DropdownMenu.Item
+                  onSelect={() => {
+                    restoreTableFocusRef.current = true;
+                    runTableDelete('row');
+                  }}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    fontSize: 13,
+                    padding: '6px 10px',
+                    color: 'var(--danger-text)',
+                    borderRadius: 'var(--radius-sm)',
+                    cursor: 'pointer',
+                    outline: 'none',
+                  }}
+                  className="data-[highlighted]:bg-[var(--danger-bg-subtle)]"
+                >
+                  Delete row
+                </DropdownMenu.Item>
+                <DropdownMenu.Item
+                  onSelect={() => {
+                    restoreTableFocusRef.current = true;
+                    runTableDelete('col');
+                  }}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    fontSize: 13,
+                    padding: '6px 10px',
+                    color: 'var(--danger-text)',
+                    borderRadius: 'var(--radius-sm)',
+                    cursor: 'pointer',
+                    outline: 'none',
+                  }}
+                  className="data-[highlighted]:bg-[var(--danger-bg-subtle)]"
+                >
+                  Delete column
+                </DropdownMenu.Item>
+              </DropdownMenu.Content>
+            </DropdownMenu.Portal>
+          </DropdownMenu.Root>
+        </>
+      )}
+
+      {selectedImage && (
+        <>
+          <FmtSep />
+          <div
+            role="group"
+            aria-label="Image size"
+            className="inline-flex items-center gap-0.5"
+          >
+            {TOOLBAR_IMAGE_SIZE_OPTIONS.map((option) => (
+              <FmtBtn
+                key={option.value}
+                title={`Image size: ${option.label}`}
+                ariaLabel={`Image size ${option.label}`}
+                active={selectedImage.size === option.value}
+                style={{ fontSize: 12, padding: '4px 8px' }}
+                onClick={() => updateSelectedImage({ size: option.value })}
+              >
+                {option.label}
+              </FmtBtn>
+            ))}
+          </div>
+
+          <FmtSep />
+          <div
+            role="group"
+            aria-label="Image alignment"
+            className="inline-flex items-center gap-0.5"
+          >
+            {TOOLBAR_IMAGE_ALIGNMENT_OPTIONS.map((option) => (
+              <FmtBtn
+                key={option.value}
+                title={`Image alignment: ${option.label}`}
+                ariaLabel={`Image alignment ${option.label}`}
+                active={selectedImage.align === option.value}
+                style={{ fontSize: 12, padding: '4px 8px' }}
+                onClick={() => updateSelectedImage({ align: option.value })}
+              >
+                {option.label}
+              </FmtBtn>
+            ))}
+          </div>
+
+          <FmtSep />
+          <div className="inline-flex items-center gap-1.5">
+            <label
+              htmlFor={imageAltInputId}
+              style={{
+                fontSize: 12,
+                fontWeight: 500,
+                color: 'var(--text-secondary)',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              Alt text
+            </label>
+            <input
+              id={imageAltInputId}
+              type="text"
+              value={selectedImage.alt}
+              placeholder="Describe image"
+              onChange={(event) =>
+                updateSelectedImage({ alt: event.target.value })
+              }
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' || event.key === 'Escape') {
+                  event.preventDefault();
+                  onCommand((editor) => {
+                    try {
+                      editor.action((ctx) => ctx.get(editorViewCtx).focus());
+                    } catch {
+                      // Ignore
+                    }
+                  });
+                }
+              }}
+              className="w-40 rounded border px-2 py-1 text-xs focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--border-info)]"
+              style={{
+                borderColor: 'var(--border-mid)',
+                backgroundColor: 'var(--bg-primary)',
+                color: 'var(--text-primary)',
+              }}
+            />
+          </div>
+        </>
+      )}
 
       {/* Spacer */}
       <div style={{ flex: 1 }} />
