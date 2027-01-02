@@ -15,6 +15,7 @@ import { cn } from '@/lib/cn';
 import { formatTrpcError } from '@/lib/format-error';
 import { useDocumentTitle } from '@/lib/use-document-title';
 import { FormField } from '@/components/ui/form-field';
+import { ConfirmAction } from '@/components/ui/confirm-action';
 import {
   AdminOnlyNotice,
   useSettingsWorkspace,
@@ -98,12 +99,6 @@ function MembersSection({
   });
   const utils = trpc.useUtils();
   const [showInvite, setShowInvite] = useState(false);
-  const [confirmRemoveMemberId, setConfirmRemoveMemberId] = useState<
-    string | null
-  >(null);
-  const [confirmRevokeInviteId, setConfirmRevokeInviteId] = useState<
-    string | null
-  >(null);
   const [copiedInviteId, setCopiedInviteId] = useState<string | null>(null);
   const [regeneratedLinks, setRegeneratedLinks] = useState<
     Record<string, string>
@@ -117,14 +112,12 @@ function MembersSection({
 
   const removeMember = trpc.workspace.removeMember.useMutation({
     onSuccess: () => {
-      setConfirmRemoveMemberId(null);
       utils.workspace.members.invalidate({ workspaceId });
     },
   });
 
   const revokeInvitation = trpc.workspace.revokeInvitation.useMutation({
     onSuccess: () => {
-      setConfirmRevokeInviteId(null);
       utils.workspace.listInvitations.invalidate({ workspaceId });
     },
   });
@@ -209,7 +202,6 @@ function MembersSection({
               !isSelf &&
               (isOwner || member.role !== 'admin');
             const displayName = member.name ?? member.email;
-            const isConfirmingRemove = confirmRemoveMemberId === member.id;
 
             return (
               <li
@@ -268,41 +260,25 @@ function MembersSection({
                     </span>
                   )}
 
-                  {canRemove &&
-                    (isConfirmingRemove ? (
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            removeMember.mutate({
-                              workspaceId,
-                              userId: member.id,
-                            })
-                          }
-                          disabled={removeMember.isPending}
-                          className="rounded bg-red-600 px-2 py-1 text-xs font-medium text-white hover:bg-red-700 disabled:opacity-50"
-                        >
-                          Confirm remove?
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setConfirmRemoveMemberId(null)}
-                          className="rounded px-2 py-1 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                        >
-                          Cancel
-                        </button>
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => setConfirmRemoveMemberId(member.id)}
-                        className="rounded p-1 text-[var(--text-tertiary)] hover:bg-[var(--bg-secondary)] hover:text-red-600"
-                        title="Remove member"
-                        aria-label={`Remove ${displayName}`}
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    ))}
+                  {canRemove && (
+                    <ConfirmAction
+                      trigger={<Trash2 className="h-3.5 w-3.5" />}
+                      triggerClassName="rounded p-1 text-[var(--text-tertiary)] hover:bg-[var(--bg-secondary)] hover:text-red-600"
+                      triggerTitle="Remove member"
+                      triggerAriaLabel={`Remove ${displayName}`}
+                      confirmLabel="Confirm remove?"
+                      confirmClassName="rounded"
+                      cancelClassName="rounded"
+                      groupAriaLabel={`Confirm removing ${displayName}`}
+                      isPending={removeMember.isPending}
+                      onConfirm={() =>
+                        removeMember.mutateAsync({
+                          workspaceId,
+                          userId: member.id,
+                        })
+                      }
+                    />
+                  )}
                 </div>
               </li>
             );
@@ -328,7 +304,6 @@ function MembersSection({
           )}
           <ul className="mt-2 divide-y divide-[var(--border-weak)]">
             {invitations.map((inv) => {
-              const isConfirmingRevoke = confirmRevokeInviteId === inv.id;
               const isCopied = copiedInviteId === inv.id;
               const regenLink = regeneratedLinks[inv.id];
 
@@ -380,39 +355,19 @@ function MembersSection({
                         </button>
                       )}
 
-                      {isConfirmingRevoke ? (
-                        <div className="flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              revokeInvitation.mutate({
-                                workspaceId,
-                                invitationId: inv.id,
-                              })
-                            }
-                            disabled={revokeInvitation.isPending}
-                            className="rounded-md bg-red-600 px-2 py-1 text-xs font-medium text-white hover:bg-red-700 disabled:opacity-50"
-                          >
-                            Confirm revoke?
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setConfirmRevokeInviteId(null)}
-                            className="rounded-md px-2 py-1 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                          >
-                            Cancel
-                          </button>
-                        </div>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => setConfirmRevokeInviteId(inv.id)}
-                          disabled={revokeInvitation.isPending}
-                          className="rounded-md border border-red-300 px-2 py-1 text-xs font-medium text-red-600 hover:bg-red-50 disabled:opacity-50 dark:border-red-900/60 dark:text-red-400 dark:hover:bg-red-950/30"
-                        >
-                          Revoke
-                        </button>
-                      )}
+                      <ConfirmAction
+                        trigger="Revoke"
+                        triggerClassName="rounded-md border border-red-300 px-2 py-1 text-xs font-medium text-red-600 hover:bg-red-50 disabled:opacity-50 dark:border-red-900/60 dark:text-red-400 dark:hover:bg-red-950/30"
+                        confirmLabel="Confirm revoke?"
+                        groupAriaLabel={`Confirm revoking invitation for ${inv.email}`}
+                        isPending={revokeInvitation.isPending}
+                        onConfirm={() =>
+                          revokeInvitation.mutateAsync({
+                            workspaceId,
+                            invitationId: inv.id,
+                          })
+                        }
+                      />
                     </div>
                   </div>
                   {regenLink && (

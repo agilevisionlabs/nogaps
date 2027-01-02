@@ -6,6 +6,7 @@ import { formatTrpcError } from '@/lib/format-error';
 import { toast } from '@/lib/toast-store';
 import { useDocumentTitle } from '@/lib/use-document-title';
 import { FormField } from '@/components/ui/form-field';
+import { ConfirmAction } from '@/components/ui/confirm-action';
 import {
   AdminOnlyNotice,
   useSettingsWorkspace,
@@ -335,10 +336,6 @@ function EndpointsList({ workspaceId }: { workspaceId: string }) {
     workspaceId,
   });
   const utils = trpc.useUtils();
-  const [confirmAction, setConfirmAction] = useState<{
-    endpointId: string;
-    action: 'delete' | 'rotate';
-  } | null>(null);
   const [openDeliveries, setOpenDeliveries] = useState<Record<string, boolean>>(
     {}
   );
@@ -357,14 +354,12 @@ function EndpointsList({ workspaceId }: { workspaceId: string }) {
   const deleteEndpoint = trpc.webhooks.delete.useMutation({
     meta: { suppressGlobalErrorToast: true },
     onSuccess: () => {
-      setConfirmAction(null);
       utils.webhooks.list.invalidate();
     },
   });
   const rotateSecret = trpc.webhooks.rotateSecret.useMutation({
     meta: { suppressGlobalErrorToast: true },
     onSuccess: (data, variables) => {
-      setConfirmAction(null);
       setRotatedSecrets((prev) => ({
         ...prev,
         [variables.endpointId]: data.signing_secret,
@@ -457,12 +452,6 @@ function EndpointsList({ workspaceId }: { workspaceId: string }) {
       )}
 
       {endpoints.map((ep) => {
-        const isConfirmingDelete =
-          confirmAction?.endpointId === ep.id &&
-          confirmAction.action === 'delete';
-        const isConfirmingRotate =
-          confirmAction?.endpointId === ep.id &&
-          confirmAction.action === 'rotate';
         const showDeliveries = Boolean(openDeliveries[ep.id]);
         const newSecret = rotatedSecrets[ep.id];
         const isTestingEndpoint = pendingTestEndpointIds.has(ep.id);
@@ -598,73 +587,38 @@ function EndpointsList({ workspaceId }: { workspaceId: string }) {
                 Deliveries
               </button>
 
-              {isConfirmingRotate ? (
-                <div className="inline-flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      rotateSecret.mutate({ workspaceId, endpointId: ep.id })
-                    }
-                    disabled={rotateSecret.isPending}
-                    className="rounded-md bg-[var(--accent)] px-2 py-1 text-xs font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-50"
-                  >
-                    Confirm rotate?
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setConfirmAction(null)}
-                    className="rounded-md px-2 py-1 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                  >
-                    Cancel
-                  </button>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() =>
-                    setConfirmAction({ endpointId: ep.id, action: 'rotate' })
-                  }
-                  disabled={rotateSecret.isPending}
-                  className="inline-flex items-center gap-1 rounded-md border border-[var(--border-mid)] bg-[var(--bg-secondary)] px-2 py-1 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-tertiary)] disabled:opacity-50"
-                >
-                  <KeyRound className="h-3 w-3" />
-                  Rotate secret
-                </button>
-              )}
+              <ConfirmAction
+                trigger={
+                  <>
+                    <KeyRound className="h-3 w-3" />
+                    Rotate secret
+                  </>
+                }
+                triggerClassName="inline-flex items-center gap-1 rounded-md border border-[var(--border-mid)] bg-[var(--bg-secondary)] px-2 py-1 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-tertiary)] disabled:opacity-50"
+                confirmLabel="Confirm rotate?"
+                confirmClassName="bg-[var(--accent)] hover:bg-[var(--accent-hover)]"
+                groupAriaLabel={`Confirm rotating signing secret for ${ep.url}`}
+                isPending={rotateSecret.isPending}
+                onConfirm={() =>
+                  rotateSecret.mutateAsync({ workspaceId, endpointId: ep.id })
+                }
+              />
 
-              {isConfirmingDelete ? (
-                <div className="inline-flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      deleteEndpoint.mutate({ workspaceId, endpointId: ep.id })
-                    }
-                    disabled={deleteEndpoint.isPending}
-                    className="rounded-md bg-red-600 px-2 py-1 text-xs font-medium text-white hover:bg-red-700 disabled:opacity-50"
-                  >
-                    Confirm delete?
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setConfirmAction(null)}
-                    className="rounded-md px-2 py-1 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                  >
-                    Cancel
-                  </button>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() =>
-                    setConfirmAction({ endpointId: ep.id, action: 'delete' })
-                  }
-                  disabled={deleteEndpoint.isPending}
-                  className="inline-flex items-center gap-1 rounded-md border border-red-300 px-2 py-1 text-xs font-medium text-red-600 hover:bg-red-50 disabled:opacity-50 dark:border-red-900/60 dark:text-red-400 dark:hover:bg-red-950/30"
-                >
-                  <Trash2 className="h-3 w-3" />
-                  Delete
-                </button>
-              )}
+              <ConfirmAction
+                trigger={
+                  <>
+                    <Trash2 className="h-3 w-3" />
+                    Delete
+                  </>
+                }
+                triggerClassName="inline-flex items-center gap-1 rounded-md border border-red-300 px-2 py-1 text-xs font-medium text-red-600 hover:bg-red-50 disabled:opacity-50 dark:border-red-900/60 dark:text-red-400 dark:hover:bg-red-950/30"
+                confirmLabel="Confirm delete?"
+                groupAriaLabel={`Confirm deleting webhook ${ep.url}`}
+                isPending={deleteEndpoint.isPending}
+                onConfirm={() =>
+                  deleteEndpoint.mutateAsync({ workspaceId, endpointId: ep.id })
+                }
+              />
             </div>
 
             {test.isSuccess && test.variables?.endpointId === ep.id && (

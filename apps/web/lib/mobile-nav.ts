@@ -1,6 +1,9 @@
+export const MOBILE_NAV_DRAWER_ID = 'mobile-workspace-nav';
+
 type BoolListener = (value: boolean) => void;
 
 let mobileNavOpen = false;
+let mobileNavTrigger: HTMLElement | null = null;
 const mobileNavListeners = new Set<BoolListener>();
 
 let customMobileHeaderCount = 0;
@@ -19,7 +22,15 @@ function notifyCustomMobileHeader() {
   }
 }
 
-export function openMobileNav(): void {
+export function openMobileNav(trigger?: HTMLElement | null): void {
+  if (trigger) {
+    mobileNavTrigger = trigger;
+  } else if (
+    typeof document !== 'undefined' &&
+    document.activeElement instanceof HTMLElement
+  ) {
+    mobileNavTrigger = document.activeElement;
+  }
   if (mobileNavOpen) return;
   mobileNavOpen = true;
   notifyMobileNav();
@@ -29,6 +40,12 @@ export function closeMobileNav(): void {
   if (!mobileNavOpen) return;
   mobileNavOpen = false;
   notifyMobileNav();
+}
+
+export function consumeMobileNavTrigger(): HTMLElement | null {
+  const trigger = mobileNavTrigger;
+  mobileNavTrigger = null;
+  return trigger;
 }
 
 export function subscribeMobileNav(listener: BoolListener): () => void {

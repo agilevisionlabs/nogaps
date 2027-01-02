@@ -1245,7 +1245,6 @@ function SpaceWithPages({
               border: '1px solid var(--accent)',
               borderRadius: 'var(--radius-sm)',
               padding: '0 4px',
-              outline: 'none',
               lineHeight: 1.4,
             }}
           />
@@ -1612,7 +1611,6 @@ function CreateSpaceButton({ workspaceId }: { workspaceId: string }) {
           padding: '4px 8px',
           fontSize: 12,
           color: 'var(--text-primary)',
-          outline: 'none',
         }}
       />
       <label

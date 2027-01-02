@@ -16,9 +16,15 @@ import { trpc } from '@/lib/trpc';
 import { formatTrpcError } from '@/lib/format-error';
 import { useCollabUrl } from '@/components/runtime-config';
 import { useDocumentTitle } from '@/lib/use-document-title';
-import { openMobileNav, registerCustomMobileHeader } from '@/lib/mobile-nav';
+import {
+  MOBILE_NAV_DRAWER_ID,
+  openMobileNav,
+  registerCustomMobileHeader,
+  subscribeMobileNav,
+} from '@/lib/mobile-nav';
 import { registerPendingSaveFlusher } from '@/lib/pending-save-coordinator';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
+import * as Popover from '@radix-ui/react-popover';
 import {
   MilkdownEditor,
   type MilkdownEditorHandle,
@@ -682,9 +688,15 @@ const TopBar = memo(function TopBar({
   currentUserRole: WorkspaceRole;
 }) {
   const [copied, setCopied] = useState(false);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
   useEffect(() => {
-    return registerCustomMobileHeader();
+    const unregHeader = registerCustomMobileHeader();
+    const unsubNav = subscribeMobileNav(setMobileNavOpen);
+    return () => {
+      unregHeader();
+      unsubNav();
+    };
   }, []);
 
   const handleCopyLink = useCallback(async () => {
@@ -703,7 +715,9 @@ const TopBar = memo(function TopBar({
       <button
         type="button"
         aria-label="Open navigation"
-        onClick={openMobileNav}
+        aria-expanded={mobileNavOpen}
+        aria-controls={MOBILE_NAV_DRAWER_ID}
+        onClick={(e) => openMobileNav(e.currentTarget)}
         className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border md:hidden hover:bg-[var(--bg-secondary)]"
         style={{
           borderColor: 'var(--border-mid)',
@@ -857,24 +871,30 @@ function FmtSep() {
 }
 
 function FmtBtn({
+  ref,
   children,
   title,
   ariaLabel,
   active,
   style: extraStyle,
+  className,
   onClick,
-}: {
-  children: React.ReactNode;
-  title?: string;
+  onMouseDown,
+  ...rest
+}: React.ButtonHTMLAttributes<HTMLButtonElement> & {
+  ref?: React.Ref<HTMLButtonElement>;
   ariaLabel?: string;
   active?: boolean;
-  style?: React.CSSProperties;
-  onClick?: () => void;
 }) {
   return (
     <button
+      ref={ref}
       type="button"
-      onMouseDown={(e) => e.preventDefault()}
+      {...rest}
+      onMouseDown={(e) => {
+        e.preventDefault();
+        onMouseDown?.(e);
+      }}
       onClick={onClick}
       title={title}
       aria-label={ariaLabel ?? title}
@@ -894,11 +914,14 @@ function FmtBtn({
         transition: 'background 120ms, color 120ms',
         ...extraStyle,
       }}
-      className={
+      className={[
         active
           ? 'hover:opacity-90'
-          : 'hover:bg-[var(--bg-secondary)] hover:!text-[var(--text-primary)]'
-      }
+          : 'hover:bg-[var(--bg-secondary)] hover:!text-[var(--text-primary)]',
+        className,
+      ]
+        .filter(Boolean)
+        .join(' ')}
     >
       {children}
     </button>
@@ -946,36 +969,9 @@ const FormatToolbar = memo(function FormatToolbar({
   const [linkUrl, setLinkUrl] = useState('');
   const [linkError, setLinkError] = useState<string | null>(null);
   const restoreEditorFocusRef = useRef(false);
-  const linkPopoverRef = useRef<HTMLDivElement | null>(null);
+  const restoreEditorFocusOnLinkRef = useRef(false);
   const linkInputRef = useRef<HTMLInputElement | null>(null);
   const activeBlockLabel = BLOCK_TYPE_LABELS[formattingState.blockType];
-
-  useEffect(() => {
-    if (!linkPopoverOpen) return;
-    linkInputRef.current?.focus();
-
-    const handleOutside = (event: MouseEvent) => {
-      if (
-        linkPopoverRef.current &&
-        !linkPopoverRef.current.contains(event.target as Node)
-      ) {
-        setLinkPopoverOpen(false);
-        setLinkError(null);
-      }
-    };
-    const handleEsc = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setLinkPopoverOpen(false);
-        setLinkError(null);
-      }
-    };
-    document.addEventListener('mousedown', handleOutside);
-    document.addEventListener('keydown', handleEsc);
-    return () => {
-      document.removeEventListener('mousedown', handleOutside);
-      document.removeEventListener('keydown', handleEsc);
-    };
-  }, [linkPopoverOpen]);
 
   const handleLinkSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -984,13 +980,9 @@ const FormatToolbar = memo(function FormatToolbar({
       setLinkError('Enter a valid http(s), mailto, or relative URL');
       return;
     }
+    restoreEditorFocusOnLinkRef.current = true;
     onCommand((editor) => {
       callCmd(editor, toggleLinkCommand, { href: safeHref });
-      try {
-        editor.action((ctx) => ctx.get(editorViewCtx).focus());
-      } catch {
-        // Ignore
-      }
     });
     setLinkUrl('');
     setLinkError(null);
@@ -1093,12 +1085,11 @@ const FormatToolbar = memo(function FormatToolbar({
                       : 'transparent',
                     borderRadius: 'var(--radius-sm)',
                     cursor: 'pointer',
-                    outline: 'none',
                   }}
                   className={
                     isSelected
-                      ? ''
-                      : 'data-[highlighted]:bg-[var(--bg-secondary)] data-[highlighted]:text-[var(--text-primary)]'
+                      ? 'data-[highlighted]:outline-2 data-[highlighted]:outline-[var(--accent)]'
+                      : 'data-[highlighted]:bg-[var(--bg-secondary)] data-[highlighted]:text-[var(--text-primary)] data-[highlighted]:outline-2 data-[highlighted]:outline-[var(--accent)]'
                   }
                 >
                   <span>{item.label}</span>
@@ -1217,70 +1208,92 @@ const FormatToolbar = memo(function FormatToolbar({
 
       <FmtSep />
 
-      <div ref={linkPopoverRef} className="relative">
-        <FmtBtn
-          title="Insert link"
-          active={formattingState.link}
-          onClick={() => {
+      <Popover.Root
+        open={linkPopoverOpen}
+        onOpenChange={(open) => {
+          setLinkPopoverOpen(open);
+          if (!open) {
             setLinkError(null);
-            setLinkPopoverOpen((open) => !open);
-          }}
-        >
-          <Link2 style={{ width: 15, height: 15 }} />
-        </FmtBtn>
-        {linkPopoverOpen && (
-          <form
-            onSubmit={handleLinkSubmit}
-            className="absolute left-0 top-full z-30 mt-1.5 w-72 max-w-[calc(100vw-2rem)] rounded-lg border p-2.5 shadow-lg"
+          }
+        }}
+      >
+        <Popover.Trigger asChild>
+          <FmtBtn title="Insert link" active={formattingState.link}>
+            <Link2 style={{ width: 15, height: 15 }} />
+          </FmtBtn>
+        </Popover.Trigger>
+        <Popover.Portal>
+          <Popover.Content
+            align="start"
+            sideOffset={6}
+            aria-label="Insert link"
+            onOpenAutoFocus={(event) => {
+              event.preventDefault();
+              linkInputRef.current?.focus();
+            }}
+            onCloseAutoFocus={(event) => {
+              if (restoreEditorFocusOnLinkRef.current) {
+                restoreEditorFocusOnLinkRef.current = false;
+                event.preventDefault();
+                onCommand((editor) => {
+                  try {
+                    editor.action((ctx) => ctx.get(editorViewCtx).focus());
+                  } catch {
+                    // Ignore
+                  }
+                });
+              }
+            }}
+            className="z-50 w-72 max-w-[calc(100vw-2rem)] rounded-lg border p-2.5 shadow-lg"
             style={{
               backgroundColor: 'var(--bg-primary)',
               borderColor: 'var(--border-mid)',
             }}
           >
-            <FormField label="Link URL" layout="compact" error={linkError}>
-              {(controlProps) => (
-                <input
-                  {...controlProps}
-                  ref={linkInputRef}
-                  type="text"
-                  value={linkUrl}
-                  onChange={(e) => {
-                    setLinkUrl(e.target.value);
-                    if (linkError) setLinkError(null);
-                  }}
-                  placeholder="https://example.com"
-                  className="w-full rounded-md border px-2.5 py-1.5 text-xs focus:outline-none focus:ring-1"
-                  style={{
-                    borderColor: 'var(--border-mid)',
-                    backgroundColor: 'var(--bg-primary)',
-                    color: 'var(--text-primary)',
-                  }}
-                />
-              )}
-            </FormField>
-            <div className="mt-2 flex items-center justify-end gap-1.5">
-              <button
-                type="button"
-                onClick={() => {
-                  setLinkPopoverOpen(false);
-                  setLinkError(null);
-                }}
-                className="rounded-md px-2.5 py-1 text-xs"
-                style={{ color: 'var(--text-secondary)' }}
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                className="rounded-md px-2.5 py-1 text-xs font-medium text-white"
-                style={{ backgroundColor: 'var(--accent)' }}
-              >
-                Apply
-              </button>
-            </div>
-          </form>
-        )}
-      </div>
+            <form onSubmit={handleLinkSubmit}>
+              <FormField label="Link URL" layout="compact" error={linkError}>
+                {(controlProps) => (
+                  <input
+                    {...controlProps}
+                    ref={linkInputRef}
+                    type="text"
+                    value={linkUrl}
+                    onChange={(e) => {
+                      setLinkUrl(e.target.value);
+                      if (linkError) setLinkError(null);
+                    }}
+                    placeholder="https://example.com"
+                    className="w-full rounded-md border px-2.5 py-1.5 text-xs focus:outline-none focus:ring-1"
+                    style={{
+                      borderColor: 'var(--border-mid)',
+                      backgroundColor: 'var(--bg-primary)',
+                      color: 'var(--text-primary)',
+                    }}
+                  />
+                )}
+              </FormField>
+              <div className="mt-2 flex items-center justify-end gap-1.5">
+                <Popover.Close asChild>
+                  <button
+                    type="button"
+                    className="rounded-md px-2.5 py-1 text-xs"
+                    style={{ color: 'var(--text-secondary)' }}
+                  >
+                    Cancel
+                  </button>
+                </Popover.Close>
+                <button
+                  type="submit"
+                  className="rounded-md px-2.5 py-1 text-xs font-medium text-white"
+                  style={{ backgroundColor: 'var(--accent)' }}
+                >
+                  Apply
+                </button>
+              </div>
+            </form>
+          </Popover.Content>
+        </Popover.Portal>
+      </Popover.Root>
 
       {/* Spacer */}
       <div style={{ flex: 1 }} />
@@ -2443,7 +2456,6 @@ function PageEditor({
               lineHeight: 1.25,
               marginBottom: 10,
               border: 'none',
-              outline: 'none',
               background: 'transparent',
               color: 'var(--text-primary)',
               caretColor: canEdit ? 'var(--text-primary)' : 'transparent',
