@@ -15,6 +15,7 @@ import { createPortal } from 'react-dom';
 import { useParams, useSearchParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { trpc } from '@/lib/trpc';
+import { copyTextToClipboard } from '@/lib/clipboard';
 import { formatTrpcError } from '@/lib/format-error';
 import { useCollabUrl } from '@/components/runtime-config';
 import { useWorkspace } from '@/components/workspace-shell';
@@ -126,31 +127,6 @@ import {
 } from '@milkdown/preset-gfm';
 import { lift } from '@milkdown/prose/commands';
 import { NodeSelection } from '@milkdown/prose/state';
-
-async function copyTextToClipboard(text: string): Promise<boolean> {
-  try {
-    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text);
-      return true;
-    }
-  } catch {
-    // Fall back to execCommand below
-  }
-  try {
-    const textarea = document.createElement('textarea');
-    textarea.value = text;
-    textarea.setAttribute('readonly', '');
-    textarea.style.position = 'fixed';
-    textarea.style.opacity = '0';
-    document.body.appendChild(textarea);
-    textarea.select();
-    const ok = document.execCommand('copy');
-    textarea.remove();
-    return ok;
-  } catch {
-    return false;
-  }
-}
 
 /* ─── helpers ────────────────────────────────────────────────────────────── */
 
