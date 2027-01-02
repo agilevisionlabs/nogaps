@@ -1,10 +1,14 @@
-import { headers } from 'next/headers';
+import { cookies, headers } from 'next/headers';
 import { notFound, redirect } from 'next/navigation';
 import { auth } from '@nogaps/auth';
 import {
   getAuthorizedWorkspaceBySlug,
   type SidebarWorkspaceSummary,
 } from '@/server/sidebar-bootstrap';
+import {
+  SIDEBAR_COLLAPSED_COOKIE_NAME,
+  parseSidebarCollapsedCookie,
+} from '@/lib/sidebar-preferences';
 import { WorkspaceShell } from '@/components/workspace-shell';
 import { RememberWorkspace } from './remember-workspace';
 
@@ -57,8 +61,17 @@ export default async function WorkspaceLayout({
     },
   };
 
+  const cookieStore = await cookies();
+  const initialSidebarCollapsed = parseSidebarCollapsedCookie(
+    cookieStore.get(SIDEBAR_COLLAPSED_COOKIE_NAME)?.value
+  );
+
   return (
-    <WorkspaceShell workspaceSlug={workspaceSlug} workspace={initialWorkspace}>
+    <WorkspaceShell
+      workspaceSlug={workspaceSlug}
+      workspace={initialWorkspace}
+      initialSidebarCollapsed={initialSidebarCollapsed}
+    >
       <RememberWorkspace slug={workspaceSlug} />
       {children}
     </WorkspaceShell>

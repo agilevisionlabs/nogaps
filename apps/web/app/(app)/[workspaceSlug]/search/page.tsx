@@ -10,6 +10,10 @@ import { highlightSearchTerms } from '@/lib/highlight-search-terms';
 import { useDocumentTitle } from '@/lib/use-document-title';
 import { useWorkspace } from '@/components/workspace-shell';
 import {
+  SearchResultsSkeleton,
+  SearchSkeleton,
+} from '@/components/ui/route-skeletons';
+import {
   Loader2,
   Search,
   FileText,
@@ -23,13 +27,7 @@ const PAGE_SIZE = 20;
 
 export default function SearchPage() {
   return (
-    <Suspense
-      fallback={
-        <div className="flex h-full items-center justify-center">
-          <Loader2 className="h-6 w-6 animate-spin text-[var(--text-tertiary)]" />
-        </div>
-      }
-    >
+    <Suspense fallback={<SearchSkeleton />}>
       <SearchPageContent />
     </Suspense>
   );
@@ -363,9 +361,7 @@ function SearchPageContent() {
           </p>
         </div>
       ) : searchLoading ? (
-        <div className="flex items-center justify-center py-12">
-          <Loader2 className="h-6 w-6 animate-spin text-[var(--text-tertiary)]" />
-        </div>
+        <SearchResultsSkeleton />
       ) : results.length > 0 ? (
         <div className="min-w-0">
           <p className="mb-5 text-sm text-[var(--text-secondary)]">
