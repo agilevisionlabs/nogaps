@@ -1,7 +1,17 @@
 import { describe, it, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 
-import { formatTrpcError } from '@/lib/format-error';
+import {
+  classifyQueryError,
+  formatTrpcError,
+  type QueryErrorResource,
+} from '@/lib/format-error';
+import {
+  getPollingBackoffInterval,
+  handleQueryCacheError,
+} from '@/lib/query-cache-error';
 import {
   MAX_VISIBLE_TOASTS,
   clearToasts,
@@ -150,5 +160,327 @@ describe('toast store', () => {
     assert.ok(notifications >= 4);
 
     unsubscribe();
+  });
+});
+
+const NEW_SETTINGS_AND_SHARING_RESOURCES: QueryErrorResource[] = [
+  'github_integration',
+  'api_keys',
+  'webhooks',
+  'members',
+  'invitations',
+  'share_links',
+  'page_permissions',
+];
+
+describe('classifyQueryError for settings and sharing resources', () => {
+  it('classifies transient errors as retryable with plain-language copy', () => {
+    const rawSqlError = {
+      message:
+        'PostgresError: relation "api_keys" does not exist\n    at query (/app/db.ts:12:4)',
+      data: { code: 'INTERNAL_SERVER_ERROR', httpStatus: 500 },
+    };
+
+    for (const resource of NEW_SETTINGS_AND_SHARING_RESOURCES) {
+      const result = classifyQueryError(rawSqlError, { resource });
+      assert.equal(result.kind, 'transient', `resource=${resource}`);
+      assert.equal(result.canRetry, true, `resource=${resource}`);
+      assert.ok(result.title.length > 0, `resource=${resource}`);
+      assert.ok(result.message.length > 0, `resource=${resource}`);
+      assert.doesNotMatch(
+        result.message,
+        /PostgresError|INTERNAL_SERVER_ERROR|relation/
+      );
+      assert.doesNotMatch(result.title, /PostgresError|INTERNAL_SERVER_ERROR/);
+    }
+
+    const github = classifyQueryError(rawSqlError, {
+      resource: 'github_integration',
+    });
+    assert.equal(github.title, 'Unable to load GitHub Sync');
+    assert.match(
+      github.message,
+      /Your existing repository connection was not changed\./
+    );
+  });
+
+  it('classifies NOT_FOUND, FORBIDDEN, and UNAUTHORIZED as non-retryable', () => {
+    for (const resource of NEW_SETTINGS_AND_SHARING_RESOURCES) {
+      const notFound = classifyQueryError(
+        { data: { code: 'NOT_FOUND', httpStatus: 404 } },
+        { resource }
+      );
+      assert.equal(notFound.kind, 'not_found');
+      assert.equal(notFound.canRetry, false);
+
+      const forbidden = classifyQueryError(
+        { data: { code: 'FORBIDDEN', httpStatus: 403 } },
+        { resource }
+      );
+      assert.equal(forbidden.kind, 'forbidden');
+      assert.equal(forbidden.title, 'Access denied');
+      assert.equal(forbidden.canRetry, false);
+
+      const unauthorized = classifyQueryError(
+        { data: { code: 'UNAUTHORIZED', httpStatus: 401 } },
+        { resource }
+      );
+      assert.equal(unauthorized.kind, 'unauthorized');
+      assert.equal(unauthorized.title, 'Sign in required');
+      assert.equal(unauthorized.canRetry, false);
+    }
+  });
+});
+
+describe('handleQueryCacheError', () => {
+  beforeEach(() => {
+    clearToasts();
+  });
+
+  it('does not show a toast when initial query fails without cached data', () => {
+    const shown = handleQueryCacheError(
+      { data: { code: 'INTERNAL_SERVER_ERROR' } },
+      { state: { data: undefined } }
+    );
+    assert.equal(shown, false);
+    assert.equal(getToastsSnapshot().length, 0);
+  });
+
+  it('shows a sanitized error toast for background refetch errors when cached data exists', () => {
+    const shown = handleQueryCacheError(
+      {
+        message: 'PostgresError: connection reset',
+        data: { code: 'INTERNAL_SERVER_ERROR' },
+      },
+      { state: { data: [{ id: '1' }] } }
+    );
+    assert.equal(shown, true);
+    const toasts = getToastsSnapshot();
+    assert.equal(toasts.length, 1);
+    assert.equal(toasts[0]?.variant, 'error');
+    assert.equal(toasts[0]?.title, 'Unable to load content');
+    assert.doesNotMatch(toasts[0]?.description ?? '', /PostgresError/);
+  });
+
+  it('respects suppressGlobalErrorToast query meta', () => {
+    const shown = handleQueryCacheError(
+      { data: { code: 'INTERNAL_SERVER_ERROR' } },
+      { meta: { suppressGlobalErrorToast: true }, state: { data: ['cached'] } }
+    );
+    assert.equal(shown, false);
+    assert.equal(getToastsSnapshot().length, 0);
+  });
+
+  it('uses query.meta.resource copy instead of generic content copy', () => {
+    const shown = handleQueryCacheError(
+      { data: { code: 'INTERNAL_SERVER_ERROR' } },
+      {
+        queryHash: '["webhooks.list",{"workspaceId":"ws-1"}]',
+        meta: { resource: 'webhooks' },
+        state: { data: [] },
+      }
+    );
+    assert.equal(shown, true);
+    const toasts = getToastsSnapshot();
+    assert.equal(toasts.length, 1);
+    assert.equal(toasts[0]?.title, 'Unable to load webhooks');
+    assert.match(toasts[0]?.description ?? '', /webhook endpoints/i);
+
+    const notFoundShown = handleQueryCacheError(
+      { data: { code: 'NOT_FOUND', httpStatus: 404 } },
+      {
+        queryHash: '["sharing.listLinks",{"pageId":"p-1"}]',
+        meta: { resource: 'share_links' },
+        state: { data: [] },
+      }
+    );
+    assert.equal(notFoundShown, true);
+    const updated = getToastsSnapshot();
+    assert.equal(updated.length, 2);
+    assert.equal(updated[1]?.title, 'Share links not found');
+  });
+
+  it('deduplicates repeated background failure toasts per queryHash', () => {
+    const query = {
+      queryHash: '["githubIntegrations.recentRuns",{"workspaceId":"ws-1"}]',
+      meta: { resource: 'github_integration' as const },
+      state: { data: [{ id: 'run-1' }] },
+    };
+
+    handleQueryCacheError({ data: { code: 'INTERNAL_SERVER_ERROR' } }, query);
+    handleQueryCacheError({ data: { code: 'INTERNAL_SERVER_ERROR' } }, query);
+    handleQueryCacheError({ data: { code: 'INTERNAL_SERVER_ERROR' } }, query);
+
+    const toasts = getToastsSnapshot();
+    assert.equal(toasts.length, 1);
+    assert.equal(toasts[0]?.id, `query-error:${query.queryHash}`);
+    assert.equal(toasts[0]?.title, 'Unable to load GitHub Sync');
+  });
+});
+
+describe('getPollingBackoffInterval', () => {
+  it('returns base interval when there is no error', () => {
+    assert.equal(
+      getPollingBackoffInterval({ error: null, errorUpdateCount: 0 }, 5000),
+      5000
+    );
+    assert.equal(
+      getPollingBackoffInterval({ error: null, errorUpdateCount: 3 }, 5000),
+      5000
+    );
+  });
+
+  it('backs off exponentially on error and caps at maxMs without disabling polling', () => {
+    const err = new Error('network blip');
+    assert.equal(
+      getPollingBackoffInterval(
+        { error: err, errorUpdateCount: 1 },
+        5000,
+        30000
+      ),
+      10000
+    );
+    assert.equal(
+      getPollingBackoffInterval(
+        { error: err, errorUpdateCount: 2 },
+        5000,
+        30000
+      ),
+      20000
+    );
+    assert.equal(
+      getPollingBackoffInterval(
+        { error: err, errorUpdateCount: 3 },
+        5000,
+        30000
+      ),
+      30000
+    );
+    assert.equal(
+      getPollingBackoffInterval(
+        { error: err, errorUpdateCount: 20 },
+        5000,
+        30000
+      ),
+      30000
+    );
+  });
+});
+
+describe('query error state precedence over empty/disconnected states', () => {
+  const repoRoot = process.cwd();
+
+  function readWebFile(relPath: string): string {
+    return fs.readFileSync(path.join(repoRoot, 'apps/web', relPath), 'utf8');
+  }
+
+  function assertPrecedes(
+    content: string,
+    earlier: string,
+    later: string,
+    label: string
+  ) {
+    const earlierIdx = content.indexOf(earlier);
+    const laterIdx = content.indexOf(later);
+    assert.ok(earlierIdx !== -1, `${label}: missing "${earlier}"`);
+    assert.ok(laterIdx !== -1, `${label}: missing "${later}"`);
+    assert.ok(
+      earlierIdx < laterIdx,
+      `${label}: expected "${earlier}" (${earlierIdx}) before "${later}" (${laterIdx})`
+    );
+  }
+
+  it('renders QueryErrorState before ConnectForm and empty RecentRuns in GitHub settings', () => {
+    const src = readWebFile(
+      'app/(app)/[workspaceSlug]/settings/github/page.tsx'
+    );
+    assertPrecedes(
+      src,
+      'resource="github_integration"',
+      '<ConnectForm',
+      'github Body'
+    );
+    assertPrecedes(
+      src,
+      'Unable to load recent syncs',
+      'if (!runs || runs.length === 0) return null;',
+      'github RecentRuns'
+    );
+  });
+
+  it('renders QueryErrorState before empty states in Spaces, API Keys, Webhooks, and Members settings', () => {
+    const spacesSrc = readWebFile(
+      'app/(app)/[workspaceSlug]/settings/spaces/page.tsx'
+    );
+    assertPrecedes(
+      spacesSrc,
+      'resource="spaces"',
+      'No spaces in this workspace yet.',
+      'spaces list'
+    );
+    assertPrecedes(
+      spacesSrc,
+      'spaceMembersError && spaceMembers === undefined',
+      'No explicit space members yet.',
+      'space members panel'
+    );
+
+    const apiKeysSrc = readWebFile(
+      'app/(app)/[workspaceSlug]/settings/api-keys/page.tsx'
+    );
+    assertPrecedes(
+      apiKeysSrc,
+      'resource="api_keys"',
+      'No API keys yet.',
+      'api keys list'
+    );
+
+    const webhooksSrc = readWebFile(
+      'app/(app)/[workspaceSlug]/settings/webhooks/page.tsx'
+    );
+    assertPrecedes(
+      webhooksSrc,
+      'resource="webhooks"',
+      'No webhook endpoints yet.',
+      'webhooks list'
+    );
+
+    const membersSrc = readWebFile(
+      'app/(app)/[workspaceSlug]/settings/members/page.tsx'
+    );
+    assertPrecedes(
+      membersSrc,
+      'resource="members"',
+      'members?.map',
+      'members list'
+    );
+    assertPrecedes(
+      membersSrc,
+      'resource="invitations"',
+      'invitations.map',
+      'members invitations'
+    );
+  });
+
+  it('gates ShareDialog solo-workspace notice and Publish button behind query error checks', () => {
+    const shareSrc = readWebFile('components/sharing/share-dialog.tsx');
+    assertPrecedes(
+      shareSrc,
+      'hasCollaboratorQueryError',
+      "You're the only member in this workspace.",
+      'ShareDialog InvitePeopleSection'
+    );
+    assertPrecedes(
+      shareSrc,
+      'hasLinksError ? (',
+      'Anyone with a share link can view this page',
+      'ShareDialog CopyLinkSection'
+    );
+    assertPrecedes(
+      shareSrc,
+      ') : hasLinksError ? (',
+      ') : isPublished ? (',
+      'ShareDialog MakePublicSection'
+    );
   });
 });

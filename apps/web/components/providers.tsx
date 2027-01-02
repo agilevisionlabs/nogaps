@@ -3,11 +3,13 @@
 import { useState } from 'react';
 import {
   MutationCache,
+  QueryCache,
   QueryClient,
   QueryClientProvider,
 } from '@tanstack/react-query';
 import { trpc, createTRPCClient } from '@/lib/trpc';
-import { formatTrpcError } from '@/lib/format-error';
+import { formatTrpcError, type QueryErrorResource } from '@/lib/format-error';
+import { handleQueryCacheError } from '@/lib/query-cache-error';
 import { toast } from '@/lib/toast-store';
 import { ToastProvider } from '@/components/ui/toast';
 
@@ -15,6 +17,10 @@ declare module '@tanstack/react-query' {
   interface Register {
     mutationMeta: {
       suppressGlobalErrorToast?: boolean;
+    };
+    queryMeta: {
+      suppressGlobalErrorToast?: boolean;
+      resource?: QueryErrorResource;
     };
   }
 }
@@ -30,6 +36,11 @@ export function Providers({ children }: { children: React.ReactNode }) {
   const [queryClient] = useState(
     () =>
       new QueryClient({
+        queryCache: new QueryCache({
+          onError: (error, query) => {
+            handleQueryCacheError(error, query);
+          },
+        }),
         mutationCache: new MutationCache({
           onError: (error, _variables, _context, mutation) => {
             if (mutation.meta?.suppressGlobalErrorToast) {
