@@ -1,10 +1,11 @@
 import { cache } from 'react';
-import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import {
   adminDb,
   pages,
   spaces,
   spaceMembers,
+  userStars,
   workspaces,
   workspaceMembers,
   type Database,
@@ -58,6 +59,7 @@ export type SidebarSpaceItem = typeof spaces.$inferSelect & {
 export interface SidebarBootstrapResult {
   spaces: SidebarSpaceItem[];
   pagesBySpaceId: Record<string, SidebarPageItem[]>;
+  starredPageIds: string[];
 }
 
 /**
@@ -140,12 +142,12 @@ export async function loadSidebarBootstrap(
   }
 
   if (enrichedSpaces.length === 0) {
-    return { spaces: enrichedSpaces, pagesBySpaceId };
+    return { spaces: enrichedSpaces, pagesBySpaceId, starredPageIds: [] };
   }
 
   const pageFilter = await buildAccessiblePagesFilter(db, input, scope);
   if (!pageFilter.allowed) {
-    return { spaces: enrichedSpaces, pagesBySpaceId };
+    return { spaces: enrichedSpaces, pagesBySpaceId, starredPageIds: [] };
   }
 
   const conditions = [
@@ -170,9 +172,11 @@ export async function loadSidebarBootstrap(
     .where(and(...conditions))
     .orderBy(pages.sortOrder);
 
+  const accessiblePageIds = new Set<string>();
   for (const row of pageRows) {
     const bucket = pagesBySpaceId[row.spaceId];
     if (bucket) {
+      accessiblePageIds.add(row.id);
       bucket.push({
         id: row.id,
         title: row.title,
@@ -184,7 +188,28 @@ export async function loadSidebarBootstrap(
     }
   }
 
-  return { spaces: enrichedSpaces, pagesBySpaceId };
+  if (accessiblePageIds.size === 0) {
+    return { spaces: enrichedSpaces, pagesBySpaceId, starredPageIds: [] };
+  }
+
+  const starRows = await db
+    .select({
+      pageId: userStars.pageId,
+    })
+    .from(userStars)
+    .where(
+      and(
+        eq(userStars.workspaceId, input.workspaceId),
+        eq(userStars.userId, input.userId)
+      )
+    )
+    .orderBy(asc(userStars.sortOrder), asc(userStars.createdAt));
+
+  const starredPageIds = starRows
+    .map((row) => row.pageId)
+    .filter((pageId) => accessiblePageIds.has(pageId));
+
+  return { spaces: enrichedSpaces, pagesBySpaceId, starredPageIds };
 }
 
 /**

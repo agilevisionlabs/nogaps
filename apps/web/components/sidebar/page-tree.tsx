@@ -10,6 +10,7 @@ import {
   GripVertical,
   Loader2,
   MoreHorizontal,
+  Star,
 } from 'lucide-react';
 import * as Dialog from '@radix-ui/react-dialog';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
@@ -38,6 +39,8 @@ interface PageTreeProps {
   parentId?: string | null;
   depth?: number;
   pendingPageIds?: ReadonlySet<string>;
+  starredPageIds?: ReadonlySet<string>;
+  onToggleStar?: (pageId: string) => void;
 }
 
 export interface PageTreeIndex {
@@ -147,6 +150,8 @@ export const PageTree = memo(function PageTree({
   parentId = null,
   depth = 0,
   pendingPageIds,
+  starredPageIds,
+  onToggleStar,
 }: PageTreeProps) {
   const pathname = usePathname();
 
@@ -182,6 +187,8 @@ export const PageTree = memo(function PageTree({
       canEdit={canEdit}
       depth={depth}
       pendingPageIds={pendingPageIds}
+      starredPageIds={starredPageIds}
+      onToggleStar={onToggleStar}
       activePageId={activePageId}
       activeAncestorIds={activeAncestorIds}
     />
@@ -199,6 +206,8 @@ interface PageTreeBranchProps {
   canEdit: boolean;
   depth: number;
   pendingPageIds?: ReadonlySet<string>;
+  starredPageIds?: ReadonlySet<string>;
+  onToggleStar?: (pageId: string) => void;
   activePageId: string | null;
   activeAncestorIds: Set<string> | null;
 }
@@ -214,6 +223,8 @@ const PageTreeBranch = memo(function PageTreeBranch({
   canEdit,
   depth,
   pendingPageIds,
+  starredPageIds,
+  onToggleStar,
   activePageId,
   activeAncestorIds,
 }: PageTreeBranchProps) {
@@ -237,6 +248,9 @@ const PageTreeBranch = memo(function PageTreeBranch({
             canEdit={canEdit}
             depth={depth}
             pendingPageIds={pendingPageIds}
+            starredPageIds={starredPageIds}
+            isStarred={starredPageIds?.has(page.id) ?? false}
+            onToggleStar={onToggleStar}
             isActive={isActive}
             branchActivePageId={branchActivePageId}
             branchActiveAncestorIds={branchActiveAncestorIds}
@@ -258,6 +272,9 @@ const PageTreeNode = memo(function PageTreeNode({
   canEdit,
   depth,
   pendingPageIds,
+  starredPageIds,
+  isStarred,
+  onToggleStar,
   isActive,
   branchActivePageId,
   branchActiveAncestorIds,
@@ -272,6 +289,9 @@ const PageTreeNode = memo(function PageTreeNode({
   canEdit: boolean;
   depth: number;
   pendingPageIds?: ReadonlySet<string>;
+  starredPageIds?: ReadonlySet<string>;
+  isStarred: boolean;
+  onToggleStar?: (pageId: string) => void;
   isActive: boolean;
   branchActivePageId: string | null;
   branchActiveAncestorIds: Set<string> | null;
@@ -812,6 +832,52 @@ const PageTreeNode = memo(function PageTreeNode({
           />
         )}
 
+        {/* Star / unstar toggle (available to all roles including viewers and guests) */}
+        {!renaming && !isItemPending && onToggleStar && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleStar(page.id);
+            }}
+            onPointerDown={(e) => e.stopPropagation()}
+            aria-label={
+              isStarred ? `Unstar ${page.title}` : `Star ${page.title}`
+            }
+            aria-pressed={isStarred}
+            title={isStarred ? 'Unstar page' : 'Star page'}
+            className={`${isStarred ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 max-md:opacity-100'} focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--accent-text)]`}
+            style={{
+              width: 20,
+              height: 20,
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              flexShrink: 0,
+              background: 'transparent',
+              border: 'none',
+              borderRadius: 'var(--radius-sm)',
+              padding: 0,
+              cursor: 'pointer',
+              color: isStarred ? 'var(--amber-text)' : 'var(--text-tertiary)',
+              transition: 'background 120ms, opacity 150ms, color 120ms',
+              marginLeft: 2,
+            }}
+            onMouseEnter={(e) => {
+              e.currentTarget.style.background = 'var(--bg-tertiary)';
+            }}
+            onMouseLeave={(e) => {
+              e.currentTarget.style.background = 'transparent';
+            }}
+          >
+            <Star
+              style={{ width: 13, height: 13 }}
+              fill={isStarred ? 'currentColor' : 'none'}
+              aria-hidden="true"
+            />
+          </button>
+        )}
+
         {/* Three-dots context menu (editors/admins only) */}
         {canEdit && !renaming && !isItemPending && (
           <DropdownMenu.Root open={menuOpen} onOpenChange={setMenuOpen}>
@@ -866,6 +932,30 @@ const PageTreeNode = memo(function PageTreeNode({
                   zIndex: 50,
                 }}
               >
+                {onToggleStar && (
+                  <DropdownMenu.Item
+                    onSelect={() => {
+                      onToggleStar(page.id);
+                    }}
+                    style={{
+                      fontSize: 13,
+                      padding: '6px 12px',
+                      color: 'var(--text-secondary)',
+                      borderRadius: 'var(--radius-sm)',
+                      cursor: 'pointer',
+                      outline: 'none',
+                    }}
+                    onMouseEnter={(e) => {
+                      e.currentTarget.style.background = 'var(--bg-secondary)';
+                    }}
+                    onMouseLeave={(e) => {
+                      e.currentTarget.style.background = 'transparent';
+                    }}
+                  >
+                    {isStarred ? 'Unstar' : 'Star'}
+                  </DropdownMenu.Item>
+                )}
+
                 <DropdownMenu.Item
                   disabled={isItemPending}
                   onSelect={() => {
@@ -1143,6 +1233,8 @@ const PageTreeNode = memo(function PageTreeNode({
           canEdit={canEdit}
           depth={depth + 1}
           pendingPageIds={pendingPageIds}
+          starredPageIds={starredPageIds}
+          onToggleStar={onToggleStar}
           activePageId={branchActivePageId}
           activeAncestorIds={branchActiveAncestorIds}
         />

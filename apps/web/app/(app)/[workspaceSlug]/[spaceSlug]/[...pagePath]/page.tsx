@@ -21,6 +21,7 @@ import { useWorkspace } from '@/components/workspace-shell';
 import { useDocumentTitle } from '@/lib/use-document-title';
 import { openMobileNav, registerCustomMobileHeader } from '@/lib/mobile-nav';
 import { registerPendingSaveFlusher } from '@/lib/pending-save-coordinator';
+import { useToggleStar } from '@/lib/use-star-toggle';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import {
   MilkdownEditor,
@@ -67,6 +68,7 @@ import {
   RefreshCw,
   AlertCircle,
   AlertTriangle,
+  Star,
 } from 'lucide-react';
 import { diffLines } from 'diff';
 import { CommentSection } from '@/components/comments/comment-section';
@@ -617,6 +619,14 @@ const TopBar = memo(function TopBar({
   currentUserRole: WorkspaceRole;
 }) {
   const [copied, setCopied] = useState(false);
+  const { data: isStarred = false } = trpc.workspace.bootstrap.useQuery(
+    { workspaceId },
+    {
+      enabled: !!workspaceId,
+      select: (data) => data.starredPageIds.includes(pageId),
+    }
+  );
+  const { toggleStar } = useToggleStar(workspaceId);
 
   useEffect(() => {
     return registerCustomMobileHeader();
@@ -735,6 +745,34 @@ const TopBar = memo(function TopBar({
 
       {/* Actions */}
       <div className="flex shrink-0 items-center gap-1.5">
+        {/* Star / Unstar */}
+        <button
+          type="button"
+          onClick={() => toggleStar(pageId)}
+          aria-label={isStarred ? 'Unstar page' : 'Star page'}
+          aria-pressed={isStarred}
+          title={isStarred ? 'Unstar page' : 'Star page'}
+          style={{
+            color: isStarred ? 'var(--amber-text)' : 'var(--text-secondary)',
+            background: isStarred ? 'var(--amber-bg)' : 'transparent',
+            border: isStarred
+              ? '0.5px solid transparent'
+              : '0.5px solid var(--border-mid)',
+            borderRadius: 'var(--radius-md)',
+            cursor: 'pointer',
+          }}
+          className="inline-flex h-7 items-center gap-1.5 whitespace-nowrap px-2.5 text-xs font-medium transition-colors hover:bg-[var(--bg-secondary)] hover:text-[var(--text-primary)]"
+        >
+          <Star
+            className="h-3.5 w-3.5"
+            fill={isStarred ? 'currentColor' : 'none'}
+            aria-hidden="true"
+          />
+          <span className="hidden sm:inline">
+            {isStarred ? 'Starred' : 'Star'}
+          </span>
+        </button>
+
         {/* Copy link */}
         <button
           type="button"
