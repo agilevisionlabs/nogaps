@@ -11,7 +11,7 @@ import {
   deleteWebhookEndpoint,
 } from '@/server/webhooks';
 
-const uuidSchema = z.string().uuid();
+const uuidSchema = z.uuid();
 
 export async function GET(
   request: NextRequest,
@@ -52,7 +52,7 @@ export async function GET(
 }
 
 const updateSchema = z.object({
-  url: z.string().url().optional(),
+  url: z.url().optional(),
   events: z.array(z.string()).min(1).optional(),
   description: z.string().max(200).optional(),
   enabled: z.boolean().optional(),

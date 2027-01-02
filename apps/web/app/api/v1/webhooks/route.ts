@@ -18,7 +18,7 @@ export async function GET(request: NextRequest) {
 }
 
 const createSchema = z.object({
-  url: z.string().url(),
+  url: z.url(),
   events: z.array(z.string()).min(1),
   description: z.string().max(200).optional(),
 });
