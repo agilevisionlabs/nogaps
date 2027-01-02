@@ -34,6 +34,10 @@ export const updatePageSchema = z.object({
   content: z.string().max(2_000_000),
 });
 
+export const renamePageSchema = z.object({
+  title: z.string().trim().min(1).max(200),
+});
+
 export const createCommentSchema = z.object({
   pageId: z.string().uuid(),
   body: z.string().min(1).max(10000),

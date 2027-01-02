@@ -20,7 +20,11 @@ import {
   serializePage,
   stripMarkdownForExcerpt,
 } from '@nogaps/markdown';
-import { createPageSchema, updatePageSchema } from '@nogaps/shared';
+import {
+  createPageSchema,
+  renamePageSchema,
+  updatePageSchema,
+} from '@nogaps/shared';
 import type { SpaceRole, WorkspaceRole } from '@nogaps/shared';
 import {
   canManageSharing,
@@ -103,6 +107,58 @@ function slugify(text: string): string {
     .replace(/[\s_]+/g, '-')
     .replace(/-+/g, '-')
     .replace(/^-+|-+$/g, '');
+}
+
+async function resolveUniquePageFilePath(
+  workspaceId: string,
+  currentFilePath: string,
+  newTitle: string
+): Promise<string> {
+  const dir = currentFilePath.substring(0, currentFilePath.lastIndexOf('/'));
+  const baseSlug = slugify(newTitle) || 'untitled';
+  let newFilePath = `${dir}/${baseSlug}.md`;
+
+  // Deduplicate against all workspace rows (including soft-deleted rows,
+  // matching the non-partial unique index) before writing to storage.
+  if (newFilePath !== currentFilePath) {
+    const [existing] = await withWorkspace(workspaceId, async (db) => {
+      return db
+        .select({ id: pages.id })
+        .from(pages)
+        .where(
+          and(
+            eq(pages.filePath, newFilePath),
+            eq(pages.workspaceId, workspaceId)
+          )
+        )
+        .limit(1);
+    });
+
+    if (existing) {
+      let counter = 2;
+      let candidatePath = `${dir}/${baseSlug}-${counter}.md`;
+      while (true) {
+        const [conflict] = await withWorkspace(workspaceId, async (db) => {
+          return db
+            .select({ id: pages.id })
+            .from(pages)
+            .where(
+              and(
+                eq(pages.filePath, candidatePath),
+                eq(pages.workspaceId, workspaceId)
+              )
+            )
+            .limit(1);
+        });
+        if (!conflict) break;
+        counter++;
+        candidatePath = `${dir}/${baseSlug}-${counter}.md`;
+      }
+      newFilePath = candidatePath;
+    }
+  }
+
+  return newFilePath;
 }
 
 function applyFallbackAuthor<T extends { authors?: string[] }>(
@@ -766,59 +822,13 @@ export const pageRouter = router({
 
       // Compute new filePath if title changed
       const titleChanged = input.title && input.title !== page.title;
-      let newFilePath = page.filePath;
-
-      if (titleChanged) {
-        const dir = page.filePath.substring(0, page.filePath.lastIndexOf('/'));
-        const baseSlug = slugify(newTitle) || 'untitled';
-        newFilePath = `${dir}/${baseSlug}.md`;
-
-        // Deduplicate against all workspace rows (including soft-deleted rows,
-        // matching the non-partial unique index) before writing to storage.
-        if (newFilePath !== page.filePath) {
-          const [existing] = await withWorkspace(
+      const newFilePath = titleChanged
+        ? await resolveUniquePageFilePath(
             ctx.workspace.id,
-            async (db) => {
-              return db
-                .select({ id: pages.id })
-                .from(pages)
-                .where(
-                  and(
-                    eq(pages.filePath, newFilePath),
-                    eq(pages.workspaceId, ctx.workspace.id)
-                  )
-                )
-                .limit(1);
-            }
-          );
-
-          if (existing) {
-            let counter = 2;
-            let candidatePath = `${dir}/${baseSlug}-${counter}.md`;
-            while (true) {
-              const [conflict] = await withWorkspace(
-                ctx.workspace.id,
-                async (db) => {
-                  return db
-                    .select({ id: pages.id })
-                    .from(pages)
-                    .where(
-                      and(
-                        eq(pages.filePath, candidatePath),
-                        eq(pages.workspaceId, ctx.workspace.id)
-                      )
-                    )
-                    .limit(1);
-                }
-              );
-              if (!conflict) break;
-              counter++;
-              candidatePath = `${dir}/${baseSlug}-${counter}.md`;
-            }
-            newFilePath = candidatePath;
-          }
-        }
-      }
+            page.filePath,
+            newTitle
+          )
+        : page.filePath;
 
       // If filePath changed, move the file first, then write new content
       let revision;
@@ -890,6 +900,115 @@ export const pageRouter = router({
         data: { id: updated.id, title: newTitle },
       });
       updateEmitter.flush();
+
+      await revalidatePublishedSlugsForPage(input.pageId);
+
+      return updated;
+    }),
+
+  rename: workspaceProcedure
+    .input(
+      z
+        .object({ workspaceId: z.string().uuid(), pageId: z.string().uuid() })
+        .merge(renamePageSchema)
+    )
+    .mutation(async ({ ctx, input }) => {
+      const userRole = ctx.membership.role as WorkspaceRole;
+      const actor = getActor(ctx.user);
+      const { page } = await requirePageAccessById({
+        workspaceId: ctx.workspace.id,
+        userId: ctx.user!.id!,
+        userRole,
+        pageId: input.pageId,
+        action: 'edit_page',
+      });
+
+      const newTitle = input.title;
+      if (newTitle === page.title) {
+        return page;
+      }
+
+      const renameEmitter = createEventEmitter(ctx.workspace.id);
+      const backend = getBackend(ctx.workspace);
+
+      // Read existing file to preserve frontmatter metadata and body content
+      const existingRaw = await backend.readFile(page.filePath);
+      const existingParsed = parsePage(existingRaw.toString('utf-8'));
+      const existingFm = existingParsed.frontmatter;
+      const preservedContent = existingParsed.content;
+
+      const commitMeta = {
+        authorId: actor.id,
+        authorName: actor.name ?? actor.email ?? 'Unknown',
+        authorEmail: actor.email ?? '',
+        message: `Rename: ${page.title} → ${newTitle}`,
+      };
+
+      const newFilePath = await resolveUniquePageFilePath(
+        ctx.workspace.id,
+        page.filePath,
+        newTitle
+      );
+
+      const serialized = serializePage(
+        { ...existingFm, title: newTitle },
+        preservedContent
+      );
+
+      let revision;
+      if (newFilePath !== page.filePath) {
+        await backend.moveFile(page.filePath, newFilePath, commitMeta);
+        revision = await backend.writeFile(
+          newFilePath,
+          Buffer.from(serialized, 'utf-8'),
+          commitMeta
+        );
+      } else {
+        revision = await backend.writeFile(
+          page.filePath,
+          Buffer.from(serialized, 'utf-8'),
+          commitMeta
+        );
+      }
+
+      const updated = await withWorkspace(ctx.workspace.id, async (db) => {
+        const [result] = await db
+          .update(pages)
+          .set({
+            title: newTitle,
+            filePath: newFilePath,
+            lastRevisionId: revision.id,
+            lastModifiedAt: new Date(),
+            lastModifiedBy: actor.id,
+            contentTsv: sql`to_tsvector('english', ${newTitle} || ' ' || ${preservedContent})`,
+            contentPlain: stripMarkdownForExcerpt(preservedContent),
+          })
+          .where(
+            and(
+              eq(pages.id, input.pageId),
+              eq(pages.workspaceId, ctx.workspace.id)
+            )
+          )
+          .returning();
+
+        if (newFilePath !== page.filePath) {
+          await recordSlugHistory(
+            db,
+            ctx.workspace.id,
+            page.id,
+            page.filePath,
+            newFilePath
+          );
+        }
+
+        return result;
+      });
+
+      renameEmitter.emit({
+        type: 'page.updated',
+        data: { id: updated.id, title: newTitle },
+      });
+      renameEmitter.flush();
 
       await revalidatePublishedSlugsForPage(input.pageId);
 
