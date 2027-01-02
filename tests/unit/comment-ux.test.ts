@@ -1,9 +1,12 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import path from 'node:path';
 
 import { classifyQueryError } from '../../apps/web/lib/format-error';
 import {
   filterRootComments,
+  isBlockingCommentError,
   type CommentFilter,
 } from '../../apps/web/components/comments/comment-section';
 import {
@@ -225,5 +228,37 @@ describe('handleCommentTextareaKeyDown', () => {
       onSubmit: () => {},
     });
     assert.equal(noCancelEsc.defaultPrevented, false);
+  });
+});
+
+describe('comment error gating and filter button accessibility', () => {
+  it('blocks comment list only when an error occurs with no cached comments', () => {
+    const err = { data: { code: 'INTERNAL_SERVER_ERROR' } };
+    const cached = [makeRootComment('open-1', null)];
+
+    // Initial load failure (no cached data) blocks list/empty-state rendering
+    assert.equal(isBlockingCommentError(err, undefined), true);
+
+    // Background refetch failure with cached data keeps threads visible alongside error
+    assert.equal(isBlockingCommentError(err, cached), false);
+    assert.equal(isBlockingCommentError(err, []), false);
+
+    // No error never blocks
+    assert.equal(isBlockingCommentError(null, undefined), false);
+    assert.equal(isBlockingCommentError(undefined, cached), false);
+  });
+
+  it('uses aria-pressed toggle buttons inside role="group" instead of incomplete tablist roles', async () => {
+    const source = await fs.readFile(
+      path.join(
+        process.cwd(),
+        'apps/web/components/comments/comment-section.tsx'
+      ),
+      'utf8'
+    );
+    assert.equal(source.includes('role="tablist"'), false);
+    assert.equal(source.includes('role="tab"'), false);
+    assert.equal(source.includes('role="group"'), true);
+    assert.equal(source.includes('aria-pressed={isActive}'), true);
   });
 });

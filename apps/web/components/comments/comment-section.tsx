@@ -85,6 +85,13 @@ export function filterRootComments(
   };
 }
 
+export function isBlockingCommentError(
+  error: unknown,
+  comments: CommentItem[] | undefined
+): boolean {
+  return Boolean(error && comments === undefined);
+}
+
 function useCommentFilter() {
   return useState<CommentFilter>('open');
 }
@@ -112,7 +119,7 @@ function CommentFilterBar({
 
   return (
     <div
-      role="tablist"
+      role="group"
       aria-label="Filter comments"
       className={
         fullWidth
@@ -127,8 +134,7 @@ function CommentFilterBar({
           <button
             key={opt.id}
             type="button"
-            role="tab"
-            aria-selected={isActive}
+            aria-pressed={isActive}
             onClick={() => onChange(opt.id)}
             className={
               isActive
@@ -345,6 +351,8 @@ export function CommentSection({
     [rootComments, filter]
   );
 
+  const hasBlockingError = isBlockingCommentError(error, comments);
+
   if (docked) {
     return (
       <div className="flex h-full min-h-0 flex-col">
@@ -410,10 +418,11 @@ export function CommentSection({
               resource="comments"
               onRetry={refetch}
               isRetrying={isFetching}
+              className={comments !== undefined ? 'mb-4' : undefined}
             />
           )}
 
-          {!isLoading && !error && filteredComments.length > 0 && (
+          {!isLoading && !hasBlockingError && filteredComments.length > 0 && (
             <div className="space-y-3">
               {filteredComments.map((comment) => (
                 <div
@@ -435,7 +444,7 @@ export function CommentSection({
             </div>
           )}
 
-          {!isLoading && !error && filteredComments.length === 0 && (
+          {!isLoading && !hasBlockingError && filteredComments.length === 0 && (
             <CommentEmptyState
               hasAnyComments={rootComments.length > 0}
               filter={filter}
@@ -515,7 +524,7 @@ export function CommentSection({
       )}
 
       {/* Comment threads */}
-      {!isLoading && !error && filteredComments.length > 0 && (
+      {!isLoading && !hasBlockingError && filteredComments.length > 0 && (
         <div className="mt-4 space-y-5">
           {filteredComments.map((comment) => (
             <CommentThread
@@ -529,7 +538,7 @@ export function CommentSection({
         </div>
       )}
 
-      {!isLoading && !error && filteredComments.length === 0 && (
+      {!isLoading && !hasBlockingError && filteredComments.length === 0 && (
         <CommentEmptyState
           hasAnyComments={rootComments.length > 0}
           filter={filter}
