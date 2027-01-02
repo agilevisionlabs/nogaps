@@ -10,6 +10,7 @@ import {
 
 interface MockMark {
   type: { name: string };
+  attrs?: Record<string, unknown>;
 }
 
 interface MockMarkType {
@@ -20,6 +21,14 @@ interface MockMarkType {
 interface MockNode {
   type: { name: string };
   attrs?: Record<string, unknown>;
+}
+
+type MockMarkInput = string | { name: string; attrs?: Record<string, unknown> };
+
+function toMockMark(input: MockMarkInput): MockMark {
+  return typeof input === 'string'
+    ? { type: { name: input } }
+    : { type: { name: input.name }, attrs: input.attrs };
 }
 
 function makeMarkType(name: string): MockMarkType {
@@ -36,25 +45,30 @@ function createMockEditorState(options: {
   empty?: boolean;
   from?: number;
   to?: number;
-  cursorMarks?: string[];
-  storedMarks?: string[] | null;
-  rangeMarks?: string[];
+  cursorMarks?: MockMarkInput[];
+  storedMarks?: MockMarkInput[] | null;
+  rangeMarks?: MockMarkInput[];
 }) {
-  const markNames = ['strong', 'emphasis', 'strike_through', 'link'];
+  const markNames = [
+    'strong',
+    'emphasis',
+    'strike_through',
+    'inlineCode',
+    'link',
+  ];
   const marksSchema: Record<string, MockMarkType> = {};
   for (const name of markNames) {
     marksSchema[name] = makeMarkType(name);
   }
 
   const ancestors = options.ancestors ?? [{ type: { name: 'paragraph' } }];
-  const cursorMarks = (options.cursorMarks ?? []).map((name) => ({
-    type: { name },
-  }));
+  const cursorMarks = (options.cursorMarks ?? []).map(toMockMark);
   const storedMarks =
     options.storedMarks === undefined || options.storedMarks === null
       ? null
-      : options.storedMarks.map((name) => ({ type: { name } }));
-  const rangeMarks = new Set(options.rangeMarks ?? []);
+      : options.storedMarks.map(toMockMark);
+  const rangeMarkObjs = (options.rangeMarks ?? []).map(toMockMark);
+  const rangeMarkNames = new Set(rangeMarkObjs.map((m) => m.type.name));
 
   return {
     schema: { marks: marksSchema },
@@ -76,7 +90,16 @@ function createMockEditorState(options: {
     },
     doc: {
       rangeHasMark(_from: number, _to: number, markType: MockMarkType) {
-        return rangeMarks.has(markType.name);
+        return rangeMarkNames.has(markType.name);
+      },
+      nodesBetween(
+        _from: number,
+        _to: number,
+        callback: (node: { isInline: boolean; marks: MockMark[] }) => unknown
+      ) {
+        if (rangeMarkObjs.length > 0) {
+          callback({ isInline: true, marks: rangeMarkObjs });
+        }
       },
     },
   } as unknown as Parameters<typeof readEditorFormattingState>[0];
@@ -91,7 +114,14 @@ describe('editor formatting-state helpers', () => {
     );
   });
 
-  it('detects heading levels 2 and 3, code blocks, and falls back to body for other headings', () => {
+  it('detects heading levels 1, 2, and 3, code blocks, and falls back to body for deeper headings', () => {
+    const h1 = readEditorFormattingState(
+      createMockEditorState({
+        ancestors: [{ type: { name: 'heading' }, attrs: { level: 1 } }],
+      })
+    );
+    assert.equal(h1.blockType, 'h1');
+
     const h2 = readEditorFormattingState(
       createMockEditorState({
         ancestors: [{ type: { name: 'heading' }, attrs: { level: 2 } }],
@@ -106,12 +136,12 @@ describe('editor formatting-state helpers', () => {
     );
     assert.equal(h3.blockType, 'h3');
 
-    const h1 = readEditorFormattingState(
+    const h4 = readEditorFormattingState(
       createMockEditorState({
-        ancestors: [{ type: { name: 'heading' }, attrs: { level: 1 } }],
+        ancestors: [{ type: { name: 'heading' }, attrs: { level: 4 } }],
       })
     );
-    assert.equal(h1.blockType, 'body');
+    assert.equal(h4.blockType, 'body');
 
     const codeBlock = readEditorFormattingState(
       createMockEditorState({
@@ -121,51 +151,72 @@ describe('editor formatting-state helpers', () => {
     assert.equal(codeBlock.blockType, 'code_block');
   });
 
-  it('detects active marks at collapsed cursor and respects explicit empty storedMarks', () => {
+  it('detects active marks, inline code, and linkHref at collapsed cursor and respects explicit empty storedMarks', () => {
     const activeAtCursor = readEditorFormattingState(
       createMockEditorState({
-        cursorMarks: ['strong', 'link'],
+        cursorMarks: [
+          'strong',
+          'inlineCode',
+          { name: 'link', attrs: { href: './deployment-runbook.md' } },
+        ],
       })
     );
     assert.equal(activeAtCursor.strong, true);
     assert.equal(activeAtCursor.emphasis, false);
     assert.equal(activeAtCursor.strike_through, false);
+    assert.equal(activeAtCursor.inline_code, true);
     assert.equal(activeAtCursor.link, true);
+    assert.equal(activeAtCursor.linkHref, './deployment-runbook.md');
 
-    // Toggling off bold sets storedMarks = [] even while cursor sits inside strong text
+    // Toggling off bold/link sets storedMarks = [] even while cursor sits inside marked text
     const clearedStoredMarks = readEditorFormattingState(
       createMockEditorState({
-        cursorMarks: ['strong'],
+        cursorMarks: [
+          'strong',
+          'inlineCode',
+          { name: 'link', attrs: { href: './deployment-runbook.md' } },
+        ],
         storedMarks: [],
       })
     );
     assert.equal(clearedStoredMarks.strong, false);
+    assert.equal(clearedStoredMarks.inline_code, false);
+    assert.equal(clearedStoredMarks.link, false);
+    assert.equal(clearedStoredMarks.linkHref, null);
 
     // Toggling on emphasis sets storedMarks = ['emphasis']
     const addedStoredMarks = readEditorFormattingState(
       createMockEditorState({
         cursorMarks: [],
-        storedMarks: ['emphasis', 'strike_through'],
+        storedMarks: ['emphasis', 'strike_through', 'inlineCode'],
       })
     );
     assert.equal(addedStoredMarks.emphasis, true);
     assert.equal(addedStoredMarks.strike_through, true);
+    assert.equal(addedStoredMarks.inline_code, true);
   });
 
-  it('detects active marks across non-empty range selections', () => {
+  it('detects active marks and linkHref across non-empty range selections', () => {
     const rangeState = readEditorFormattingState(
       createMockEditorState({
         empty: false,
         from: 2,
         to: 10,
         cursorMarks: [],
-        rangeMarks: ['strong', 'emphasis'],
+        rangeMarks: [
+          'strong',
+          'emphasis',
+          'inlineCode',
+          { name: 'link', attrs: { href: 'https://example.com/docs' } },
+        ],
       })
     );
     assert.equal(rangeState.strong, true);
     assert.equal(rangeState.emphasis, true);
     assert.equal(rangeState.strike_through, false);
-    assert.equal(rangeState.link, false);
+    assert.equal(rangeState.inline_code, true);
+    assert.equal(rangeState.link, true);
+    assert.equal(rangeState.linkHref, 'https://example.com/docs');
   });
 
   it('detects bullet list, ordered list, blockquote, and nested list precedence', () => {
@@ -204,6 +255,14 @@ describe('editor formatting-state helpers', () => {
       areFormattingStatesEqual(a, { ...b, blockquote: true }),
       false
     );
-    assert.equal(areFormattingStatesEqual(a, { ...b, blockType: 'h2' }), false);
+    assert.equal(areFormattingStatesEqual(a, { ...b, blockType: 'h1' }), false);
+    assert.equal(
+      areFormattingStatesEqual(a, { ...b, inline_code: true }),
+      false
+    );
+    assert.equal(
+      areFormattingStatesEqual(a, { ...b, linkHref: './runbook.md' }),
+      false
+    );
   });
 });

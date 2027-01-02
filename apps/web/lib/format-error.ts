@@ -9,7 +9,14 @@ export type QueryErrorResource =
   | 'page'
   | 'history'
   | 'comments'
-  | 'content';
+  | 'content'
+  | 'github_integration'
+  | 'api_keys'
+  | 'webhooks'
+  | 'members'
+  | 'invitations'
+  | 'share_links'
+  | 'page_permissions';
 
 export interface ClassifiedQueryError {
   kind: QueryErrorKind;
@@ -84,6 +91,34 @@ const NOT_FOUND_COPY: Record<
     title: 'Content not found',
     message: 'The requested content could not be found.',
   },
+  github_integration: {
+    title: 'GitHub Sync not found',
+    message: 'The GitHub integration for this workspace could not be found.',
+  },
+  api_keys: {
+    title: 'API keys not found',
+    message: 'We could not find API keys for this workspace.',
+  },
+  webhooks: {
+    title: 'Webhooks not found',
+    message: 'We could not find webhook endpoints for this workspace.',
+  },
+  members: {
+    title: 'Members not found',
+    message: 'We could not find members for this workspace.',
+  },
+  invitations: {
+    title: 'Invitations not found',
+    message: 'We could not find pending invitations.',
+  },
+  share_links: {
+    title: 'Share links not found',
+    message: 'We could not find share links for this page.',
+  },
+  page_permissions: {
+    title: 'Collaborators not found',
+    message: 'We could not find collaborator permissions for this page.',
+  },
 };
 
 const FORBIDDEN_COPY: Record<
@@ -121,6 +156,34 @@ const FORBIDDEN_COPY: Record<
   content: {
     title: 'Access denied',
     message: 'You do not have permission to view this content.',
+  },
+  github_integration: {
+    title: 'Access denied',
+    message: 'You do not have permission to view GitHub Sync settings.',
+  },
+  api_keys: {
+    title: 'Access denied',
+    message: 'You do not have permission to view API keys for this workspace.',
+  },
+  webhooks: {
+    title: 'Access denied',
+    message: 'You do not have permission to view webhooks for this workspace.',
+  },
+  members: {
+    title: 'Access denied',
+    message: 'You do not have permission to view workspace members.',
+  },
+  invitations: {
+    title: 'Access denied',
+    message: 'You do not have permission to view pending invitations.',
+  },
+  share_links: {
+    title: 'Access denied',
+    message: 'You do not have permission to view share links for this page.',
+  },
+  page_permissions: {
+    title: 'Access denied',
+    message: 'You do not have permission to view collaborators for this page.',
   },
 };
 
@@ -167,6 +230,41 @@ const TRANSIENT_COPY: Record<
     title: 'Unable to load content',
     message:
       'A temporary connection issue prevented this content from loading. Please try again.',
+  },
+  github_integration: {
+    title: 'Unable to load GitHub Sync',
+    message:
+      'A temporary connection issue prevented GitHub Sync settings from loading. Your existing repository connection was not changed.',
+  },
+  api_keys: {
+    title: 'Unable to load API keys',
+    message:
+      'A temporary connection issue prevented API keys from loading. Please try again.',
+  },
+  webhooks: {
+    title: 'Unable to load webhooks',
+    message:
+      'A temporary connection issue prevented webhook endpoints from loading. Please try again.',
+  },
+  members: {
+    title: 'Unable to load members',
+    message:
+      'A temporary connection issue prevented members from loading. Please try again.',
+  },
+  invitations: {
+    title: 'Unable to load invitations',
+    message:
+      'A temporary connection issue prevented pending invitations from loading. Please try again.',
+  },
+  share_links: {
+    title: 'Unable to load share links',
+    message:
+      'A temporary connection issue prevented share links from loading. Please try again.',
+  },
+  page_permissions: {
+    title: 'Unable to load collaborators',
+    message:
+      'A temporary connection issue prevented page collaborators from loading. Please try again.',
   },
 };
 
