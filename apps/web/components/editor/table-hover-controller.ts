@@ -267,23 +267,38 @@ export function attachTableHoverListeners({
 
     if (!cell.isConnected) return;
 
-    // Fast path for same-cell movement: reuse cached rects and only update
-    // state when the edge zone changes.
-    if (prev && prev.cell === cell) {
-      const edgeZone = computeEdgeZone(
-        prev.cellRect,
-        move.clientX,
-        move.clientY,
-        prev.edgeZone
-      );
-      if (edgeZone === prev.edgeZone) {
+    const sameCell = Boolean(prev && prev.cell === cell);
+    let cellRect: DOMRect | null = null;
+
+    // Fast path for same-cell movement: re-read cellRect (a single layout read)
+    // to detect shifts/reflows (e.g., remote collab edits above the table or
+    // image loads) that move the table without firing scroll/resize. If
+    // unchanged, reuse cached tableRect/clipRect and only update state when
+    // edgeZone changes.
+    if (sameCell && prev) {
+      cellRect = cell.getBoundingClientRect();
+      const rectUnchanged =
+        prev.cellRect.top === cellRect.top &&
+        prev.cellRect.left === cellRect.left &&
+        prev.cellRect.width === cellRect.width &&
+        prev.cellRect.height === cellRect.height;
+
+      if (rectUnchanged) {
+        const edgeZone = computeEdgeZone(
+          cellRect,
+          move.clientX,
+          move.clientY,
+          prev.edgeZone
+        );
+        if (edgeZone === prev.edgeZone) {
+          return;
+        }
+        setHover({
+          ...prev,
+          edgeZone,
+        });
         return;
       }
-      setHover({
-        ...prev,
-        edgeZone,
-      });
-      return;
     }
 
     const rowEl = cell.closest('tr') as HTMLTableRowElement | null;
@@ -294,9 +309,9 @@ export function attachTableHoverListeners({
     const colIndex = cell.cellIndex;
     if (rowIndex < 0 || colIndex < 0) return;
 
-    const cellRect = cell.getBoundingClientRect();
+    const resolvedCellRect = cellRect ?? cell.getBoundingClientRect();
     const edgeZone = computeEdgeZone(
-      cellRect,
+      resolvedCellRect,
       move.clientX,
       move.clientY,
       prev?.edgeZone ?? null
@@ -304,7 +319,7 @@ export function attachTableHoverListeners({
 
     const next: HoverState = {
       cell,
-      cellRect,
+      cellRect: resolvedCellRect,
       tableRect: tableEl.getBoundingClientRect(),
       clipRect: getVisibleClipRect(tableEl, doc, win),
       rowIndex,
@@ -313,7 +328,9 @@ export function attachTableHoverListeners({
     };
 
     setHover(next);
-    resetMenus();
+    if (!sameCell) {
+      resetMenus();
+    }
   };
 
   const handleMouseMove = (event: MouseEvent) => {

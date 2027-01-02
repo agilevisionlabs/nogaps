@@ -540,9 +540,11 @@ describe('TableHoverControls fast-path lookup, rAF coalescing, and O(1) indexing
     cleanup();
   });
 
-  it('reuses cached rects on same-cell moves with zero layout reads and updates state only when edgeZone changes', () => {
+  it('reuses cached tableRect/clipRect on unchanged same-cell moves and recomputes full geometry when the cell shifts without scroll/resize', () => {
     const env = createMockEnvironment();
-    const { editorEl, cellsByRow } = env.buildTable(4, 3, { withThead: true });
+    const { editorEl, tableEl, cellsByRow } = env.buildTable(4, 3, {
+      withThead: true,
+    });
     // Cell (1, 1): top=140, left=220, right=340, bottom=180
     const cell = cellsByRow[1]![1]!;
 
@@ -576,7 +578,8 @@ describe('TableHoverControls fast-path lookup, rAF coalescing, and O(1) indexing
     const stylesAfterEnter = env.counts.getComputedStyle;
     const efpAfterEnter = env.counts.elementsFromPoint;
 
-    // 15 moves inside the center of the same cell -> zero layout reads, zero state updates
+    // 15 moves inside the center of the same cell -> 1 cellRect guard read per frame,
+    // zero getComputedStyle/tableRect/elementsFromPoint calls, zero state updates
     for (let i = 0; i < 15; i++) {
       env.dispatchDoc('mousemove', {
         clientX: 250 + i * 2,
@@ -586,23 +589,104 @@ describe('TableHoverControls fast-path lookup, rAF coalescing, and O(1) indexing
       env.flushRaf();
     }
 
-    assert.equal(env.counts.getBoundingClientRect, rectsAfterEnter);
+    assert.equal(env.counts.getBoundingClientRect, rectsAfterEnter + 15);
     assert.equal(env.counts.getComputedStyle, stylesAfterEnter);
     assert.equal(env.counts.elementsFromPoint, efpAfterEnter);
     assert.equal(setHoverCalls, 1);
 
-    // Move near right edge (x = 336, distRight = 4 <= 10) -> edgeZone changes to 'right' with zero layout reads
+    // Move near right edge (x = 336, distRight = 4 <= 10) -> edgeZone changes to 'right'
+    // with only the single cellRect guard read and zero getComputedStyle calls
     env.dispatchDoc('mousemove', { clientX: 336, clientY: 160, target: cell });
     env.flushRaf();
     assert.equal(hover?.edgeZone, 'right');
     assert.equal(setHoverCalls, 2);
     assert.equal(resetMenusCalls, 1); // same-cell edge change must not reset menus
-    assert.equal(env.counts.getBoundingClientRect, rectsAfterEnter);
+    assert.equal(env.counts.getBoundingClientRect, rectsAfterEnter + 16);
     assert.equal(env.counts.getComputedStyle, stylesAfterEnter);
 
+    // Simulate a remote collab edit / image load / reflow shifting the table down by 60px
+    // without firing any scroll or resize event
+    cell.rect = makeRect({ top: 200, left: 220, width: 120, height: 40 });
+    tableEl.rect = makeRect({ top: 160, left: 100, width: 360, height: 200 });
+
+    const rectsBeforeShift = env.counts.getBoundingClientRect;
+    const stylesBeforeShift = env.counts.getComputedStyle;
+
+    env.dispatchDoc('mousemove', { clientX: 280, clientY: 220, target: cell });
+    env.flushRaf();
+
+    // Must detect the shifted cellRect and recompute tableRect + clipRect without double-reading cellRect
+    assert.equal(setHoverCalls, 3);
+    assert.equal(resetMenusCalls, 1); // still same cell: must not reset open menus
+    assert.equal(hover?.cellRect.top, 200);
+    assert.equal(hover?.tableRect.top, 160);
+    assert.equal(hover?.edgeZone, null);
+    assert.equal(env.counts.getBoundingClientRect - rectsBeforeShift, 3);
+    assert.ok(env.counts.getComputedStyle > stylesBeforeShift);
+
     // Verify EDGE_HYSTERESIS_PX keeps 'right' when 'bottom' is within 2px at corner
-    // distRight = 340 - 335 = 5, distBottom = 180 - 176 = 4 (diff = 1 <= 2)
-    assert.equal(computeEdgeZone(cell.rect, 335, 176, 'right'), 'right');
+    // distRight = 340 - 335 = 5, distBottom = 240 - 236 = 4 (diff = 1 <= 2)
+    assert.equal(computeEdgeZone(cell.rect, 335, 236, 'right'), 'right');
+
+    cleanup();
+  });
+
+  it('intentionally does not acquire hover when a pointer-capturing overlay (popover or drag ghost) covers a cell with no active hover', () => {
+    const env = createMockEnvironment();
+    const { editorEl, cellsByRow } = env.buildTable(2, 2, { withThead: true });
+    const cellA = cellsByRow[0]![0]!;
+    const openPopover = new MockElement('DIV');
+    const dragGhost = new MockElement('DIV');
+    env.body.appendChild(openPopover);
+    env.body.appendChild(dragGhost);
+
+    let hover: HoverState | null = null;
+    let setHoverCalls = 0;
+
+    const cleanup = attachTableHoverListeners({
+      getEditorEl: () => editorEl as unknown as HTMLElement,
+      getContainerEl: () => null,
+      getHover: () => hover,
+      setHover: (next) => {
+        hover = next;
+        setHoverCalls += 1;
+      },
+      resetMenus: () => {},
+      doc: env.doc,
+      win: env.win,
+    });
+
+    // Even if elementsFromPoint would return cellA beneath the popover/drag ghost,
+    // hover is intentionally not acquired when no hover is active so moves over
+    // non-table UI do zero hit-testing and zero rAF scheduling.
+    env.setElementsFromPoint([
+      openPopover as unknown as Element,
+      cellA as unknown as Element,
+    ]);
+    env.dispatchDoc('mousemove', {
+      clientX: 150,
+      clientY: 120,
+      target: openPopover,
+    });
+    env.flushRaf();
+
+    env.setElementsFromPoint([
+      dragGhost as unknown as Element,
+      cellA as unknown as Element,
+    ]);
+    env.dispatchDoc('mousemove', {
+      clientX: 155,
+      clientY: 122,
+      target: dragGhost,
+    });
+    env.flushRaf();
+
+    assert.equal(hover, null);
+    assert.equal(setHoverCalls, 0);
+    assert.equal(env.counts.elementsFromPoint, 0);
+    assert.equal(env.counts.rafScheduled, 0);
+    assert.equal(env.counts.getBoundingClientRect, 0);
+    assert.equal(env.counts.getComputedStyle, 0);
 
     cleanup();
   });
@@ -870,8 +954,8 @@ describe('TableHoverControls fast-path lookup, rAF coalescing, and O(1) indexing
     // - getComputedStyle: 30 * 2 + 20 * 2 = 100
     assert.equal(envTable.counts.elementsFromPoint, 0);
     assert.equal(envTable.counts.querySelectorAllTr, 0);
-    // Optimized: 1 cell entry (3 rects) + 2 coalesced scroll frames (6 rects) = 9 total rect reads vs 150 legacy
-    assert.equal(envTable.counts.getBoundingClientRect, 9);
+    // Optimized: 1 cell entry (3 rects) + 9 same-cell guard reads (9 rects) + 2 coalesced scroll frames (6 rects) = 18 total rect reads vs 150 legacy
+    assert.equal(envTable.counts.getBoundingClientRect, 18);
     // Optimized: 1 cell entry + 2 coalesced scroll frames = 3 ancestor walks (2 ancestors each = 6) vs 100 legacy
     assert.equal(envTable.counts.getComputedStyle, 6);
   });
