@@ -13,7 +13,7 @@ import { buildAccessiblePagesFilter } from '../access';
 
 export const searchRouter = router({
   query: workspaceProcedure
-    .input(searchSchema.extend({ workspaceId: z.string().uuid() }))
+    .input(searchSchema.extend({ workspaceId: z.uuid() }))
     .query(async ({ ctx, input }) => {
       const userRole = ctx.membership.role as WorkspaceRole;
 

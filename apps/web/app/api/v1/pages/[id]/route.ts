@@ -14,7 +14,7 @@ import {
 } from '@nogaps/db';
 import { stripMarkdownForExcerpt } from '@nogaps/markdown';
 
-const uuidSchema = z.string().uuid();
+const uuidSchema = z.uuid();
 
 export async function GET(
   request: NextRequest,

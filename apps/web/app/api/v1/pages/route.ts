@@ -9,6 +9,7 @@ import {
   requireSpaceAccess,
 } from '@/server/access';
 import { toNextErrorResponse } from '@/server/http-error';
+import { resolveUniquePageFilePath } from '@/server/page-slug';
 import {
   pages,
   PAGE_METADATA_COLUMNS,
@@ -16,8 +17,9 @@ import {
   workspaces,
 } from '@nogaps/db';
 import { stripMarkdownForExcerpt } from '@nogaps/markdown';
+import { slugify } from '@nogaps/shared';
 
-const uuidSchema = z.string().uuid();
+const uuidSchema = z.uuid();
 
 export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
@@ -68,8 +70,8 @@ export async function GET(request: NextRequest) {
 
 const createSchema = z.object({
   title: z.string().min(1).max(200),
-  spaceId: z.string().uuid(),
-  parentPageId: z.string().uuid().optional(),
+  spaceId: z.uuid(),
+  parentPageId: z.uuid().optional(),
   content: z.string().max(2_000_000).default(''),
 });
 
@@ -82,15 +84,6 @@ export async function POST(request: NextRequest) {
     }
 
     const { title, spaceId, parentPageId, content } = parsed.data;
-
-    const slugify = (text: string) =>
-      text
-        .toLowerCase()
-        .trim()
-        .replace(/[^\w\s-]/g, '')
-        .replace(/[\s_]+/g, '-')
-        .replace(/-+/g, '-')
-        .replace(/^-+|-+$/g, '');
 
     const prep = await withWorkspace(ctx.workspaceId, async (db) => {
       let space;
@@ -133,21 +126,11 @@ export async function POST(request: NextRequest) {
       }
 
       const baseSlug = slugify(title) || 'untitled';
-      let filePath = `${space.gitPath}/${baseSlug}.md`;
-      const existingRows = await db
-        .select({ filePath: pages.filePath })
-        .from(pages)
-        .where(eq(pages.workspaceId, ctx.workspaceId));
-      const existingPaths = new Set(existingRows.map((r) => r.filePath));
-      if (existingPaths.has(filePath)) {
-        let counter = 2;
-        while (
-          existingPaths.has(`${space.gitPath}/${baseSlug}-${counter}.md`)
-        ) {
-          counter++;
-        }
-        filePath = `${space.gitPath}/${baseSlug}-${counter}.md`;
-      }
+      const filePath = await resolveUniquePageFilePath(db, {
+        workspaceId: ctx.workspaceId,
+        directory: space.gitPath,
+        baseSlug,
+      });
 
       const [workspace] = await db
         .select()
