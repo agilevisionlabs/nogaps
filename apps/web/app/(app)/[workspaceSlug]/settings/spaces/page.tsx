@@ -22,6 +22,7 @@ import {
   AdminOnlyNotice,
   useSettingsWorkspace,
 } from '../_components/settings-context';
+import { slugify } from '@nogaps/shared';
 
 const PRESET_SPACE_ICONS = [
   '📚',
@@ -52,16 +53,6 @@ interface WorkspaceMemberItem {
   name: string | null;
   email: string;
   role: string;
-}
-
-function slugify(text: string): string {
-  return text
-    .toLowerCase()
-    .trim()
-    .replace(/[^\w\s-]/g, '')
-    .replace(/[\s_]+/g, '-')
-    .replace(/-+/g, '-')
-    .replace(/^-+|-+$/g, '');
 }
 
 export default function SpacesSettingsPage() {
